@@ -36,7 +36,7 @@ impl Sink for ChatSink {
     fn tokens(&mut self, toks: &[u32]) -> bool {
         let live = &self.app.metrics.live_tokens;
         live.fetch_add(toks.len() as u64, Ordering::Relaxed);
-        let d = self.text.push(&self.app.bytes(toks));
+        let d = self.text.push_tokens(&self.app.tok, self.app.visible(toks));
         if !d.is_empty() && self.tx.send(Msg::Delta(d)).is_err() {
             return false;
         }

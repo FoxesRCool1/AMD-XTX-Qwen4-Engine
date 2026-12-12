@@ -14,9 +14,15 @@
 //! answers — given out in pieces as it arrives (`call.rs`). Reasoning and content lose the whitespace around
 //! them (the chat template trims both when it renders the turn as history, so what the client sends
 //! back re-renders to the same tokens). Stop strings apply to the content only. Text that could still
-//! become a tag or a stop string is held back until it is decided.
+//! become a tag or a stop string is held back until it is decided. In generated token streams
+//! only the corresponding IDs delimit reasoning and calls. Quoted tags made of ordinary tokens
+//! stay literal, even if a real delimiter follows in the same speculative group.
+
+use tokenizer::Tokenizer;
 
 mod call;
+mod markers;
+use markers::{Input, Mark};
 mod tools;
 pub use call::CallPart;
 pub use tools::ToolTypes;
@@ -57,14 +63,6 @@ enum Mode {
     Content,
     /// Inside `<tool_call>`.
     Tool,
-}
-
-#[derive(Clone, Copy)]
-enum Mark {
-    ThinkEnd,
-    ToolStart,
-    ToolEnd,
-    Stop,
 }
 
 pub struct TextStream {
@@ -140,11 +138,31 @@ impl TextStream {
         self.n_calls
     }
 
+    /// Parse a byte stream without token IDs. Here all tag spellings are structural.
     pub fn push(&mut self, bytes: &[u8]) -> Delta {
         let mut out = Delta::default();
         if self.stopped {
             return out;
         }
+        self.append(bytes);
+        self.scan(Input::Bytes, &mut out);
+        out
+    }
+
+    /// One delta per worker group. Stops may span ordinary tokens or coincide with a tag.
+    pub fn push_tokens(&mut self, tok: &Tokenizer, ids: impl IntoIterator<Item = u32>) -> Delta {
+        let mut out = Delta::default();
+        for id in ids {
+            if self.stopped {
+                break;
+            }
+            self.append(&tok.token_bytes(id));
+            self.scan(Input::Token(tok, id), &mut out);
+        }
+        out
+    }
+
+    fn append(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
         // the longest prefix of whole characters; invalid sequences become U+FFFD
         loop {
@@ -171,8 +189,6 @@ impl TextStream {
                 }
             }
         }
-        self.scan(false, &mut out);
-        out
     }
 
     /// The generation ended: gives out what was held back (an unfinished character is dropped, an
@@ -181,32 +197,15 @@ impl TextStream {
         let mut out = Delta::default();
         if !self.stopped {
             self.bytes.clear();
-            self.scan(true, &mut out);
+            self.scan(Input::End, &mut out);
         }
         out
     }
 
-    fn marks(&self) -> Vec<(String, Mark)> {
-        let mut m = Vec::new();
-        match self.mode {
-            Mode::Think => m.push((THINK_END.to_string(), Mark::ThinkEnd)),
-            Mode::Content => m.extend(self.stops.iter().map(|s| (s.clone(), Mark::Stop))),
-            Mode::Tool => return vec![(TOOL_END.to_string(), Mark::ToolEnd)],
-        }
-        if self.tools.is_some() {
-            m.push((TOOL_START.to_string(), Mark::ToolStart));
-        }
-        m
-    }
-
-    fn scan(&mut self, end: bool, out: &mut Delta) {
+    fn scan(&mut self, input: Input<'_>, out: &mut Delta) {
+        let end = matches!(input, Input::End);
         loop {
-            let marks = self.marks();
-            let hit = marks
-                .iter()
-                .filter_map(|(m, k)| self.hold.find(m.as_str()).map(|i| (i, m.len(), *k)))
-                .min_by_key(|h| h.0);
-            if let Some((i, len, kind)) = hit {
+            if let Some((i, len, kind)) = self.hit(input) {
                 let head: String = self.hold.drain(..i + len).collect();
                 let text = &head[..i];
                 // a new part begins: the whitespace before it and at its start is dropped
@@ -257,23 +256,8 @@ impl TextStream {
                 }
                 continue;
             }
-            // keep the longest tail that is the start of a marker; all of an open tool call
             let n = self.hold.len();
-            let keep = if end {
-                0
-            } else if self.mode == Mode::Tool && !self.incremental {
-                n
-            } else {
-                (1..=n)
-                    .rev()
-                    .filter(|&k| self.hold.is_char_boundary(n - k))
-                    .find(|&k| {
-                        marks
-                            .iter()
-                            .any(|(m, _)| m.len() > k && m.starts_with(&self.hold[n - k..]))
-                    })
-                    .unwrap_or(0)
-            };
+            let keep = self.keep(input);
             let head: String = self.hold.drain(..n - keep).collect();
             if self.mode == Mode::Tool && self.incremental {
                 // cut short: a call whose name is out stays as it is
