@@ -64,6 +64,38 @@ pub fn draft_vocab(special: &[u32], n: usize) -> Vec<u32> {
     v
 }
 
+/// Recent-token slots in the serving draft head, in addition to the static IDs.
+pub const SHORTLIST_RING: u32 = 8192;
+
+/// Check the server and benchmark option before opening the model or GPU.
+/// Without MTP the option is inactive, even when the default is supplied.
+pub fn parse_shortlist(value: &str, drafts: usize) -> std::result::Result<usize, String> {
+    let n: usize = value
+        .parse()
+        .map_err(|_| "--shortlist expects a nonnegative integer".to_string())?;
+    if drafts == 0 || n == 0 {
+        return Ok(0);
+    }
+    let slice = crate::sample::SLICE as usize;
+    if n < slice {
+        return Err(format!(
+            "--shortlist {n} needs at least {slice} static tokens. Use 0 for the full vocabulary."
+        ));
+    }
+    Ok(n)
+}
+
+/// Requested static IDs including control tokens. Zero disables the shortlist.
+/// The decoder filters duplicates and rounds down to complete sampler slices.
+pub fn shortlist_ids(special: &[u32], requested: usize) -> Vec<u32> {
+    if requested == 0 {
+        return Vec::new();
+    }
+    let mut ids = draft_vocab(special, requested.saturating_sub(special.len()));
+    ids.truncate(requested);
+    ids
+}
+
 /// `p` for the token that follows `seq` and then `more`, with the draw `rnd`: `hist` = their last
 /// `p.n_hist` tokens. With neutral penalties the history stays empty (llama.cpp leaves the penalties
 /// sampler out then).
@@ -181,6 +213,46 @@ pub fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortlist_option_with_and_without_drafts() {
+        for v in ["1", "33", "34", "1024", "4095"] {
+            assert!(parse_shortlist(v, 2).is_err());
+            assert_eq!(parse_shortlist(v, 0), Ok(0));
+        }
+        for v in ["-1", "1.5", "bad"] {
+            assert!(parse_shortlist(v, 2).is_err());
+        }
+        assert_eq!(parse_shortlist("0", 2), Ok(0));
+        assert_eq!(parse_shortlist("40960", 0), Ok(0));
+        assert!(shortlist_ids(&[1, 2], 0).is_empty());
+    }
+
+    #[test]
+    fn shortlist_static_count_includes_controls_and_stops_at_available_ids() {
+        let special = [N_VOCAB - 1, N_VOCAB - 2];
+        for (requested, expected) in [
+            (4096, 4096),
+            (4097, 4096),
+            (8191, 4096),
+            (8192, 8192),
+            (40959, 36864),
+            (40960, 40960),
+            (40961, 40960),
+        ] {
+            let size = parse_shortlist(&requested.to_string(), 2).unwrap();
+            let ids = shortlist_ids(&special, size);
+            assert!(ids.starts_with(&special));
+            assert_eq!(
+                Decoder::shortlist_static_len(&ids, SHORTLIST_RING).unwrap(),
+                expected
+            );
+        }
+        let all = shortlist_ids(&special, usize::MAX);
+        assert!(all.len() <= DRAFT_VOCAB.len() / 4 + special.len());
+        let n = Decoder::shortlist_static_len(&all, SHORTLIST_RING).unwrap();
+        assert!(n <= all.len() && n.is_multiple_of(crate::sample::SLICE as usize));
+    }
 
     #[test]
     fn penalty_history() {

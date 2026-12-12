@@ -2,20 +2,6 @@
 
 use super::*;
 
-/// The alternative stable sort is only available to benchmark builds.
-pub(super) fn sort_kernel(gpu: &Gpu) -> Result<Kernel> {
-    #[cfg(feature = "kernel-tuning")]
-    if let Ok(value) = std::env::var("PF_SORT_WG") {
-        let Ok(wg @ (256 | 512 | 1024)) = value.parse::<u32>() else {
-            return Err(gpu::Error::Shader(
-                "PF_SORT_WG expects 256, 512 or 1024".into(),
-            ));
-        };
-        return gpu.kernel("pf_moe_sort", kernels::XP_PF_MOE_SORT, 32, &[wg]);
-    }
-    gpu.kernel("pf_moe_sort", kernels::PF_MOE_SORT, 32, &[])
-}
-
 /// Push constants of `swiglu_pack16.comp`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -33,7 +19,20 @@ unsafe impl Args for SwigluPackArgs {}
 impl<'g> Decoder<'g> {
     /// MoE block of a chunk: `mixed` → `out`. Router, shared expert and gate logit are GEMMs; the routed
     /// experts run as f32 mat-vecs over the hit lists (slot = token × 8 + hit).
-    pub(super) fn pf_moe(&self, r: &mut Recorder<'g>, pf: &Prefill, w: &MoeW, n: u32) {
+    pub(super) fn pf_moe(
+        &self,
+        r: &mut Recorder<'g>,
+        pf: &Prefill,
+        w: &MoeW,
+        padded: u32,
+        real: u32,
+    ) {
+        // Keep the diagnostic mat-vec batch width (including wave selection).
+        let n = if pf.exact || pf.moe_mv {
+            padded
+        } else {
+            routed_tokens(real)
+        };
         let a = &pf.a;
         let (s, bytes) = moe_s(a.fam, pf_max() as u64, a.wbig, pf.exp_split);
         assert!(bytes <= a.fam_bytes);
@@ -85,7 +84,7 @@ impl<'g> Decoder<'g> {
         }
         r.barrier();
         for p in &first {
-            self.pf_mul(r, pf, p, n);
+            self.pf_mul(r, pf, p, padded);
         }
         r.barrier();
         r.dispatch(
@@ -144,7 +143,7 @@ impl<'g> Decoder<'g> {
                 );
                 mv.record_batch(r, w.up.ty, w.up.addr, 2048, FF, a.mixed, s.u, &gu(&w.up));
                 r.barrier();
-                self.pf_mul(r, pf, &sd, n);
+                self.pf_mul(r, pf, &sd, padded);
                 swiglu(r, s.g, s.u, s.h, n * N_USED * FF);
                 r.barrier();
                 mv.record_batch(
@@ -214,7 +213,7 @@ impl<'g> Decoder<'g> {
                 pad: 0,
             },
         );
-        self.pf_mul(r, pf, &sd, n);
+        self.pf_mul(r, pf, &sd, padded);
         r.barrier();
         let exp = |r: &mut Recorder<'g>,
                    k: &Kernel,
@@ -262,10 +261,10 @@ impl<'g> Decoder<'g> {
                 && w.gate.stride == w.up.stride
                 && exp_fuse(pf.exp_split)
         });
-        if let Some(k) = gu {
+        if let Some((k, groups)) = gu {
             r.dispatch(
                 k,
-                [items, FF / 64, 1],
+                [items, *groups, 1],
                 &ExpGuArgs {
                     wg: w.gate.addr,
                     wu: w.up.addr,

@@ -176,6 +176,8 @@ pub struct Decoder<'g> {
     host_spare: Vec<Buffer>,
     /// One idle set of packed K/V buffers, still charged to the host cache.
     packed_spare: Vec<Buffer>,
+    /// Cells in the idle payload still identical to the active sequence.
+    packed_prefix: u32,
     host_cache: HostCacheMemory,
     /// Host memory that parking leaves free ([`Decoder::set_park_keep`]).
     park_keep: u64,

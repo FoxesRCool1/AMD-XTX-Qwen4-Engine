@@ -41,12 +41,15 @@ most often needed:
 | Flag | Meaning |
 | --- | --- |
 | `--model FILE` | the first shard, if it is not in one of the places the engine looks in |
-| `--ctx 65536 \| 131072 \| 262144` | context size (default 131072). `16384` and `32768` start as well and leave more VRAM to the desktop; they have not been measured |
+| `--ctx 65536 \| 98304 \| 131072 \| 262144` | context size (default 131072). `16384` and `32768` also leave more VRAM to the desktop. |
+| `--kv q8 \| f16` | Defaults to F16 through 65,536 tokens and Q8 above that, before dividing the context between sequences. Pin the same format for comparisons. |
+| `--kv-hot N` | With `--ctx 262144`, set the number of GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to 261,120. Leave unset for the shared VRAM budget. |
 | `--seqs 1 \| 2` | resident conversations (default 1). Experimental two-slot mode can run two text generations together. At 262144 each keeps the full context. Smaller contexts are split in half. |
 | `--host ADDR`, `--port N` | where to listen (127.0.0.1, 8090) |
 | `--device INDEX\|NAME`, `--list-devices` | which card to open, if the default (the RDNA3 card with the most VRAM) is not the right one |
 | `--host-expert-layers N` | experimental host placement for routed expert weights, 0 to 40 (default 0) |
 | `--spec 0…3` | speculation depth with the model's own MTP block (default 2) |
+| `--shortlist N` | Static draft tokens, including control tokens (default 40,960). Use 0 for the full vocabulary or at least 4,096. The server rounds available unique IDs down to whole groups of 4,096 and reports the effective count in `/v1/models` under `meta.engine.shortlist`. The 8,192 recent-token slots are separate. With `--spec 0` the count is zero. |
 | `--preload` | load the model into VRAM at start instead of with the first chat request |
 | `--park N` | keep up to N conversations in host memory alongside the resident conversations (0–64, default 3). Set to 0 to disable parking. |
 | `--park-budget GIB` | shared budget for parked token IDs, checkpoints and packed caches (1–1024 GiB, default 4). Tiered host planes are separate. |
@@ -55,7 +58,49 @@ most often needed:
 | `--alias NAME` | the model name in responses (default `amd-engine`), for clients that expect a particular one |
 | `--temp`, `--top-p`, `--top-k`, `--presence-penalty` | sampling defaults for requests that leave the field out (otherwise the model card's values) |
 | `PF_MAX_TOK` (environment) | override the automatic prefill chunk size with a multiple of 64 from 64 to 2,048 in the standard build |
-| `--mmproj FILE` | image input: `image_url` parts (data: URIs, base64) through the vision tower of FILE, 1024 tokens per image (`--image-min-tokens`, `--image-max-tokens`); its weights go on the card as far as more than `--vision-reserve` MiB (256) of VRAM stay free, the rest is streamed from host memory |
+| `--mmproj FILE` | Enables `image_url` parts with base64 data URIs. The server keeps as many projector weights as fit on the card while leaving `--vision-reserve` MiB (default 256) free. It streams the rest from host memory. |
+| `--image-min-tokens N`, `--image-max-tokens N` | Per-image resize targets from 8 to 4,096. Both default to 1,024. The default llama.cpp rounding can cross either target. |
+| `--image-strict-max` | Enforce the upper target on each image. Off by default. See [image token counts](#image-token-counts). |
+
+### Image token counts
+
+The projector uses one token per 32 × 32 pixels of the resized image. With the
+default targets, a 1360 × 768 image rounds up to 43 × 25 cells (1,075 tokens).
+A 1361 × 768 image rounds down to 42 × 24 cells (1,008 tokens).
+
+Use `--image-strict-max` for a hard limit. Both examples then use 1,008 tokens.
+Only images above the upper target are resized differently. The server fits
+the original aspect ratio to the token budget and rounds each side down to
+whole cells. This can go below the lower target and change the model's answer.
+If the shorter side would have zero cells, the server returns HTTP 400.
+
+To check a request before generation, send its messages to `POST /apply-template`.
+For requests with images, `image_tokens` gives the total number of image cells.
+Chat completions report the same count in `usage.prompt_tokens_details.image_tokens`.
+For streams, set `stream_options.include_usage` to `true`. This count includes
+cached images and already contributes to `usage.prompt_tokens`. It excludes the
+surrounding vision tags and any `<|image_pad|>` written as text.
+
+In `GET /v1/models`, `meta.engine.image_tokens` lists the minimum target,
+maximum target and tower capacity. `meta.engine.image_strict_max` shows whether
+the upper target is enforced. The tower capacity and the per-request limit of
+16,384 image cells apply in both modes.
+
+### Comparing context sizes
+
+The startup log shows the configured context, the effective KV format, and the
+context and GPU capacity of each sequence. For example, use `--kv q8 --seqs 1`
+with both `--ctx 98304` and `--ctx 131072` for the same prompt. Keep the
+prefill chunk size and cache reuse fixed as well.
+
+At `--ctx 262144 --kv q8` one sequence gets a 106,496-token GPU ring by
+default. Two sequences get 41,984 each. With spare VRAM, adding
+`--seqs 2 --kv-hot 65536` increases each ring to 65,536 positions at a
+combined cost of about 538 MiB extra VRAM. Host history still covers the
+full context. Larger rings also move the length at which parking hands
+over the host planes. The server can fail to load if the extra buffers
+exceed the GPU budget. Do not combine `--kv-hot` with the test variable
+`KV_HOT`.
 
 ### Prefill chunk size
 

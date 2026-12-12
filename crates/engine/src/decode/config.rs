@@ -94,6 +94,8 @@ mod tests {
         }
         assert_eq!(seq_room(131072, true, 1), (131072, 131072));
         assert_eq!(seq_room(131072, true, 2), (65536, 65536));
+        assert_eq!(seq_room(98304, true, 1), (98304, 98304));
+        assert_eq!(seq_room(98304, true, 2), (49152, 49152));
         assert_eq!(seq_room(65536, false, 2), (32768, 32768));
         let one = kv_hot(262144, true);
         assert_eq!(seq_room(262144, true, 1), (262144, one));

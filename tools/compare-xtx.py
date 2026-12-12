@@ -77,6 +77,8 @@ def read(path, power="high", digest=None, *, with_mmproj=False):
         del config["kv_hot"]
     config.setdefault("no_tools_note", False)
     config.setdefault("reasoning_budget", None)
+    # Before --image-strict-max, vision used the soft limit. Text runs report null.
+    config.setdefault("image_strict_max", False if projector else None)
     # The first R9700 server used these fixed limits before they became options.
     config.setdefault("park", 3)
     config.setdefault("park_budget_bytes", 4 << 30)

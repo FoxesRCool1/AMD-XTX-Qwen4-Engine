@@ -4,9 +4,9 @@
 pub const USAGE: &str = "\
 amd-engine-server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an OpenAI-compatible endpoint
 
-  amd-engine-server [--model FILE] [--host 127.0.0.1] [--port 8090] [--ctx 131072] [--seqs 1]
+  amd-engine-server [--model FILE] [--host 127.0.0.1] [--port 8090] [--ctx 131072] [--seqs 1] [--kv-hot N]
       [--device INDEX|NAME] [--host-expert-layers N] [--list-devices]
-      [--mmproj FILE [--image-min-tokens 1024] [--image-max-tokens 1024] [--vision-reserve 256]]
+      [--mmproj FILE [--image-min-tokens 1024] [--image-max-tokens 1024] [--image-strict-max] [--vision-reserve 256]]
       [--preload] [--idle-unload SECONDS] [--kv q8|f16] [--spec 2] [--margins 0.5,1[,m3] | --no-margins] [--call-margins 0.5,1,2 | --no-call-margins]
       [--suffix auto|K | --no-suffix] [--shortlist 40960] [--prefill f16|dense|split]
       [--round-log FILE] [--alias NAME] [--temp N] [--top-p N] [--top-k N] [--presence-penalty N]
@@ -18,7 +18,7 @@ Model and endpoint
                        ~/.local/share/amd-engine/ or ~/Downloads/
   --host ADDR          address to listen on (127.0.0.1)
   --port N             port to listen on (8090)
-  --ctx N              context in tokens: 65536, 131072 or 262144 (131072); 16384 and 32768
+  --ctx N              context in tokens: 65536, 98304, 131072 or 262144 (131072); 16384 and 32768
                        leave more VRAM to the desktop and have not been measured yet
   --seqs N             conversations kept on the card side by side, 1 or 2 (1). With 2 a request
                        that continues either of them starts without a copy, and two requests are
@@ -34,7 +34,8 @@ Model and endpoint
   --list-devices       print the cards the Vulkan loader offers, and exit
   --mmproj FILE        vision projector: accept images in requests
   --image-min-tokens N, --image-max-tokens N
-                       tokens per image, 8 to 4096 (1024 both)
+                       resize targets, 8 to 4096 (1024 both). Grid rounding can exceed the target.
+  --image-strict-max   fit oversized grids within --image-max-tokens, even below the minimum target
   --vision-reserve MIB VRAM to keep free when the projector's weights go on the card (256)
   --park N             conversations parked in host memory, 0 to 64 (3). Zero disables parking.
   --park-budget GIB    shared budget for parked conversations, 1 to 1024 GiB (4).
@@ -56,13 +57,17 @@ Requests (both off by default)
                        no tools (else the model now and then makes up tool calls as text)
 
 Generation (the defaults are the measured configuration)
-  --kv q8|f16          format of the K/V cache (q8 above a context of 65536, f16 at 65536)
+  --kv q8|f16          K/V format. Defaults to f16 through --ctx 65536, q8 above it,
+                       before dividing the context between sequences. Pin for comparisons.
+  --kv-hot N           GPU ring tokens per sequence at --ctx 262144. Multiple of 1024
+                       from 4096 to 261120. Larger rings require more VRAM.
   --spec N             draft tokens per round, 0 to 3 (2)
   --margins A,B[,C]    acceptance margins of the drafts (0.5,1); --no-margins: none
   --call-margins A,B,C inside tool calls: 3 MTP drafts verified by these margins (0.5,1,2 with --suffix
                        auto); --no-call-margins: the --spec / --margins policy there too
   --suffix auto|K      draft from an earlier occurrence of the last K tokens (auto); --no-suffix: never
-  --shortlist N        size of the draft vocabulary (40960)
+  --shortlist N        static draft tokens (40960), rounded down in groups of 4096
+                       0 for full vocabulary, otherwise at least 4096. Ignored with --spec 0
   --prefill FORMAT     number format of the prompt pass: f16, dense or split (f16)
   --round-log FILE     append one JSON line per generation round to FILE
 
@@ -79,7 +84,7 @@ The model is opened at start and loaded into VRAM by the first chat request (--p
 ";
 
 /// Options that take a value.
-const VALUES: [&str; 29] = [
+const VALUES: [&str; 30] = [
     "--park",
     "--park-budget",
     "--host-cache-budget",
@@ -91,6 +96,7 @@ const VALUES: [&str; 29] = [
     "--port",
     "--ctx",
     "--kv",
+    "--kv-hot",
     "--spec",
     "--margins",
     "--call-margins",
@@ -111,7 +117,8 @@ const VALUES: [&str; 29] = [
     "--presence-penalty",
 ];
 /// Options without one.
-const FLAGS: [&str; 6] = [
+const FLAGS: [&str; 7] = [
+    "--image-strict-max",
     "--no-tools-note",
     "--no-margins",
     "--no-suffix",
@@ -170,6 +177,26 @@ pub fn check_prefill_chunk() -> Result<(), String> {
     }
 }
 
+pub fn kv_format(ctx: u32, explicit: Option<&str>) -> Result<bool, String> {
+    match explicit {
+        None => Ok(ctx > 65536),
+        Some("q8") => Ok(true),
+        Some("f16") => Ok(false),
+        Some(o) => Err(format!("--kv {o}: q8 or f16")),
+    }
+}
+
+pub fn kv_hot(ctx: u32, value: &str) -> Result<u32, String> {
+    if ctx != 262144 {
+        return Err("--kv-hot requires --ctx 262144".into());
+    }
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|&n| (engine::attn::HOT_MIN..ctx).contains(&n) && n.is_multiple_of(1024))
+        .ok_or_else(|| format!("--kv-hot {value}: expected a multiple of 1024 from 4096 to 261120"))
+}
+
 /// Validate against the mandatory resident planes before opening the model or device.
 pub fn host_cache_budget(gib: &str, resident: u64) -> Result<u64, String> {
     let n = gib
@@ -193,6 +220,29 @@ mod tests {
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn kv_boundaries() {
+        assert_eq!(kv_format(65536, None), Ok(false));
+        assert_eq!(kv_format(98304, None), Ok(true));
+        for ctx in [65536, 98304, 131072, 262144] {
+            assert_eq!(kv_format(ctx, Some("q8")), Ok(true));
+            assert_eq!(kv_format(ctx, Some("f16")), Ok(false));
+        }
+        assert!(kv_format(65536, Some("q4")).is_err());
+        assert_eq!(
+            check(&args("--ctx 262144 --seqs 2 --kv-hot 98304")),
+            Ok(Early::Serve)
+        );
+        assert!(check(&args("--kv-hot")).is_err());
+        for n in [4096, 41984, 98304, 106496, 131072, 261120] {
+            assert_eq!(kv_hot(262144, &n.to_string()), Ok(n));
+        }
+        for bad in ["0", "3072", "4097", "262144", "-1", "abc"] {
+            assert!(kv_hot(262144, bad).is_err());
+        }
+        assert!(kv_hot(131072, "65536").is_err());
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod grids;
+
 /// Operands of the routed experts in two f16 parts ([`prefill_format`] split or dense). The scratch is
 /// laid out for this form.
 fn split() -> bool {
@@ -220,7 +222,7 @@ impl Prefill {
         let exp_gu = (!std::env::var("PF_EXP_GU").is_ok_and(|v| v == "0")
             && !split
             && !std::env::var("PF_EXACT").is_ok_and(|v| v == "1"))
-        .then(|| gpu.kernel("gemm_expgu_iq4_xs", kernels::GEMM_EXPGU_IQ4_XS, 32, &[]))
+        .then(|| grids::gate_up(gpu))
         .transpose()?;
         Ok(Prefill {
             #[cfg(feature = "kernel-tuning")]
@@ -233,15 +235,13 @@ impl Prefill {
             post: k("pf_hc_post", kernels::PF_HC_POST)?,
             comb: k("pf_combine", kernels::PF_COMBINE)?,
             conv: k("pf_gdn_conv", kernels::PF_GDN_CONV)?,
-            delta: k("pf_gdn_delta", kernels::PF_GDN_DELTA)?,
-            #[cfg(test)]
-            delta_groups: 4,
+            delta: grids::delta(gpu)?,
             ple_mix: k("pf_ple_mix", kernels::PF_PLE_MIX)?,
             ple_conv: k("pf_ple_conv", kernels::PF_PLE_CONV)?,
             mtp_in_batch: mtp_batch()
                 .then(|| k("pf_mtp_in", kernels::PF_MTP_IN))
                 .transpose()?,
-            sort: moe::sort_kernel(gpu)?,
+            sort: grids::sort(gpu)?,
             gather: k("pf_moe_gather", kernels::PF_MOE_GATHER)?,
             attn_q8: gpu.kernel("pf_attn_q8", kernels::PF_ATTN_Q8, 32, &[0, 0])?,
             attn_q8_ring: (hot != 0)
@@ -344,7 +344,7 @@ impl Prefill {
             self.post,
             self.comb,
             self.conv,
-            self.delta,
+            self.delta.0,
             self.ple_mix,
             self.ple_conv,
             self.sort,
@@ -357,7 +357,7 @@ impl Prefill {
         {
             gpu.destroy_kernel(k);
         }
-        if let Some(k) = self.exp_gu {
+        if let Some((k, _)) = self.exp_gu {
             gpu.destroy_kernel(k);
         }
         if let Some((k, _)) = self.upmix {

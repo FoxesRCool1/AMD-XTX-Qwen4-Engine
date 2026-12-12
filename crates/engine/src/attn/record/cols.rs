@@ -138,7 +138,7 @@ impl AttnKernels {
             );
         }
         r.barrier();
-        let scan = if self.shallow() {
+        let scan = if self.single_pass() {
             blocks.min(32768)
         } else {
             blocks
@@ -167,7 +167,7 @@ impl AttnKernels {
             // the sliced top-k has a barrier of its own: one sequence after the other
             for (i, q) in seqs.iter().enumerate() {
                 let c0 = q.c0 as u64;
-                if i > 0 && !self.shallow() && !(self.hot != 0 && self.topk_one) && blocks > 32768 {
+                if i > 0 && !self.single_pass() && blocks > 32768 {
                     r.barrier();
                 }
                 self.record_topk_tier(

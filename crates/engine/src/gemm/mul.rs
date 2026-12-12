@@ -2,6 +2,28 @@
 
 use super::*;
 
+pub(super) fn is_r9700(name: &str) -> bool {
+    let model = name.split_once(" (").map_or(name, |(model, _)| model);
+    model.ends_with("Radeon AI PRO R9700")
+}
+
+/// Single-F16 products on the R9700. The generic 512-wave threshold keeps
+/// small tiles too long on partial chunks. Match the actual projection and
+/// padded token count. The mixer has 16 independent K segments.
+fn r9700_tile(rows: u32, k: u32, segs: u32, np: u32) -> Option<(u32, u32)> {
+    match (rows, k, segs, np) {
+        (512, 2048, 1, 448..=960) => Some((2, 2)),
+        (2048, 512 | 4096, 1, 128 | 192) => Some((2, 2)),
+        // Just past 512 tokens, four token tiles per wave leave most
+        // waves in the second workgroup idle. Halve the token dimension.
+        (2048, 512 | 4096, 1, 576 | 640) => Some((4, 2)),
+        (2048, 512 | 4096, 1, 320..=960)
+        | (8192, 256 | 2048, 1, 192)
+        | (260, 8192, 16, 192 | 320 | 384) => Some((4, 4)),
+        _ => None,
+    }
+}
+
 impl Gemm {
     /// `c[t][0 .. pad(rows)] = A · b[t]` for `t < pad(n)`: `a` = decoded weight tiles, `b` = packed
     /// activations, `c` f32 with `c_stride ≥ pad(rows)` floats per token (rows beyond `rows` come out 0).
@@ -46,12 +68,18 @@ impl Gemm {
         assert!(segs == 1 || c_seg as u64 >= (np as u64 - 1) * c_stride as u64 + m as u64);
         assert!(c_stride >= m, "c_stride {c_stride} < padded rows {m}");
         let split = self.split && !self.hi_only.get();
-        let (tm, tn) = self
-            .tile_override
-            .get()
-            .unwrap_or_else(|| wave_tile(m * segs, np, split));
         let correction = self.correction.get().specialization(split);
         let form = self.form.get();
+        let (tm, tn) = self.tile_override.get().unwrap_or_else(|| {
+            if self.r9700
+                && !self.split
+                && form == Form::default()
+                && let Some(tile) = r9700_tile(rows, k, segs, np)
+            {
+                return tile;
+            }
+            wave_tile(m * segs, np, split)
+        });
         let wm = form.wm.max(1);
         assert!(
             WAVES.is_multiple_of(wm),
@@ -114,5 +142,40 @@ impl Gemm {
                 c_seg,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn match_r9700_model_before_driver_suffix() {
+        assert!(is_r9700("AMD Radeon AI PRO R9700 (RADV GFX1201)"));
+        assert!(!is_r9700("AMD Radeon AI PRO R9700X"));
+        assert!(!is_r9700("AMD Radeon RX 7900 XTX (RADV NAVI31)"));
+    }
+
+    #[test]
+    fn r9700_partial_chunks_use_padded_widths() {
+        let out = |n| r9700_tile(2048, 4096, 1, pad(n));
+        assert_eq!(out(64), None);
+        assert_eq!(out(65), Some((2, 2)));
+        assert_eq!(out(192), Some((2, 2)));
+        assert_eq!(out(193), None);
+        assert_eq!(out(257), Some((4, 4)));
+        assert_eq!(out(512), Some((4, 4)));
+        assert_eq!(out(513), Some((4, 2)));
+        assert_eq!(out(640), Some((4, 2)));
+        assert_eq!(out(641), Some((4, 4)));
+        assert_eq!(out(960), Some((4, 4)));
+        assert_eq!(out(961), None);
+        assert_eq!(r9700_tile(512, 2048, 1, 384), None);
+        assert_eq!(r9700_tile(512, 2048, 1, 448), Some((2, 2)));
+        assert_eq!(r9700_tile(8192, 2048, 1, 192), Some((4, 4)));
+        assert_eq!(r9700_tile(260, 8192, 16, 320), Some((4, 4)));
+        assert_eq!(r9700_tile(260, 8192, 16, 256), None);
+        assert_eq!(r9700_tile(260, 8192, 1, 320), None);
+        assert_eq!(r9700_tile(2048, 2048, 1, 320), None);
     }
 }

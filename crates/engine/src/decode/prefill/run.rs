@@ -87,7 +87,7 @@ impl<'g> Decoder<'g> {
                         Mixer::Attn(w, c) => self.pf_attn(&mut r, pf, w, c, n, nr, pos0, il / 4),
                     }
                 } else {
-                    self.pf_moe(&mut r, pf, &l.moe, n);
+                    self.pf_moe(&mut r, pf, &l.moe, n, nr);
                 }
                 r.barrier();
                 pending = Some(Combine {

@@ -105,7 +105,7 @@ pub fn x_bytes(n: u32, k: u32) -> u64 {
     pad(n) as u64 * k as u64 * 2
 }
 
-/// Wave tile (TM, TN) in units of 16 rows / tokens for a padded `m × n` product: the largest tile that
+/// Generic wave tile (TM, TN) in units of 16 rows / tokens for a padded `m × n` product: the largest tile that
 /// still leaves enough waves to fill the GPU (rule from `--test gemm`, see TODO 7.2).
 pub fn wave_tile(m: u32, n: u32, split: bool) -> (u32, u32) {
     let waves = |t: u32| (m / (16 * t)) as u64 * (n / (16 * t)) as u64;
@@ -165,6 +165,7 @@ pub struct Gemm {
     pack: Kernel,
     /// Product kernels by wave tile and correction mode, created on first use.
     mul: std::cell::RefCell<Vec<(MulVariant, Kernel)>>,
+    r9700: bool,
     /// Experiments: force this wave tile.
     pub tile_override: std::cell::Cell<Option<(u32, u32)>>,
     /// Split operands (`inc/f16split.glsl`): hi + lo / 4096 for weights and activations, 3 products.
@@ -214,6 +215,7 @@ impl Gemm {
             dq,
             pack: gpu.kernel("pack16", kernels::PACK16, 32, &[])?,
             mul: std::cell::RefCell::new(Vec::new()),
+            r9700: mul::is_r9700(&gpu.name),
             tile_override: std::cell::Cell::new(None),
             split,
             correction: std::cell::Cell::new(Correction::Both),

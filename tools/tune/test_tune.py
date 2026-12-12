@@ -56,7 +56,7 @@ pipelineCacheUUID = abc
 class Decisions(unittest.TestCase):
     def test_plan(self):
         full = list(runner.plan(None))
-        self.assertEqual(len(full), 36)
+        self.assertEqual(len(full), 39)
         self.assertEqual(len({j[0] for j in full}), len(full))
         self.assertEqual(full[-1][3]["PAD_A"], "2048,256")
         self.assertEqual(full[-1][3]["PAD_B"], "2048,101,155")
@@ -236,6 +236,36 @@ class Decisions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 flight.filters(path)
 
+    def test_norm_grids(self):
+        for name, wg in flight.NORM.items():
+            self.assertIn("delta:" + name, flight.variants()["xp_gdn_gnorm", 32, wg])
+            self.assertEqual(4096 % wg, 0)
+            self.assertEqual(wg % 128, 0)
+        text = "DELTA_BITS norm256 4873728\nDELTA_BITS 128x8 4873728\n" + ab(
+            -3, -75
+        ).replace("w64", "norm256").replace("all", "128x8")
+        self.assertEqual(
+            next(metrics.windows([text, text], "delta"))["verdict"], "needs-bits"
+        )
+        with self.assertRaises(ValueError):
+            list(metrics.windows([text.replace("norm256", "norm384")] * 2, "delta"))
+
+    def test_gdn_profile_dates_only_measured_kernels(self):
+        profile = "GPU us per window (timestamps on)\n"
+        profile += "gdn_gnorm 1 2 3\ngdn_delta_win 1 2 4\ntotal 3 6 8\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "delta-2.ok").touch()
+            for shape, kernel in [("norm256", "gdn_gnorm"), ("32x4", "gdn_delta_win")]:
+                runs = {
+                    "window-profile-1": profile,
+                    "delta-2": f"DELTA_BITS {shape} 4873728\n",
+                }
+                rows = REPORT["costs"](runs, folder)
+                self.assertEqual(
+                    [r["kernel"] for r in rows if r["last_sweep_utc"] != "-"], [kernel]
+                )
+
     def test_delta_grid(self):
         self.assertEqual(len(flight.DELTA), 16)
         for wg, rows in flight.DELTA.values():
@@ -254,24 +284,63 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics.chunk([chunk(-20), ""], "1.0.2", True)
 
-    def test_sort(self):
-        self.assertEqual([j[0] for j in runner.plan({"sort"})], ["sort-1", "sort-2"])
-        for wg in (256, 512, 1024):
-            self.assertIn(f"sort:{wg}", flight.variants()["xp_pf_moe_sort", 32, wg])
-        a = chunk(-12).replace("CHUNK", "SORT 512")
-        b = chunk(-8).replace("CHUNK", "SORT 512")
-        self.assertEqual(next(metrics.sorts([a, b]))["verdict"], "keep")
-        self.assertEqual(next(metrics.sorts([a, a]))["verdict"], "needs-bits")
-        with self.assertRaises(ValueError):
-            list(metrics.sorts([a, b.replace("SORT 512", "SORT 256")]))
+    def test_window_baseline_coverage(self):
+        old = ab(-1, -60)
+        current = "GRID_BITS w64 1600 2565120\n" + old
+        self.assertEqual(
+            next(metrics.windows([current, current]))["verdict"], "needs-bits"
+        )
+        for bad in [old, current.replace("1600", "0"), current.replace("2565120", "0")]:
+            with self.assertRaises(ValueError):
+                list(metrics.windows([current, bad]))
 
-    def test_gdn(self):
-        a = chunk(-12).replace("CHUNK", "GDN 64")
-        b = chunk(-8).replace("CHUNK", "GDN 64")
-        self.assertEqual(next(metrics.gdns([a, b]))["verdict"], "keep")
-        self.assertEqual(next(metrics.gdns([a, a]))["verdict"], "needs-bits")
-        with self.assertRaises(ValueError):
-            list(metrics.gdns([a, b.replace("GDN 64", "GDN 256")]))
+    def test_prefill_workgroups(self):
+        for family, (kernel, sizes) in flight.PREFILL_GRIDS.items():
+            for wg in sizes:
+                self.assertIn(
+                    f"{family}:{wg}", flight.variants()["xp_" + kernel, 32, wg]
+                )
+            label = f"{family.upper()} {sizes[0]}"
+            a = chunk(-12).replace("CHUNK", label)
+            b = chunk(-8).replace("CHUNK", label)
+            self.assertEqual(
+                next(metrics.workgroups([a, b], family))["verdict"], "keep"
+            )
+            self.assertEqual(
+                next(metrics.workgroups([a, a], family))["verdict"], "needs-bits"
+            )
+            with self.assertRaises(ValueError):
+                list(metrics.workgroups([a, b.replace(label, label + "0")], family))
+
+    def test_prefill_finalists_use_own_splits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for family, (_, sizes) in flight.PREFILL_GRIDS.items():
+                for i in [1, 2]:
+                    data = chunk(-11).replace("CHUNK", f"{family.upper()} {sizes[0]}")
+                    data += chunk(-8).replace("CHUNK", f"{family.upper()} {sizes[1]}")
+                    (root / f"{family}-{i}.log").write_text(data)
+                jobs = list(gates.with_checks(runner.plan({family}), root))
+                if family == "gu":
+                    self.assertEqual(jobs.pop(0)[0], "gu-bits-1")
+                suffix = f"{family}-wg{sizes[0]}"
+                self.assertEqual(
+                    [j[0] for j in jobs],
+                    [
+                        f"{family}-1",
+                        f"{family}-2",
+                        "pad-1",
+                        f"pad-{suffix}",
+                        "deep-1",
+                        f"deep-{suffix}",
+                    ],
+                )
+                for base, candidate in [(jobs[2], jobs[3]), (jobs[4], jobs[5])]:
+                    self.assertEqual(
+                        candidate[3],
+                        base[3] | {f"PF_{family.upper()}_WG": str(sizes[0])},
+                    )
+                    self.assertEqual(candidate[4], "bits")
 
     def test_filter(self):
         with (

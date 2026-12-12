@@ -13,6 +13,8 @@ xtx-sparse = []
 kernel-tuning = []
 # Force independent Q8 queries even in dense rounds, for comparison.
 independent-prefill = []
+# Keep dense Q8 boundary partials causal. This can change seeded output.
+causal-prefill = []
 
 [dependencies]
 gguf = { path = "../gguf" }

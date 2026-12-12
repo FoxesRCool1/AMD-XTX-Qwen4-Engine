@@ -5,8 +5,8 @@ use super::*;
 impl<'g> Decoder<'g> {
     /// Makes the decoder's sequence the first `len` positions of resident sequence `from`, which
     /// keeps everything it has: `len` must be one of its checkpoints ([`Decoder::seq_checkpoint_at`]).
-    /// The cells and pooled keys are copied on the card (tiered: host block to host block, the ring
-    /// fills on demand) and the state comes from the checkpoint; the decoder then stands at `len`
+    /// Copy on the card when both rings contain the prefix. Otherwise sync the source
+    /// and copy its host history. The state comes from the checkpoint at `len`,
     /// with no checkpoints of its own, as after [`Decoder::unpark`] + [`Decoder::restore`].
     pub fn seq_fork(&mut self, from: usize, len: u32) -> Result<()> {
         assert!(len > 0 && from != self.seat);
@@ -24,7 +24,8 @@ impl<'g> Decoder<'g> {
             .find(|s| s.len == len)
             .expect("no checkpoint at this length");
         let mut r = Ok(());
-        if c.tiered() {
+        let via_host = c.tiered() && (len > self.kv_hot || !tier::Tier::covers(&src.tier, len));
+        if via_host {
             // the source's host blocks are made to hold all of the prefix first
             for which in [tier::TRUNK, tier::MTP] {
                 let mut t = src.tier[which];
@@ -39,7 +40,7 @@ impl<'g> Decoder<'g> {
         let r = r.and_then(|_| {
             self.gpu.once(|r| {
                 for (i, (dst, from)) in self.caches.iter().zip(&src.caches).enumerate() {
-                    if c.tiered() {
+                    if via_host {
                         r.copy(&src.hosts[i], c.hk(), &self.hosts[i], c.hk(), cells);
                         r.copy(&src.hosts[i], c.hv(), &self.hosts[i], c.hv(), cells);
                     } else {
@@ -50,9 +51,14 @@ impl<'g> Decoder<'g> {
                 }
             })
         });
-        if c.tiered() {
-            // whatever the copy did, the rings hold nothing of the sequence in host memory
+        if via_host {
             self.tier_replaced(len);
+        } else if c.tiered() {
+            if r.is_ok() {
+                self.tier_restored_ring(len);
+            } else {
+                self.tier_replaced(0);
+            }
         }
         // the decoder's own checkpoints belong to the sequence that was replaced
         self.checkpoint_trim(0, true);

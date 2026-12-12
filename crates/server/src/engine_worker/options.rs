@@ -5,7 +5,7 @@ use engine::spec;
 use std::time::Duration;
 
 pub struct Options {
-    /// Cells of a sequence: 65536, 131072 or 262144 (tiered K/V cache) — with several resident
+    /// Cells of a sequence: up to 131072 on the card or 262144 (tiered K/V cache) — with several resident
     /// sequences what each of them has (`engine::decode::seq_room`).
     pub ctx: u32,
     /// Cells per K/V plane on the card (`ctx`, or the ring of a tiered cache).

@@ -58,6 +58,11 @@ impl Model {
             for c in 0..=last {
                 let got = if self.shallow {
                     self.seen[3] += 1;
+                    // A deeper second seat can force this same submission
+                    // to read the oldest cells from the host instead.
+                    if c + self.hot < ring_end(pos, n) {
+                        assert_eq!(self.host[c as usize], self.ring[c as usize]);
+                    }
                     self.ring[c as usize]
                 } else if c + self.hot < ring_end(pos, n) {
                     self.seen[0] += 1;
@@ -77,6 +82,47 @@ impl Model {
     /// The sequence is cut back to `len` (rejected columns, a restore).
     fn cut(&mut self, len: u32) {
         self.seq.truncate(len as usize);
+    }
+}
+
+#[test]
+fn returned_payload_keeps_only_unwritten_cells() {
+    let mut prefix = 4093;
+    for (pos, n, expected) in [
+        (4093, 3, 4093),
+        (4090, 4, 4090),
+        (2001, 64, 2001),
+        (3000, 4, 2001),
+        (4093, 4, 0),
+        (100, 1, 0),
+    ] {
+        prefix = retained_prefix(prefix, 4096, pos, n);
+        assert_eq!(prefix, expected);
+    }
+}
+
+#[test]
+fn plain_through_last_slot_and_mirror_for_mixed_pairs() {
+    use crate::attn::{shallow_limit, shallow_next};
+    for hot in [41984, 106496, 131072, 147456] {
+        let limit = hot.min(131072);
+        assert_eq!(shallow_limit(hot), limit);
+        assert!(shallow_next(true, hot, limit));
+        assert!(!shallow_next(true, hot, limit + 1));
+        assert!(!shallow_next(false, hot, limit - 4095));
+        assert!(shallow_next(false, hot, limit - 4096));
+        // A cut after a wrap must restore slot zero for plain attention.
+        let mut cut = Tier::replaced(hot + 1);
+        assert_eq!(cut.before(hot, limit - 1, 1).0, Some((0, limit - 1)));
+        assert!(Tier::covers(&[cut, cut], limit));
+        assert!(!Tier::covers(&[cut, Tier::replaced(limit)], limit));
+        if hot == limit {
+            let mut direct = Tier::restored_ring(hot - 1);
+            assert_eq!(direct.before(hot, hot - 1, 1), (None, Some((0, HOT_AHEAD))));
+            assert!(Tier::covers(&[direct, cut], hot));
+            direct.before(hot, hot, 1);
+            assert!(!Tier::covers(&[direct, cut], hot));
+        }
     }
 }
 

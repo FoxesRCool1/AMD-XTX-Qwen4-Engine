@@ -44,7 +44,7 @@ pub fn seq_slots(ctx: u32, hot: u32, seqs: usize) -> u32 {
 
 /// (cells, cells per K/V plane on the card) of each of `seqs` resident sequences on the card bytes
 /// one sequence's caches take at a context of `ctx` cells (TODO MA2; `seqs` = 1: `ctx` and
-/// [`kv_hot`]). An untiered cache is divided: every sequence has `ctx / seqs` cells (a power of two),
+/// [`kv_hot`]). An untiered cache is divided: every sequence has `ctx / seqs` cells for one or two seats,
 /// all on the card. A tiered cache keeps `ctx` cells per sequence in host memory; the rings share
 /// what one ring and its slot cache take, less the pooled keys, the raw-key rings and the slot
 /// blocks of the other sequences and their recurrent state (`state` bytes each), in steps of 1,024

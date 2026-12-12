@@ -14,6 +14,11 @@ pub struct GdnSeq<'a> {
     pub cols: u32,
 }
 
+#[cfg(feature = "kernel-tuning")]
+mod grid;
+#[cfg(feature = "kernel-tuning")]
+use grid::Grid;
+
 pub struct GdnKernels {
     pub(crate) conv: Kernel,
     pub(crate) delta: Kernel,
@@ -21,7 +26,7 @@ pub struct GdnKernels {
     pub(crate) conv_win: Kernel,
     pub(crate) delta_win: Kernel,
     #[cfg(feature = "kernel-tuning")]
-    trials: Vec<(String, Kernel, u32)>,
+    trials: Vec<(String, Kernel, Grid)>,
     #[cfg(feature = "kernel-tuning")]
     active: Option<usize>,
 }
@@ -58,10 +63,8 @@ impl GdnKernels {
         } else if let Some(i) = self.trials.iter().position(|v| v.0 == name) {
             Some(i)
         } else {
-            let (wg, rows) = delta_shape(name)?;
-            let groups = 128 / ((wg / 32) * rows);
-            let k = gpu.kernel("gdn_delta_win", kernels::XP_GDN_DELTA_WIN, 32, &[wg, rows])?;
-            self.trials.push((name.to_owned(), k, groups));
+            let (k, grid) = grid::build(gpu, name)?;
+            self.trials.push((name.to_owned(), k, grid));
             Some(self.trials.len() - 1)
         };
         Ok(())
@@ -70,11 +73,19 @@ impl GdnKernels {
     #[inline]
     fn window_delta(&self) -> (&Kernel, [u32; 3]) {
         #[cfg(feature = "kernel-tuning")]
-        if let Some(i) = self.active {
-            let (_, kernel, groups) = &self.trials[i];
+        if let Some((_, kernel, Grid::Delta(groups))) = self.active.map(|i| &self.trials[i]) {
             return (kernel, [*groups, 32, 1]);
         }
         (&self.delta_win, [4, 32, 1])
+    }
+
+    #[inline]
+    fn window_norm(&self) -> (&Kernel, u32) {
+        #[cfg(feature = "kernel-tuning")]
+        if let Some((_, kernel, Grid::Norm(groups))) = self.active.map(|i| &self.trials[i]) {
+            return (kernel, *groups);
+        }
+        (&self.norm, 32)
     }
 
     /// Records one GDN layer for one token: reads `x` [2048], advances the state block at `state`,
@@ -252,9 +263,10 @@ impl GdnKernels {
         r.barrier();
         for q in seqs {
             let c0 = q.c0 as u64;
+            let (norm, groups) = self.window_norm();
             r.dispatch(
-                &self.norm,
-                [32, q.cols, 1],
+                norm,
+                [groups, q.cols, 1],
                 &NormArgs {
                     o: s.o + c0 * 4096 * 4,
                     z: s.qkvz + 8192 * 4 + c0 * 12288 * 4,
@@ -337,33 +349,5 @@ impl GdnKernels {
         ] {
             gpu.destroy_kernel(k);
         }
-    }
-}
-
-#[cfg(feature = "kernel-tuning")]
-fn delta_shape(name: &str) -> Result<(u32, u32)> {
-    let shape = name
-        .split_once('x')
-        .and_then(|(wg, rows)| Some((wg.parse().ok()?, rows.parse().ok()?)));
-    match shape {
-        Some(pair @ (32 | 64 | 128 | 256, 2 | 4 | 8 | 16)) => Ok(pair),
-        _ => Err(gpu::Error::Shader(
-            "GDN_WIN expects base or threadsxrows, e.g. 256x2".into(),
-        )),
-    }
-}
-
-#[cfg(all(test, feature = "kernel-tuning"))]
-#[test]
-fn delta_shapes_cover_each_head_exactly() {
-    for wg in [32, 64, 128, 256] {
-        for rows in [2, 4, 8, 16] {
-            let shape = delta_shape(&format!("{wg}x{rows}")).unwrap();
-            assert_eq!(shape, (wg, rows));
-            assert_eq!(128 % ((wg / 32) * rows), 0);
-        }
-    }
-    for bad in ["", "256", "0x2", "32x0", "64x3", "512x16", "32x2x4"] {
-        assert!(delta_shape(bad).is_err());
     }
 }

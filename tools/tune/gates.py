@@ -1,7 +1,7 @@
 """Re-run the correctness checks under each distinct, eligible window setting."""
 
-from flight import DELTA, GRIDS
-from metrics import windows
+from flight import GDN_WINDOWS, GRIDS, PREFILL_GRIDS
+from metrics import windows, workgroups
 
 W64 = {"MVD_WAVE": "64", "MVD8_WAVE": "64"}
 CANDIDATES = {
@@ -22,9 +22,21 @@ CANDIDATES = {
 
 def with_checks(jobs, folder):
     checked = set()
+    prefill = {}
     for job in jobs:
         yield job
-        tag, _, _, _, rule = job
+        tag, suite, test, settings, rule = job
+        if rule in PREFILL_GRIDS and tag.endswith("-2"):
+            pair = [(folder / f"{rule}-{n}.log").read_text() for n in (1, 2)]
+            for row in workgroups(pair, rule):
+                if row["verdict"] == "needs-bits":
+                    size = row["shape"].removeprefix("wg")
+                    prefill[f"{rule}-wg{size}"] = {f"PF_{rule.upper()}_WG": size}
+        # Reuse the two baseline split definitions from the manifest. Each
+        # candidate runs alone, without any GEMM or other workgroup override.
+        if tag in ("pad-1", "deep-1"):
+            for label, env in prefill.items():
+                yield f"{tag[:-2]}-{label}", suite, test, settings | env, "bits"
         if rule not in ("window", "window-set") or not tag.endswith("-2"):
             continue
         family = tag[:-2]
@@ -42,7 +54,7 @@ def with_checks(jobs, folder):
             checked.add(name)
             if family in GRIDS:
                 env = {("MOE_GRID" if family == "route" else "ATTN_GRID"): name}
-            elif family == "delta" and name in DELTA:
+            elif family == "delta" and name in GDN_WINDOWS:
                 env = {"GDN_WIN": name}
             else:
                 env = CANDIDATES[name]

@@ -2,13 +2,57 @@
 
 use super::*;
 
+struct Plan {
+    list: Vec<u32>,
+    slot_of: Vec<u32>,
+}
+
+/// Ordered static IDs and their reverse lookup. Validate the post-filter size
+/// against both the sampler slice and the full-vocabulary logits scratch.
+fn plan_shortlist(ids: &[u32], ring: u32) -> Result<Option<Plan>> {
+    use crate::sample::SLICE;
+    if ids.is_empty() && ring == 0 {
+        return Ok(None);
+    }
+    let mut slot_of = vec![u32::MAX; N_VOCAB as usize];
+    let mut list: Vec<u32> = Vec::with_capacity(ids.len().min(N_VOCAB as usize));
+    for &t in ids {
+        if t < N_VOCAB && slot_of[t as usize] == u32::MAX {
+            slot_of[t as usize] = list.len() as u32;
+            list.push(t);
+        }
+    }
+
+    let cap = (list.len() as u32).checked_add(ring)
+        .map(|n| n / SLICE * SLICE)
+        .filter(|&n| n > ring && n <= N_VOCAB)
+        .ok_or_else(|| gpu::Error::Missing(format!(
+            "invalid draft shortlist with {} unique tokens and {ring} ring slots (slice {SLICE}, vocabulary {N_VOCAB})",
+            list.len()
+        )))?;
+    for &t in &list[(cap - ring) as usize..] {
+        slot_of[t as usize] = u32::MAX;
+    }
+    list.truncate((cap - ring) as usize);
+    Ok(Some(Plan { list, slot_of }))
+}
+
 impl<'g> Decoder<'g> {
+    /// Effective static count after filtering and rounding, before opening a GPU.
+    pub fn shortlist_static_len(ids: &[u32], ring: u32) -> Result<usize> {
+        Ok(plan_shortlist(ids, ring)?.map_or(0, |p| p.list.len()))
+    }
+
     /// Draft-head shortlist (TODO 6.2): from now on the MTP drafts are picked among `ids` (most
     /// important first; duplicates and ids beyond the vocabulary are dropped) plus a ring of `ring`
     /// tokens added with [`Decoder::shortlist_add`]. The capacity is `ids.len() + ring` rounded down
     /// to whole sampler slices by trimming `ids`. An empty `ids` with `ring == 0` returns to the full
-    /// head. Only draft quality depends on this: the trunk verifies every token with the full head.
+    /// head. Other inputs must leave at least one static token after filtering and
+    /// rounding, and the total capacity must fit the full vocabulary.
+    /// Only draft quality depends on this: the trunk verifies every token with the full head.
     pub fn set_shortlist(&mut self, ids: &[u32], ring: u32) -> Result<()> {
+        // Validate before invalidating an existing shortlist and its commands.
+        let plan = plan_shortlist(ids, ring)?;
         self.cmd_draft.clear();
         self.cmd_mtp = None;
         self.seats_stale();
@@ -16,24 +60,10 @@ impl<'g> Decoder<'g> {
             self.gpu.free(sl.head);
             self.gpu.free(sl.map);
         }
-        let mut slot_of = vec![u32::MAX; N_VOCAB as usize];
-        let mut list: Vec<u32> = Vec::with_capacity(ids.len());
-        for &t in ids {
-            if t < N_VOCAB && slot_of[t as usize] == u32::MAX {
-                slot_of[t as usize] = list.len() as u32;
-                list.push(t);
-            }
-        }
-        if list.is_empty() {
-            assert_eq!(ring, 0, "a ring needs at least one static token");
+        let Some(Plan { list, slot_of }) = plan else {
             return Ok(());
-        }
-        let cap = (list.len() as u32 + ring) / crate::sample::SLICE * crate::sample::SLICE;
-        assert!(cap > ring, "shortlist smaller than one sampler slice");
-        for &t in &list[(cap - ring) as usize..] {
-            slot_of[t as usize] = u32::MAX;
-        }
-        list.truncate((cap - ring) as usize);
+        };
+        let cap = list.len() as u32 + ring;
         let row = self.head.ty.row_bytes(2048);
         assert_eq!(row % 4, 0);
         let head = self.gpu.buffer(Heap::Device, cap as u64 * row)?;
@@ -55,7 +85,11 @@ impl<'g> Decoder<'g> {
         };
         let k = &self.k.gather;
         self.gpu.once(|r| {
-            r.dispatch(k, [cap, 1, 1], &args);
+            // The frequency list plus ring can exceed 65,535 workgroups in X.
+            for first in (0..cap).step_by(65535) {
+                let n = (cap - first).min(65535);
+                r.dispatch(k, [n, 1, 1], &GatherArgs { first, ..args });
+            }
             r.barrier_host();
         })?;
         self.short = Some(Shortlist {
@@ -175,5 +209,37 @@ impl<'g> Decoder<'g> {
         })?;
         sl.dirty.clear();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample::SLICE;
+    use crate::spec::SHORTLIST_RING;
+
+    #[test]
+    fn validate_after_filtering_and_before_mutation() {
+        assert!(plan_shortlist(&[], 0).unwrap().is_none());
+        assert!(plan_shortlist(&[], SHORTLIST_RING).is_err());
+        assert!(plan_shortlist(&[N_VOCAB], SHORTLIST_RING).is_err());
+        assert!(plan_shortlist(&[1], u32::MAX).is_err());
+        let mut ids: Vec<_> = (0..SLICE - 1).collect();
+        ids.extend([0, N_VOCAB]);
+        assert!(plan_shortlist(&ids, SHORTLIST_RING).is_err());
+        ids.extend([SLICE - 1, SLICE]);
+        let plan = plan_shortlist(&ids, SHORTLIST_RING).unwrap().unwrap();
+        assert_eq!(plan.list, (0..SLICE).collect::<Vec<_>>());
+        assert_eq!(plan.slot_of[(SLICE - 1) as usize], SLICE - 1);
+        assert_eq!(plan.slot_of[SLICE as usize], u32::MAX);
+        assert!(plan_shortlist(&ids, N_VOCAB).is_err());
+    }
+
+    #[test]
+    fn arbitrary_ring_rounds_total_capacity() {
+        let plan = plan_shortlist(&[2, 1, 2], SLICE - 1).unwrap().unwrap();
+        assert_eq!(plan.list, [2]);
+        assert_eq!(plan.slot_of[1], u32::MAX);
+        assert_eq!(plan.slot_of[2], 0);
     }
 }

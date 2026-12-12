@@ -129,6 +129,10 @@ fn spec_equals_plain() {
         };
         suffixes.push((format!(" suffix {m}"), Some(p)));
     }
+    let shortlist = std::env::var("SPEC_SHORTLIST").map_or(0, |v| {
+        engine::spec::parse_shortlist(&v, depths.iter().copied().max().unwrap_or(0))
+            .expect("invalid SPEC_SHORTLIST")
+    });
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &w.model, 1 << 30).unwrap();
     let mut dec = Decoder::new(
@@ -141,11 +145,11 @@ fn spec_equals_plain() {
     )
     .unwrap();
     // SPEC_SHORTLIST = static tokens of the draft shortlist (+ a ring of 8192); unset = full head
-    if let Ok(v) = std::env::var("SPEC_SHORTLIST") {
+    if shortlist > 0 {
         let sp = tok.special_ids();
         dec.set_shortlist(
-            &engine::spec::draft_vocab(&sp, v.parse::<usize>().unwrap() - sp.len()),
-            8192,
+            &engine::spec::shortlist_ids(&sp, shortlist),
+            engine::spec::SHORTLIST_RING,
         )
         .unwrap();
         println!(

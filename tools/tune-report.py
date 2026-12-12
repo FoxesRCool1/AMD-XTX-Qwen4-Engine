@@ -14,6 +14,7 @@ from statistics import median
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tune"))
 import metrics
 
+PREFILL_FAMILIES = {k: f for f, (k, _) in metrics.PREFILL_GRIDS.items()}
 KNOBS = {
     "mvr_iq4_xs": "MVR_RPG_IQ4 / MVR_LUT / MVR_DEDUP / wave",
     "mvr_q4_k": "MVR_RPG_Q4K / MVR_Q4B / MVR_DEDUP / wave",
@@ -27,8 +28,10 @@ KNOBS = {
     "attn_topk": "test wave / load group",
     "attn_score": "test threads / blocks per wave",
     "gdn_delta_win": "test workgroup size / rows per wave",
+    "gdn_gnorm": "test heads per workgroup",
     "pf_moe_sort": "test threads per expert",
     "pf_gdn_delta": "test workgroup size",
+    "gemm_expgu_iq4_xs": "test rows per workgroup",
     "pack16": "pack16_order",
 }
 
@@ -82,16 +85,22 @@ def costs(runs, folder):
                 else k.removeprefix("attn_")
                 if k in ("attn_sparse", "attn_score", "attn_topk")
                 else "delta"
-                if k == "gdn_delta_win"
-                else "sort"
-                if k == "pf_moe_sort"
-                else "gdn"
-                if k == "pf_gdn_delta"
-                else "pack"
+                if k in ("gdn_delta_win", "gdn_gnorm")
+                else PREFILL_FAMILIES.get(k, "pack")
             )
             swept = folder / (family + "-2.ok")
             date = "-"
-            if knobs != "-" and swept.exists():
+            # Older delta sweeps did not vary normalization. Focused ones
+            # can also test normalization alone.
+            measured = True
+            if family == "delta":
+                prefix = "norm" if k == "gdn_gnorm" else r"\d+x"
+                measured = bool(
+                    re.search(
+                        rf"^DELTA_BITS {prefix}", runs.get("delta-2", ""), re.MULTILINE
+                    )
+                )
+            if knobs != "-" and swept.exists() and measured:
                 date = (
                     datetime.datetime.fromtimestamp(swept.stat().st_mtime, datetime.UTC)
                     .date()
@@ -134,13 +143,24 @@ def report(folder):
 
     for name, fn in [
         ("pack", metrics.pack),
-        ("gdn", metrics.gdns),
-        ("sort", metrics.sorts),
         ("gemm", metrics.gemms),
         ("shapes", metrics.chains),
     ]:
         if len(pair := both(name)) == 2:
             rows.extend(fn(pair))
+    for family in metrics.PREFILL_GRIDS:
+        if len(pair := both(family)) == 2:
+            grids = list(metrics.workgroups(pair, family))
+            if family == "gu" and not metrics.gu_coverage(
+                runs.get("gu-bits-1", ""), [r["shape"][2:] for r in grids]
+            ):
+                raise ValueError("missing fused expert output checks")
+            for row in grids:
+                label = f"{family}-{row['shape']}"
+                required = {"pad-1", "deep-1", f"pad-{label}", f"deep-{label}"}
+                if row["verdict"] == "needs-bits" and required <= runs.keys():
+                    row["verdict"] = "verify"
+                rows.append(row)
     for group in [
         "windows",
         "delta",
@@ -219,6 +239,8 @@ def report(folder):
 
 
 def compare(paths):
+    multi_shape = {"window-3col"} | {k + "-2048" for k in PREFILL_FAMILIES}
+
     def keyed(p):
         with p.open() as f:
             data = list(csv.DictReader(f, delimiter="\t"))
@@ -228,10 +250,7 @@ def compare(paths):
             (
                 r["family"],
                 r["kernel"],
-                r["shape"]
-                if r["kernel"]
-                in ("window-3col", "pf_gdn_delta-2048", "pf_moe_sort-2048")
-                else "",
+                r["shape"] if r["kernel"] in multi_shape else "",
             ): r
             for r in data
         }

@@ -561,6 +561,11 @@ fn main() {
     let n: usize = arg(&a, "--n", "512").parse().unwrap();
     let ctx: u32 = arg(&a, "--ctx", "65536").parse().unwrap();
     let spec: usize = arg(&a, "--spec", "0").parse().unwrap();
+    let shortlist = engine::spec::parse_shortlist(&arg(&a, "--shortlist", "40960"), spec)
+        .unwrap_or_else(|e| {
+            eprintln!("bench: {e}");
+            std::process::exit(2)
+        });
     // the profile section runs plain steps: off by default when the run is about speculation
     let profile: usize = arg(&a, "--profile", if spec > 0 { "0" } else { "64" })
         .parse()
@@ -638,11 +643,13 @@ fn main() {
     )
     .unwrap();
     // draft-head shortlist (TODO 6.2): --shortlist N static tokens + a ring of 8192 (0 = full head)
-    let shortlist: usize = arg(&a, "--shortlist", "40960").parse().unwrap();
-    if spec > 0 && shortlist > 0 {
-        let sp = tok.special_ids();
-        dec.set_shortlist(&engine::spec::draft_vocab(&sp, shortlist - sp.len()), 8192)
-            .unwrap();
+    if shortlist > 0 {
+        let ids = engine::spec::shortlist_ids(&tok.special_ids(), shortlist);
+        dec.set_shortlist(&ids, engine::spec::SHORTLIST_RING)
+            .unwrap_or_else(|e| {
+                eprintln!("bench: --shortlist {shortlist} failed validation. {e}");
+                std::process::exit(2)
+            });
     }
     // GPU time of each step from timestamps around it; `--no-span` = without them, as in the server
     // (their readback costs ≈ 30 µs per submission, TODO B4)

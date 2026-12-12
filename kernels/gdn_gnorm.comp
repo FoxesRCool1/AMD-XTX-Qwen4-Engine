@@ -1,38 +1,3 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// GDN gated RMS norm per value head: y = rms_norm(o_j, eps) · gamma · sigmoid(z). 32 workgroups × 128 threads.
-// Verify window (TODO 6.3): grid y = column; o / y [col][4096], z of column c at z + c · zs floats.
-// If st_qkv != 0 the threads also copy this window's delta-rule inputs (qkv [col][8192], ba [col][64]) to
-// the layer's store for the next window's lazy commit (gdn_delta_win.comp has finished reading the old ones).
-#include "common.glsl"
-#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
-layout(local_size_x = 128) in;
-layout(push_constant, scalar) uniform P {
-    F32Buf o;      // f32[4096]
-    F32Buf z;      // f32[4096]
-    F32Buf gamma;  // f32[128]
-    F32Buf y;      // f32[4096]
-    float eps;
-    uint zs;
-    F32Buf qkv;
-    F32Buf ba;
-    F32Buf st_qkv;
-    F32Buf st_ba;
-} p;
-shared float part[4];
-void main() {
-    uint k = gl_GlobalInvocationID.x, col = gl_WorkGroupID.y;
-    float v = p.o.v[4096u * col + k];
-    float ss = subgroupAdd(v * v);
-    if (subgroupElect()) part[gl_SubgroupID] = ss;
-    barrier();
-    float tot = part[0] + part[1] + part[2] + part[3];
-    float sc = 1.0 / sqrt(tot / 128.0 + p.eps);
-    float zz = p.z.v[p.zs * col + k];
-    p.y.v[4096u * col + k] = v * sc * p.gamma.v[gl_LocalInvocationIndex] * (1.0 / (1.0 + exp(-zz)));
-    if (uint64_t(p.st_qkv) != 0ul) {
-        p.st_qkv.v[8192u * col + k] = p.qkv.v[8192u * col + k];
-        p.st_qkv.v[8192u * col + 4096u + k] = p.qkv.v[8192u * col + 4096u + k];
-        if (k < 64u) p.st_ba.v[64u * col + k] = p.ba.v[64u * col + k];
-    }
-}
+#include "gdn_gnorm.glsl"

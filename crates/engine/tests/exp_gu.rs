@@ -75,6 +75,25 @@ fn env_u32(key: &str, default: u32) -> u32 {
 #[test]
 #[ignore = "needs the GPU"]
 fn gu_vs_three() {
+    compare(&[]);
+}
+
+/// KT3. The reference here is the original fused kernel. Exercise both
+/// even and odd counts of pair tiles, including a wave with no live pairs.
+#[cfg(feature = "kernel-tuning")]
+#[test]
+#[ignore = "needs the GPU"]
+fn gu_grid_bits() {
+    let skip = std::env::var("GU_WG_SKIP").unwrap_or_default();
+    let sizes: Vec<u32> = [64, 128]
+        .into_iter()
+        .filter(|wg| !skip.split(',').any(|v| v == wg.to_string()))
+        .collect();
+    assert!(!sizes.is_empty());
+    compare(&sizes);
+}
+
+fn compare(sizes: &[u32]) {
     let runs: Vec<u32> = std::env::var("EXP_RUN")
         .unwrap_or("32,64,128".into())
         .split(',')
@@ -196,17 +215,17 @@ fn gu_vs_three() {
                 },
             );
         };
-        let one = |r: &mut gpu::Recorder<'_>| {
+        let dispatch = |r: &mut gpu::Recorder<'_>, k: &gpu::Kernel, rows, out| {
             r.dispatch(
-                &fused,
-                [EXPERTS, FF / 64, 1],
+                k,
+                [EXPERTS, FF / rows, 1],
                 &GuArgs {
                     wg: wbufs[0].addr,
                     wu: wbufs[1].addr,
                     w_stride: stride,
                     items: items.addr,
                     b: bbuf.addr,
-                    h: h_new.addr,
+                    h: out,
                     row_bytes: rb as u32,
                     k: K,
                     rows: FF,
@@ -214,12 +233,15 @@ fn gu_vs_three() {
                 },
             );
         };
+        let one = |r: &mut gpu::Recorder<'_>| dispatch(r, &fused, 64, h_new.addr);
         // NaN patterns of different bits in the two outputs: a tile the fused kernel leaves out differs
         g.once(|r| {
             r.fill(&h_ref, 0, h_ref.size, 0x7e01_7e01);
             r.fill(&h_new, 0, h_new.size, 0x7e02_7e02);
             r.barrier();
-            three(r);
+            if sizes.is_empty() {
+                three(r);
+            }
             one(r);
         })
         .unwrap();
@@ -230,8 +252,35 @@ fn gu_vs_three() {
             .zip(got.chunks_mut(32 << 20))
             .enumerate()
         {
-            g.download(&h_ref, (i as u64) << 25, a).unwrap();
+            if sizes.is_empty() {
+                g.download(&h_ref, (i as u64) << 25, a).unwrap();
+            }
             g.download(&h_new, (i as u64) << 25, b).unwrap();
+        }
+        if !sizes.is_empty() {
+            for &wg in sizes {
+                let k = g
+                    .kernel(
+                        "gemm_expgu_iq4_xs",
+                        kernels::XP_GEMM_EXPGU_IQ4_XS,
+                        32,
+                        &[wg],
+                    )
+                    .unwrap();
+                g.once(|r| {
+                    r.fill(&h_ref, 0, h_ref.size, 0x7e01_7e01);
+                    r.barrier();
+                    dispatch(r, &k, wg / 4, h_ref.addr);
+                })
+                .unwrap();
+                for (i, dst) in want.chunks_mut(32 << 20).enumerate() {
+                    g.download(&h_ref, (i as u64) << 25, dst).unwrap();
+                }
+                assert!(want == got, "expert output mismatch at run {run}, wg {wg}");
+                println!("GU_BITS {wg} {run} {}", n / 2);
+                g.destroy_kernel(k);
+            }
+            continue;
         }
         // The gate and up sums are the same bits; the last product of the SwiGLU is rounded once here (fused
         // with the f16 conversion) and twice in swiglu_pack16: a value may be one f16 step away, no more.

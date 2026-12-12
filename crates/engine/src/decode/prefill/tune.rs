@@ -1,4 +1,4 @@
-//! KT2/KT3. Compare GEMM, sort and GDN variants in a complete serving chunk, using the same
+//! KT2/KT3. Compare GEMM, sort, fused expert and GDN variants in a complete serving chunk, using the same
 //! decoder, token positions, PLE rows and cache format. No timed readbacks.
 use super::{Decoder, gemm};
 use crate::weights::load;
@@ -24,11 +24,29 @@ fn sort_ab() {
     compare(Trial::Sort);
 }
 
+#[test]
+#[ignore = "needs the GPU"]
+fn gu_ab() {
+    compare(Trial::Gu);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Trial {
     Gemm,
     Gdn,
     Sort,
+    Gu,
+}
+
+impl Trial {
+    fn swap(self, pf: &mut super::Prefill, candidate: &mut (gpu::Kernel, u32)) {
+        match self {
+            Self::Sort => std::mem::swap(&mut pf.sort, &mut candidate.0),
+            Self::Gdn => std::mem::swap(&mut pf.delta, candidate),
+            Self::Gu => std::mem::swap(pf.exp_gu.as_mut().expect("use fused gate/up"), candidate),
+            Self::Gemm => unreachable!(),
+        }
+    }
 }
 
 fn compare(trial: Trial) {
@@ -57,29 +75,43 @@ fn compare(trial: Trial) {
     dec.set_span(true).unwrap();
     let forms = [gemm::Form::default(), gemm::Form::from_env()];
     let mut variants = vec![];
-    if trial == Trial::Gdn {
-        let skip = std::env::var("GDN_WG_SKIP").unwrap_or_default();
-        for wg in [32, 64, 256, 512] {
-            if skip.split(',').any(|w| w == wg.to_string()) {
-                continue;
-            }
-            let kernel = g
-                .kernel("pf_gdn_delta", gpu::kernels::XP_PF_GDN_DELTA, 32, &[wg])
-                .unwrap();
-            variants.push((wg, kernel));
+    let (label, sizes, name, shader): (_, &[u32], _, _) = match trial {
+        Trial::Gdn => (
+            "GDN",
+            &[32, 64, 256, 512],
+            "pf_gdn_delta",
+            gpu::kernels::XP_PF_GDN_DELTA,
+        ),
+        Trial::Sort => (
+            "SORT",
+            &[256, 512, 1024],
+            "pf_moe_sort",
+            gpu::kernels::XP_PF_MOE_SORT,
+        ),
+        Trial::Gu => (
+            "GU",
+            &[64, 128],
+            "gemm_expgu_iq4_xs",
+            gpu::kernels::XP_GEMM_EXPGU_IQ4_XS,
+        ),
+        Trial::Gemm => ("", &[], "", &[][..]),
+    };
+    let skip = std::env::var(format!("{label}_WG_SKIP")).unwrap_or_default();
+    for &wg in sizes {
+        if skip.split(',').any(|w| w == wg.to_string()) {
+            continue;
         }
-    } else if trial == Trial::Sort {
-        let skip = std::env::var("SORT_WG_SKIP").unwrap_or_default();
-        for wg in [256, 512, 1024] {
-            if skip.split(',').any(|w| w == wg.to_string()) {
-                continue;
+        let kernel = g.kernel(name, shader, 32, &[wg]).unwrap();
+        let groups = match trial {
+            Trial::Gdn => 512 / wg,
+            Trial::Gu => super::FF / (wg / 4),
+            Trial::Sort => {
+                sort::check(&g, &kernel);
+                1
             }
-            let kernel = g
-                .kernel("pf_moe_sort", gpu::kernels::XP_PF_MOE_SORT, 32, &[wg])
-                .unwrap();
-            sort::check(&g, &kernel);
-            variants.push((wg, kernel));
-        }
+            Trial::Gemm => unreachable!(),
+        };
+        variants.push((wg, (kernel, groups)));
     }
     let count = if trial == Trial::Gemm {
         2
@@ -98,23 +130,11 @@ fn compare(trial: Trial) {
             if trial == Trial::Gemm {
                 pf.gemm.form.set(forms[i]);
             } else if i > 0 {
-                let (wg, candidate) = &mut variants[i - 1];
-                if trial == Trial::Sort {
-                    std::mem::swap(&mut pf.sort, candidate);
-                } else {
-                    pf.delta_groups = 512 / *wg;
-                    std::mem::swap(&mut pf.delta, candidate);
-                }
+                trial.swap(pf, &mut variants[i - 1].1);
             }
             us[i] = dec.prefill(ids, 0, &ple, true).unwrap().unwrap().total_us;
             if trial != Trial::Gemm && i > 0 {
-                let pf = dec.pf.as_mut().unwrap();
-                if trial == Trial::Sort {
-                    std::mem::swap(&mut pf.sort, &mut variants[i - 1].1);
-                } else {
-                    std::mem::swap(&mut pf.delta, &mut variants[i - 1].1);
-                    pf.delta_groups = 4;
-                }
+                trial.swap(dec.pf.as_mut().unwrap(), &mut variants[i - 1].1);
             }
             if round == 0 {
                 // All h_nextn rows occupy one contiguous range (prefill_residual).
@@ -132,7 +152,6 @@ fn compare(trial: Trial) {
             }
         }
         if round > 0 && trial != Trial::Gemm {
-            let label = if trial == Trial::Sort { "SORT" } else { "GDN" };
             for (i, (wg, _)) in variants.iter().enumerate() {
                 println!("{label} {wg} {round} {:.3} {:.3}", us[0], us[i + 1]);
             }
@@ -140,11 +159,12 @@ fn compare(trial: Trial) {
             println!("CHUNK {round} {:.3} {:.3}", us[0], us[1]);
         }
     }
-    for (_, kernel) in variants {
+    for (_, (kernel, _)) in variants {
         g.destroy_kernel(kernel);
     }
     dec.destroy();
     dw.free(&g);
 }
 
+mod quality;
 mod sort;

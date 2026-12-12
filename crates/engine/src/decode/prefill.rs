@@ -305,14 +305,12 @@ pub(super) struct Prefill {
     /// Gate + up + SwiGLU of the routed experts in one kernel (`gemm_expgu_iq4_xs.comp`, TODO F13):
     /// the default with single f16 where gate and up are IQ4_XS; `None` (`PF_EXP_GU=0`, split, exact
     /// mode) = two products and `swiglu_pack16`.
-    exp_gu: Option<Kernel>,
+    exp_gu: Option<(Kernel, u32)>, // kernel and number of row tiles
     comb: Kernel,
     conv: Kernel,
-    delta: Kernel,
+    delta: (Kernel, u32), // kernel and number of row groups per head
     #[cfg(feature = "kernel-tuning")]
     delta_prep: Option<[Kernel; 2]>,
-    #[cfg(test)]
-    delta_groups: u32,
     ple_mix: Kernel,
     ple_conv: Kernel,
     mtp_in_batch: Option<Kernel>,

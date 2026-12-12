@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from statistics import median
 
-from flight import DELTA, DENSE, GRIDS
+from flight import DENSE, GDN_WINDOWS, GRIDS, PREFILL_GRIDS
 
 # Reference settings for the window's three-column shape (Shapes::DEFAULT).
 ROWS = {
@@ -206,9 +206,17 @@ def windows(texts, family="windows"):
     tables = list(map(ab_table, texts))
     if any(set(t) != set(tables[0]) for t in tables):
         raise ValueError("different window sets")
+    # Older combined logs predate cross-setting checks. Once present, both
+    # processes must cover every setting that preserves reduction order.
+    if family == "windows" and any("GRID_BITS " in t for t in texts):
+        names = set(tables[0]) - {"base", "lanes", "all"}
+        for text in texts:
+            checked = re.findall(r"GRID_BITS (\S+) 1600 2565120\b", text)
+            if sorted(checked) != sorted(names):
+                raise ValueError("missing window output checks")
     if family == "delta":
         names = set(tables[0]) - {"base"}
-        if not names or not names <= DELTA.keys():
+        if not names or not names.issubset(GDN_WINDOWS):
             raise ValueError("invalid GDN window set")
         for text in texts:
             # Seven windows expose 19 columns of logits and h_nextn.
@@ -306,22 +314,27 @@ def chunk_pairs(texts, prefix):
     return pairs
 
 
-def gdns(texts):
-    return workgroups(texts, "GDN", "pf_gdn_delta")
-
-
-def sorts(texts):
-    return workgroups(texts, "SORT", "pf_moe_sort")
-
-
-def workgroups(texts, label, kernel):
+def workgroups(texts, family):
+    kernel, allowed = PREFILL_GRIDS[family]
+    label = family.upper()
     sizes = [set(re.findall(rf"\b{label} (\d+) ", t)) for t in texts]
-    if not sizes[0] or sizes[0] != sizes[1]:
+    if not sizes[0] or sizes[0] != sizes[1] or not sizes[0] <= set(map(str, allowed)):
         raise ValueError(f"inconsistent {label} sizes")
     for wg in sorted(sizes[0], key=int):
         pairs = chunk_pairs(texts, label + " " + wg)
         status = "needs-bits" if all(b <= 0.99 * a for a, b in pairs) else "keep"
         yield summarize("prefill", kernel + "-2048", "wg" + wg, pairs, status)
+
+
+def gu_coverage(text, sizes):
+    """Every timed tile must reproduce all 256 experts at all eight lengths."""
+    expected = {(int(wg), n, n * 256 * 512) for wg in sizes for n in range(16, 129, 16)}
+    rows = re.findall(r"\bGU_BITS (\d+) (\d+) (\d+)\b", text)
+    return (
+        bool(expected)
+        and len(rows) == len(expected)
+        and {tuple(map(int, row)) for row in rows} == expected
+    )
 
 
 def chunk(texts, form, pad):

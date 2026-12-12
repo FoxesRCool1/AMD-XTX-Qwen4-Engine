@@ -362,5 +362,10 @@ async fn detokenize(State(app): State<Arc<App>>, body: Bytes) -> Result<Json<Val
 
 async fn apply_template(State(app): State<Arc<App>>, body: Bytes) -> Result<Json<Value>, ApiError> {
     let req = parse(&body)?;
-    Ok(Json(json!({"prompt": render_prompt(&app, &req)?})))
+    let (prompt, image_tokens) = render_prompt(&app, &req)?;
+    let mut result = json!({"prompt": prompt});
+    if image_tokens > 0 {
+        result["image_tokens"] = json!(image_tokens);
+    }
+    Ok(Json(result))
 }

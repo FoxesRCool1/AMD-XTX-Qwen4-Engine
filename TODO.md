@@ -659,8 +659,8 @@ Card work: one script and one ask per box that has `card`.
   Dry plan, K6 replay, packaged run and restart checked. 401 shader specializations screened.
   Automatic clocks only. Of 16 window settings none qualified. Whole-chunk GEMM gained
   0.70% / 0.44%. Q8 paired attention failed irregular `prefill_pad` on the reference and candidate.
-  No defaults changed. The fixed-clock run below remains open.
-- [ ] KT2 `card` **The rerun on today's kernels.** K6's sweep (2026-12-08 00:40) is older than K5, K10,
+  No defaults changed. See KT2 for the fixed-clock run.
+- [x] KT2 `card` **The rerun on today's kernels.** K6's sweep (2026-12-08 00:40) is older than K5, K10,
   K11 and Z4 — and Z4 found wave64 at 4 columns two days later by hand. One script: `tune.sh` at level
   `high`. Bar, K6's rule: a shape replaces a default when the window is ≥ 0.5 % faster at 3 columns, not
   slower at 1, two processes agree and the bits are the same (`mv_cols`, `window_vs_steps`); prefill: ≥ 1 %
@@ -668,8 +668,13 @@ Card work: one script and one ask per box that has `card`.
   **R9700 sweep completed 2026-12-12** at automatic clocks. [Results](research/2026-12-12-r9700.md).
   Of 44 jobs, 40 passed. Four paired Q8 padding checks failed. Five mixer rows, GDN 32×4 and
   sparse s128x4 together improved all 30 paired decode requests (+4.87–5.02% against the frozen
-  R9700). Prefill was mixed. Keep this experimental. The fixed-clock XTX run remains for release.
-- [ ] KT3 `host` → `card` **Knobs for the kernels that have none**, in KT1's order and only for a kernel
+  R9700). Prefill was mixed. Keep this experimental.
+  **Fixed-clock XTX sweep completed 2026-12-12.** [Measurements](research/2026-12-12-kt-xtx.md).
+  All 13 exact window settings matched the reference at widths 1–4. None cleared the timing rule.
+  With the opt-in dense Q8 correction, GEMM `1.0.2` saved 0.94% / 0.84% on full chunks and
+  `1.1.4` saved less than 0.01% in both repeats. The default still fails the irregular split.
+  Keep the existing grids.
+- [x] KT3 `host` → `card` **Knobs for the kernels that have none**, in KT1's order and only for a kernel
   that owns ≥ 2 % of the window or the chunk (expected first: `gdn_delta_win` 267 µs, `attn_sparse`
   360–378, `attn_score`, `pf_gdn_delta`): threads and rows per workgroup and the wave size as
   specialization constants where the order of the sums stays, so the same bits. Each: no spill
@@ -683,6 +688,11 @@ Card work: one script and one ask per box that has `card`.
   at position 2,148. Pair only dense rounds. All nine full split checks passed on R9700.
   Investigate the increase in mean KL versus single steps (0.0115 → 0.0169 over 128
   tokens) before release. See [boundary tests](bench/results/Q8-boundary-20261212/README.md).
+  [R9700 follow-up](research/2026-12-12-kt3-q8.md). The KL increase reproduced on the
+  first passage and reversed on a second. Q8 versus F16 steps alone exceeds the maximum
+  KL limit (0.287 > 0.25). Three rounding trials did not resolve it. Keep the causal fix.
+  All three gated RMS normalization grids matched the bits. The best saved 0.30% at
+  three columns, below the 0.5% threshold. Keep 128 threads.
   Decode update 2026-12-11. All 16 `gdn_delta_win` shapes matched the original.
   At 256×2 the three-column window took 1.68% less time. The cloud server gained
   0.94% on long prompts and lost 0.75% on reasoning. Keep 128×8 as the default.
@@ -714,6 +724,18 @@ Card work: one script and one ask per box that has `card`.
   on 2,048-token chunks. All 32 CPU cases per shape and complete residual bytes matched.
   Both sorts failed at 2,051 and 2,149 with paired attention and passed with independent
   attention. Benchmark-only. [Measurements](research/2026-12-12-r9700.md).
+
+  **Fixed-clock XTX sweep completed 2026-12-12.** [Results](research/2026-12-12-kt-xtx.md).
+  GDN `64x2` and sparse `s256x4` saved 1.61% and 2.66% at three columns. Both passed
+  `mv_cols` and all 2,400 positions of `window_vs_steps`. The 1,024-thread expert sort saved
+  1.38% / 1.48% on full chunks and passed both split checks. The new fused IQ4_XS
+  workgroups matched all 256 experts at eight lengths but saved at most 0.16% pooled.
+  The opt-in `causal-prefill` feature fixed a second Q8 split error at 1,562.
+  All 128 follow-up logit rows matched independent attention. The separate Q8 versus
+  F16 step check still exceeds its worst KL limit (0.287 > 0.25).
+  The correction changed 15/15 seeded outputs. Against the corrected control, the three
+  settings together won 30/30 matched decode pairs (+2.73–3.56% on workload medians).
+  Reasoning prefill changed by −0.38% / +0.04%. Keep all three experimental.
 
 **Task C — the host side**
 

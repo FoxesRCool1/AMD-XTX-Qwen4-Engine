@@ -26,6 +26,13 @@ FORMS = [f"{wm}.{x}.{a}" for a in (0, 4, 16) for x in (0, 1) for wm in (1, 2, 4,
 COLS = range(1, 5)
 DELTA = {f"{wg}x{r}": (wg, r) for wg in (32, 64, 128, 256) for r in (2, 4, 8, 16)}
 
+NORM = {f"norm{wg}": wg for wg in (256, 512, 1024)}
+GDN_WINDOWS = (*DELTA, *NORM)
+PREFILL_GRIDS = {
+    "gdn": ("pf_gdn_delta", (32, 64, 256, 512)),
+    "sort": ("pf_moe_sort", (256, 512, 1024)),
+    "gu": ("gemm_expgu_iq4_xs", (64, 128)),
+}
 
 GRIDS = {
     "topk": {
@@ -63,15 +70,17 @@ def variants():
     add("delta:base", "gdn_delta_win", 32)
     for name, (wg, rows) in DELTA.items():
         add("delta:" + name, "xp_gdn_delta_win", 32, wg, rows)
+    add("delta:base", "gdn_gnorm", 32)
+    for name, wg in NORM.items():
+        add("delta:" + name, "xp_gdn_gnorm", 32, wg)
     add("dense-pairs", "pf_attn_pair", 32, 0, 0)
+    add("causal", "xp_pf_attn_causal", 32, 0, 0)
     for hot in (0, 8192):
         add("independent", "pf_attn_independent", 32, 0, hot)
-    add("sort:base", "pf_moe_sort", 32)
-    for wg in (256, 512, 1024):
-        add(f"sort:{wg}", "xp_pf_moe_sort", 32, wg)
-    add("gdn:base", "pf_gdn_delta", 32)
-    for wg in (32, 64, 256, 512):
-        add(f"gdn:{wg}", "xp_pf_gdn_delta", 32, wg)
+    for family, (kernel, sizes) in PREFILL_GRIDS.items():
+        add(f"{family}:base", kernel, 32)
+        for wg in sizes:
+            add(f"{family}:{wg}", "xp_" + kernel, 32, wg)
     for o in range(4):
         add("pack", "pack16_order", 32, o)
     add("pack", "pack16", 32)
@@ -233,21 +242,22 @@ def screen(bindir, output, family="navi31"):
     print(f"screened {len(cases)} specializations")
 
 
-def filters(output, independent=False):
+def filters(output, independent=False, causal=False):
     with output.open() as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     if len(rows) != len(variants()):
         raise ValueError("incomplete shader screen")
     bad = {s for r in rows if r["status"] != "ok" for s in r["owners"].split(",")}
-    if not independent and "dense-pairs" in bad:
+    if causal and "causal" in bad:
+        raise ValueError("causal prefill shader rejected")
+    if not independent and not causal and "dense-pairs" in bad:
         raise ValueError("dense paired prefill shader rejected")
     if "independent" in bad:
         raise ValueError("independent prefill shader rejected")
     if bad.intersection(
         {
             "pack",
-            "gdn:base",
-            "sort:base",
+            *(f"{family}:base" for family in PREFILL_GRIDS),
             "delta:base",
             *(f"{family}:base" for family in GRIDS),
             "gemm:1.0.0",
@@ -263,9 +273,13 @@ def filters(output, independent=False):
             family: ",".join(k for k in shapes if f"{family}:{k}" not in bad)
             for family, shapes in GRIDS.items()
         },
-        "GDN_WIN_SHAPES": ",".join(k for k in DELTA if "delta:" + k not in bad),
-        "SORT_WG_SKIP": ",".join(sorted(x[5:] for x in bad if x.startswith("sort:"))),
-        "GDN_WG_SKIP": ",".join(sorted(x[4:] for x in bad if x.startswith("gdn:"))),
+        "GDN_WIN_SHAPES": ",".join(k for k in GDN_WINDOWS if "delta:" + k not in bad),
+        **{
+            f"{family.upper()}_WG_SKIP": ",".join(
+                str(wg) for wg in sizes if f"{family}:{wg}" in bad
+            )
+            for family, (_, sizes) in PREFILL_GRIDS.items()
+        },
         "MV_SHAPES_SKIP": ",".join(sorted(x[3:] for x in bad if x.startswith("mv:"))),
         "GF_FORMS": ",".join(f for f in FORMS if "gemm:" + f not in bad),
         "TUNE_AB_SKIP": ",".join(sorted(x[3:] for x in bad if x.startswith("ab:"))),

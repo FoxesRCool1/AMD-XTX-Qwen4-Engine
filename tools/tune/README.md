@@ -20,8 +20,12 @@ python3 -m unittest discover -s tools/tune
 The same command resumes completed jobs. Use a fresh directory for independent measurements.
 See [manifest.tsv](manifest.tsv) for family names. `windows` interleaves distinct K5, K5b, K6,
 K10 and Z1 settings. Use `--only ma` for the separate split-sequence control. The default plan
-lists 36 jobs. It skips GEMM follow-ups if no form wins twice and adds two tests for each
-window finalist. A dry run only reads the plan.
+lists 39 jobs. It skips GEMM follow-ups if no form wins twice and adds two tests for each
+qualifying window or prefill finalist. A dry run only reads the plan.
+
+The combined `windows` run compares every logit and residual word at widths 1–4 with
+the original on a common prefix before timing. The `lanes` and `all` controls change
+the reduction order and stay outside the exact comparison and promotion rule.
 
 ## Decode window GDN sweep
 
@@ -38,7 +42,11 @@ The tuner builds the benchmark binaries with `engine/kernel-tuning`. Normal buil
 the pipeline cache, shape switch and `GDN_WIN` override for this experiment. Decode uses
 one wave32 reduction per row. The sweep changes threads per group (32, 64, 128, 256)
 and rows per wave (2, 4, 8, 16). `128x8` duplicates the default geometry as a control.
-Both regular windows and a standalone flush must use the selected dispatch grid.
+Both regular windows and a standalone flush use the selected delta grid.
+Three more candidates (`norm256`, `norm512`, `norm1024`) vary only the gated RMS
+normalization of the verify window. They group two, four or eight complete heads
+per workgroup and preserve the four wave32 sums per head. These trials use the
+original delta kernel. Flush has no normalization dispatch.
 
 Each process compares logits and residuals with the original shader across seven windows
 (19 columns, including rejected tokens). After warmup, eight rounds alternate the order
@@ -47,6 +55,29 @@ of the candidates. Each round measures five windows per width after a discarded 
 The 3-column saving must reach 0.5% and the 1-column delta must be nonpositive in each
 process. The fastest qualifying shape gets the full `mv_cols` and `window_vs_steps` checks.
 Other eligible shapes stay marked `needs-bits`. No switch is applied to a serving process.
+
+## Q8 accuracy diagnostic
+
+Build the engine library test executable locally without running it.
+
+```sh
+cargo test --release --locked -p engine --lib --features gpu/blocking-wait,engine/kernel-tuning --no-run
+```
+
+Copy a stripped copy of the printed test binary to the R9700 rental as
+`engine-tests`. With the model and workload paths set, run on the rental only.
+
+```sh
+for offset in 0 4096; do
+    PF_F16=1 PF_MAX_TOK=2048 KT_TEXT=long KT_OFFSET=$offset ./engine-tests \
+        --ignored --test-threads=1 --nocapture --exact decode::prefill::tune::quality::q8_paths
+done
+```
+
+Each offset starts a fresh sequence. The test compares next-token distributions
+over 128 positions after 2,624 prompt tokens and requires identical Q8 logits
+for two chunk sizes. The printed accuracy metrics are diagnostic. Run the
+separate `kv_q8_vs_f16` and prefill tests for their release thresholds.
 
 ## Decode attention sweeps
 
@@ -96,20 +127,27 @@ use a fresh test server per setting. The two overrides exist in tuning builds on
 
 ## Testing the Q8 chunk-boundary fix
 
-The default Q8 path pairs dense queries. From the first round that can select
-fewer blocks than are visible, every query reads its own ordered selection.
-The tuner records this as `dense-pairs`. Older `paired` runs used unions for
-sparse queries too. The `independent-prefill` feature disables pairing even
-for dense queries and provides a control for the transition.
+All three modes use each query's own ordered selection from the first round
+where top-k can omit blocks. Older `paired` runs used unions for sparse queries too.
 
-Use `--independent` on both the build and run commands for this variant. The runner
-checks that the mode matches the archive and records it in the measurement key.
-For an already provisioned rental, use separate output directories and archives.
+| Tuner option | Measurement key | Dense Q8 queries |
+|---|---|---|
+| Default | `dense-pairs` | Share every partial, including the boundary. This preserves released outputs but can fail the irregular split. |
+| `--causal` | `causal` | Share complete 128-cell partials. Compute each boundary separately so the first query never reads a value visible only to the second. |
+| `--independent` | `independent` | Disable pairing even in dense rounds. |
+
+Use the same option when building and running an archive. The runner checks
+the mode and records it in the measurement key. Use separate output directories
+and archives. The corresponding engine features are `causal-prefill` and
+`independent-prefill`. Both can change seeded output relative to the default.
 
 ```sh
 tools/tune.sh --cloud --independent --bundle target/xtx-independent.tar.gz
 # In the unpacked independent archive on the rental
 tools/tune.sh --cloud --independent --bin bin --only pad,deep,prefill-profile --out results-independent
+
+# Local fixed-clock test of the opt-in boundary correction
+tools/tune.sh --causal --only gu,gdn,sort --out bench/results/KT-causal
 ```
 
 `pad` compares a 2,048 + 256 split with irregular subchunks. `deep` holds the first 2,048
@@ -117,24 +155,28 @@ tokens fixed and splits the last 256 at position 2,149. Both compare all 2,304 r
 the logits and two draft tokens at each of 16 following positions. The earlier all-paired build
 failed these checks on both the XTX and R9700. A failure remains visible in the report.
 
-`--only gdn` runs the GDN workgroup sweep. The test binary substitutes 32, 64, 256 and
-512 threads in turn for 128. Each workgroup size keeps wave32 and eight rows per wave.
-The tuner checks complete residual bytes in warmup, then measures eight alternating
-rounds in each of two processes. `needs-bits` requires separate padding tests with a
-candidate build before promotion. The serving shader and grid stay fixed.
+## Prefill workgroups
 
-## Expert sorting in prefill
+Each sweep compares all 2,048 residual rows byte for byte before timing eight
+alternating rounds in two processes. A paired saving of at least 1% in both
+processes qualifies a layout for automatic `pad` and `deep` checks. Both checks
+must pass on the reference and on that layout in isolation. The tuner records
+the layout as `verify` at fixed clocks only after all four checks pass.
+Use the overrides below in a standalone test or server built with
+`engine/kernel-tuning`. Leave them unset for the control. Normal serving builds
+use the original workgroups.
 
-`--only sort` tests 256, 512 and 1,024 threads per workgroup against the original
-single-group sort. Each expert gets one, two or four threads. They count
-contiguous ranges of complete 16-slot blocks, then prefix those counts in
-input order. The test checks both slot maps, padding and the expert work list
-against a CPU sort for 32 inputs per layout. It compares all 2,048 residual
-rows byte for byte before timing eight alternating rounds in two processes.
-A 1% gain in both processes qualifies a layout for further padding and
-endpoint checks. For those checks, set `PF_SORT_WG=1024` (or 256 or 512)
-on a standalone test or server compiled with `engine/kernel-tuning`. Leave
-it unset for the control. Normal serving builds always use the original sort.
+* `--only gu` tests 64 and 128 threads against 256 in the fused IQ4_XS expert
+  gate and up projections (`PF_GU_WG`). Each pair of waves still computes 16 rows
+  in the original WMMA order. `--only gu-bits` runs just the comparison of the
+  packed f16 tiles on 256 experts for runs of 16 through 128 tokens in steps of 16.
+* `--only gdn` tests 32, 64, 256 and 512 threads against 128 in the GDN recurrence
+  (`PF_GDN_WG`). Each workgroup size keeps wave32 and eight rows per wave.
+* `--only sort` tests 256, 512 and 1,024 threads per workgroup against the original
+  single-group sort (`PF_SORT_WG`). Each expert gets one, two or four threads.
+  They count contiguous ranges of complete 16-slot blocks, then prefix those
+  counts in input order. The test checks both slot maps, padding and the expert
+  work list against a CPU sort for 32 inputs per layout.
 
 ## Automatic clocks on a rented Radeon
 
@@ -186,7 +228,7 @@ tools/tune-report.py bench/results/K6-20261208/shapes.txt
 * `winners.tsv` shows timings in microseconds and the measurement key. A chain or packing win
   is only a lead. The three-column window must improve by at least 0.5% in both processes
   with no one-column loss. The tuner excludes changes to reduction order. It runs `mv_cols`
-  and `window_vs_steps` with each eligible setting. These compare column counts and steps
+  and `window_vs_steps` with each finalist. These compare column counts and steps
   within the setting. Review against the reference before changing a default.
 * A GEMM finalist goes through two processes of eight alternating pairs on the same
   2,048-token prompt with the Q8 cache. Each process compares all residual bytes during

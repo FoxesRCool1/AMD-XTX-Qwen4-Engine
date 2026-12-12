@@ -16,7 +16,21 @@
 #extension GL_KHR_memory_scope_semantics : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #include "wbuf.glsl"
+// KT3. Two waves per 16 rows, each owning the same alternating pair
+// tiles as before. Scaling the row tile also scales both shared buffers.
+#ifdef TUNE_WG
+layout(local_size_x_id = 0) in;
+#define GU_ROWS (gl_WorkGroupSize.x / 4u)
+#define GU_BOTH (gl_WorkGroupSize.x / 2u)
+#define GU_TILES (gl_WorkGroupSize.x / 64u)
+#define GU_HALF(w) ((w) / GU_TILES)
+#else
 layout(local_size_x = 256) in;
+#define GU_ROWS 64u
+#define GU_BOTH 128u
+#define GU_TILES 4u
+#define GU_HALF(w) ((w) >> 2)
+#endif
 layout(push_constant, scalar) uniform P {
     uint64_t wg;       // gate: expert 0, row 0
     uint64_t wu;       // up
@@ -32,7 +46,7 @@ layout(push_constant, scalar) uniform P {
 layout(buffer_reference, scalar, buffer_reference_align = 2) readonly buffer A16 { float16_t v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 16) writeonly buffer D128 { uvec4 v[]; };
 const uint KS = 8u;
-shared uint lds[KS * 128u * 8u];
+shared uint lds[KS * GU_BOTH * 8u];
 #include "f16split.glsl"
 float wq[16];
 void w16(uint64_t ra, uint g);
@@ -48,7 +62,7 @@ vec4 sw(vec4 g, vec4 u) { return g / (1.0 + exp(-g)) * u; }
         uint ks = (L % 2u) * 4u + j; \
         w16(ra, kb * KS + ks); \
         [[unroll]] for (uint i = 0u; i < 8u; i++) \
-            lds[(ks * 128u + R) * 8u + i] = h2(vec2(wq[2u * i], wq[2u * i + 1u])); \
+            lds[(ks * GU_BOTH + R) * 8u + i] = h2(vec2(wq[2u * i], wq[2u * i + 1u])); \
     }
 // The whole wave for N pair tiles, without a branch around a load (gemm_exp.glsl RUN_AHEAD).
 #define RUN(N) { \
@@ -64,8 +78,8 @@ vec4 sw(vec4 g, vec4 u) { return g / (1.0 + exp(-g)) * u; }
         barrier(); \
         [[unroll]] for (uint ks = 0u; ks < KS; ks++) { \
             MA mg, mu; \
-            coopMatLoad(mg, lds, (ks * 128u + 16u * it) * 8u, 8u, gl_CooperativeMatrixLayoutRowMajor); \
-            coopMatLoad(mu, lds, (ks * 128u + 64u + 16u * it) * 8u, 8u, gl_CooperativeMatrixLayoutRowMajor); \
+            coopMatLoad(mg, lds, (ks * GU_BOTH + 16u * it) * 8u, 8u, gl_CooperativeMatrixLayoutRowMajor); \
+            coopMatLoad(mu, lds, (ks * GU_BOTH + GU_ROWS + 16u * it) * 8u, 8u, gl_CooperativeMatrixLayoutRowMajor); \
             uint nx = min(kb * KS + ks + 1u, kg - 1u); \
             [[unroll]] for (uint i = 0u; i < N; i++) { \
                 ag[i] = coopMatMulAdd(mg, q[i], ag[i]); \
@@ -87,7 +101,7 @@ vec4 sw(vec4 g, vec4 u) { return g / (1.0 + exp(-g)) * u; }
         vec4 u1 = uintBitsToFloat(uvec4(lds[o + 260u], lds[o + 261u], lds[o + 262u], lds[o + 263u])); \
         vec4 h0 = sw(g0, u0), h1 = sw(g1, u1); \
         uint qn = pq[i] + c; \
-        uint e = ((qn >> 6) * (p.rows / 16u) + mt * 4u + it) * 64u + (qn & 63u); \
+        uint e = ((qn >> 6) * (p.rows / 16u) + mt * GU_TILES + it) * 64u + (qn & 63u); \
         D128(p.h).v[2u * e + hf] = uvec4(h2(h0.xy), h2(h0.zw), h2(h1.xy), h2(h1.zw)); \
     } \
     return; \
@@ -97,11 +111,11 @@ void main() {
     uint e = p.items.v[4u * item], first = p.items.v[4u * item + 1u], cnt = p.items.v[4u * item + 2u];
     if (cnt == 0u) return;                      // uniform per workgroup
     uint L = gl_LocalInvocationIndex, wave = L / 32u, R = L / 2u;
-    // wave w: row tile w % 4 and the pair tiles w / 4, w / 4 + 2, .. of the item (gemm_exp.glsl)
-    uint it = wave & 3u, pb = wave >> 2, npt = cnt / 16u;
+    // Each row tile gets one wave for even pair tiles and another for odd ones.
+    uint it = wave & (GU_TILES - 1u), pb = GU_HALF(wave), npt = cnt / 16u;
     uint nacc = npt > pb ? (npt - pb + 1u) / 2u : 0u;   // uniform per wave
-    uint64_t ra = (R < 64u ? p.wg : p.wu) + uint64_t(e) * p.w_stride
-        + uint64_t(mt * 64u + (R & 63u)) * uint64_t(p.row_bytes);
+    uint64_t ra = (R < GU_ROWS ? p.wg : p.wu) + uint64_t(e) * p.w_stride
+        + uint64_t(mt * GU_ROWS + (R & (GU_ROWS - 1u))) * uint64_t(p.row_bytes);
     A16 B = A16(p.b);
     uint kg = p.K / 16u;
     uint pq[4], bo[4];

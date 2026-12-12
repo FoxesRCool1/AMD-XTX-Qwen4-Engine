@@ -113,6 +113,7 @@ fn switches(d: &mut Decoder, len: u32) {
         let start = Instant::now();
         let mut parked = d.park_for(len, Some(&mut next)).unwrap();
         let park = ms(start);
+        assert_eq!(d.packed_prefix, 0);
         let t = Instant::now();
         d.unpark(next).unwrap();
         let unpark = ms(t);
@@ -121,6 +122,9 @@ fn switches(d: &mut Decoder, len: u32) {
         let restore = ms(t);
         let t = Instant::now();
         refill(d, len);
+        if !d.parks_handed(len) {
+            assert_eq!(d.packed_prefix, len);
+        }
         let fill = ms(t);
         let total = ms(start);
         println!(
@@ -145,6 +149,46 @@ fn switches(d: &mut Decoder, len: u32) {
         assert_eq!(d.checkpoints(), before);
         d.set_host_cache_budget(m.budget_bytes).unwrap();
     }
+}
+
+// Exercise the split between an unchanged prefix and a dirty suffix,
+// including a draft write made while taking the end checkpoint.
+fn partial_rewrite(d: &mut Decoder) {
+    let len = 4096;
+    seed(d, len, 100);
+    let p = d.park(len).unwrap();
+    d.unpark(p).unwrap();
+    d.restore(len).unwrap();
+    let cut = len - 3;
+    let cell = AttnCache::cell_bytes(true);
+    let c = d.cache_layout();
+    let mut p = d
+        .park_with(len, None, false, |dec| {
+            dec.tier_before(tier::MTP, cut, len - cut)?;
+            assert_eq!(dec.packed_prefix, cut);
+            let last = dec.caches.last().unwrap();
+            dec.gpu.once(|r| {
+                for offset in [c.k(), c.v()] {
+                    r.fill(last, offset + u64::from(cut) * cell, 3 * cell, 999);
+                }
+            })
+        })
+        .unwrap();
+    let i = p.kv.len() - 1;
+    // SAFETY: the park has completed and the test owns the payload.
+    let kv = unsafe { p.kv[i].bytes_mut() };
+    for (plane, offset) in [0, u64::from(len) * cell].into_iter().enumerate() {
+        for t in [cut - 1, cut, len - 1] {
+            let at = (offset + u64::from(t) * cell) as usize;
+            let expected = if t < cut {
+                100 + 4 * i as u32 + plane as u32
+            } else {
+                999
+            };
+            assert_eq!(kv[at..at + 4], expected.to_ne_bytes());
+        }
+    }
+    d.unpark_drop(p);
 }
 
 #[test]
@@ -206,6 +250,7 @@ fn park_switch() {
         }
         switches(&mut d, len);
     }
+    partial_rewrite(&mut d);
     println!("CACHE peak_mib={}", d.host_cache_memory().peak_bytes >> 20);
     d.destroy();
     dw.free(&g);
@@ -320,6 +365,7 @@ fn two_histories() {
     d.cache_room(m.spare_kv_bytes, HOST_KEEP, false).unwrap();
     let after = d.host_cache_memory();
     assert_eq!(after.spare_kv_bytes, 0);
+    assert_eq!(d.packed_prefix, 0);
     assert_eq!(after.total_bytes + m.spare_kv_bytes, m.total_bytes);
     assert_eq!(after.reclaimed_bytes, m.reclaimed_bytes + m.spare_kv_bytes);
     d.destroy();

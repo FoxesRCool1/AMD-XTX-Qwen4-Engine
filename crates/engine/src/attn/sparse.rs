@@ -4,11 +4,12 @@ use super::slots::SLOTS_MIN;
 use super::*;
 
 /// The highest end (position + cells written) of a submission whose kernels may be the plain forms on
-/// a tiered cache with a ring of `hot` cells (TODO T3). Up to there no cell is cold by the ring forms'
-/// rule (`cell + HOT < position of column 0 + HOT_AHEAD`), every cell's ring slot is its index, and
-/// `attn_topk` holds the blocks (≤ 32,768): the plain forms read and write the same bytes.
+/// a tiered cache. Before the first wrap each cell's slot is its index.
+/// Tier::before refills the entire prefix and still mirrors the lookahead
+/// for a paired submission that needs the ring kernels. The single-pass
+/// top-k can cover at most 32,768 four-cell blocks.
 pub fn shallow_limit(hot: u32) -> u32 {
-    hot.saturating_sub(HOT_AHEAD).min(131072)
+    hot.min(131072)
 }
 
 /// Whether the submission that ends at cell `end` records the plain forms, given what the last one did.
@@ -90,6 +91,11 @@ impl AttnKernels {
         self.hot != 0 && self.shallow
     }
 
+    /// Also covers the interval after the ring wraps and before slicing.
+    pub(super) fn single_pass(&self) -> bool {
+        self.hot != 0 && (self.shallow || self.topk_one)
+    }
+
     fn form(&self, i: usize, q8: bool) -> &Kernel {
         match &self.ring {
             Some(ring) if !self.shallow() => &ring[i][q8 as usize],
@@ -121,7 +127,7 @@ impl AttnKernels {
         stride: u32,
         cols: u32,
     ) {
-        if !self.shallow() && !(self.hot != 0 && self.topk_one) {
+        if !self.single_pass() {
             return self.record_topk(r, step, score, sel, nsel, stride, cols);
         }
         let args = TopkArgs {

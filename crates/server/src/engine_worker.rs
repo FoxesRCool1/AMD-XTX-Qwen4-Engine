@@ -134,9 +134,11 @@ fn serve(
     let mut result = dec
         .set_host_cache_budget(opt.host_cache_budget)
         .map_err(failure);
-    if result.is_ok() && opt.depth.drafts() > 0 && opt.shortlist > special.len() {
-        let ids = spec::draft_vocab(special, opt.shortlist - special.len());
-        result = dec.set_shortlist(&ids, 8192).map_err(failure);
+    if result.is_ok() && opt.depth.drafts() > 0 && opt.shortlist > 0 {
+        let ids = spec::shortlist_ids(special, opt.shortlist);
+        result = dec
+            .set_shortlist(&ids, spec::SHORTLIST_RING)
+            .map_err(failure);
     }
     if result.is_ok() {
         // Account for the shortlist before checking the remaining device budget.

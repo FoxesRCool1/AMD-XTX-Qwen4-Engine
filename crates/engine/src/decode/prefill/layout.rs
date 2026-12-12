@@ -192,7 +192,11 @@ pub(super) fn attn_s(base: u64, t: u64, ctx: u32) -> (AttnS, u64) {
         iq: b.take(t * 512 * 4),
         score: round,
         sel: b.take(if staged(ctx) { t } else { rb } * (TOP_BLOCKS as u64 + 4) * 4),
-        uni: b.take(pair::UNION_BYTES),
+        uni: if cfg!(feature = "causal-prefill") {
+            0
+        } else {
+            b.take(pair::UNION_BYTES)
+        },
         part: round,
         o: kf,
         o16: qf,
@@ -293,5 +297,24 @@ impl Prefill {
     /// process).
     pub(in crate::decode) fn plan_for(ctx: u32, t: u32) -> PrefillPlan {
         Self::plan(ctx, t).1
+    }
+}
+
+// Both stable sorts scan 16 slots at a time. Only the dense products need
+// a 64-column tile. Keep at most one dummy token after the real hits.
+pub(super) fn routed_tokens(real: u32) -> u32 {
+    real.next_multiple_of(16 / N_USED)
+}
+
+#[test]
+fn tail_sort_fits_dense_scratch() {
+    for real in 1..=4096u32 {
+        let n = routed_tokens(real);
+        assert!(n == real || n == real + 1);
+        assert!((n * N_USED).is_multiple_of(16));
+        let padded = real.next_multiple_of(64);
+        assert_eq!(gemm::pad(n), padded);
+        assert!(max_pairs(n) <= max_pairs(padded));
+        assert!(max_items(n) <= max_items(padded));
     }
 }

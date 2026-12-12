@@ -40,7 +40,9 @@ uint64_t cell_at(uint64_t card, uint64_t host, uint64_t stage, uint cell, uint j
     return card + uint64_t(cell * 2u + j) * 272ul;
 }
 const uint NONE = 0xFFFFFFFFu;
+#ifndef CAUSAL_PAIRS
 const uint USTRIDE = 1028u;
+#endif
 const float AS = 1024.0;            // keeps a weight down to 6e-8 a normal f16
 const float NEG = -1.0 / 0.0;
 shared uint cells[128];             // cell, or NONE
@@ -105,8 +107,26 @@ void main() {
 #else
     uint ca = 2u * pair, cb = ca + 1u;
     bool has_b = cb < p.cols;
+#ifdef CAUSAL_PAIRS
+    // The last group handles B's boundary partial. Only fully visible
+    // tiles are shared. Masking a future V with a zero coefficient in a
+    // joint WMMA can still change A's result on Navi31.
+    nch -= 1u;
+    uint boundary = (p.step.v[0] + ca + 1u) / 128u;
+    if (c == nch) {
+        if (!has_b) return;
+        c = boundary;
+        ca = cb;
+        has_b = false;
+    } else if (c == boundary) {
+        has_b = false;
+    }
+    uint pa = p.step.v[0] + ca;
+    uint nu = (pa + 4u) / 4u;
+#else
     uint ub = pair * USTRIDE;
     uint nu = p.u.v[ub];
+#endif
 #endif
     uint L = gl_LocalInvocationIndex, w = gl_SubgroupID, l = gl_SubgroupInvocationID;
     if (c * 32u >= nu) {
@@ -126,6 +146,11 @@ void main() {
             uint b = r < na ? p.u.v[ub + r] : pa / 4u;
             cell = b * 4u + (L & 3u);
             if (cell <= pa) mk = 1u;
+#elif defined(CAUSAL_PAIRS)
+            // Dense prefix, no omitted blocks. B is present here only
+            // when the entire partial is visible to both queries.
+            cell = c * 128u + L;
+            if (cell <= pa) mk = has_b ? 3u : 1u;
 #else
             uint rec = p.u.v[ub + 1u + r], b = rec >> 2;
             uint pa = p.step.v[0] + ca, pb = pa + 1u;

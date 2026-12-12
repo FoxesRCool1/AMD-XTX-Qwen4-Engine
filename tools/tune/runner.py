@@ -12,8 +12,8 @@ import sys
 import time
 from pathlib import Path
 
-from build import build, bundle, digest
-from flight import GRIDS, filters, screen
+from build import attention_mode, build, bundle, digest
+from flight import GRIDS, PREFILL_GRIDS, filters, screen
 from gates import with_checks
 from metrics import gemms, grid_coverage
 
@@ -111,6 +111,10 @@ def plan(only):
     check(not only or only <= names, "unknown sweep family")
     if only and only.intersection({"chunk", "pad-candidate", "deep-candidate"}):
         only = only | {"gemm", "pad", "deep"}
+    if only and only.intersection(PREFILL_GRIDS):
+        only = only | {"pad", "deep"}
+    if only and "gu" in only:
+        only = only | {"gu-bits"}
     if only:
         only = only | {f"{family}-bits" for family in GRIDS if family in only}
     for row in rows:
@@ -136,8 +140,7 @@ def plan(only):
                 "same-product",
                 "same-tiles",
                 "chunk",
-                "gdn",
-                "sort",
+                *PREFILL_GRIDS,
             )
             else 1
         )
@@ -151,8 +154,8 @@ def run(args, jobs):
     b = args.bin.resolve()
     meta = json.loads((b / "build.json").read_text())
     check(
-        meta["attention"] == ("independent" if args.independent else "dense-pairs"),
-        "attention feature mismatch, check --independent",
+        meta["attention"] == attention_mode(args.independent, args.causal),
+        "attention feature mismatch, check --independent or --causal",
     )
     check(
         meta["wait"] == ("blocking" if args.cloud else "poll"),
@@ -212,7 +215,7 @@ def run(args, jobs):
         screen(b, tmp, gpu["family"])
         tmp.replace(stats)
         stamp.write_text(digest(stats) + "\n")
-    knobs = filters(stats, args.independent)
+    knobs = filters(stats, args.independent, args.causal)
     env = {
         k: v
         for k, v in os.environ.items()
@@ -262,8 +265,8 @@ def run(args, jobs):
         if family in GRIDS:
             check(knobs[family], f"all {family} candidates rejected")
             custom["DECODE_GRIDS"] = knobs[family]
-        if rule in ("gdn", "sort"):
-            skip = rule.upper() + "_WG_SKIP"
+        if rule in PREFILL_GRIDS or rule == "gu-bits":
+            skip = rule.removesuffix("-bits").upper() + "_WG_SKIP"
             custom[skip] = knobs[skip]
         if rule in ("chunk", "final-bits"):
             pair = [(out / f"gemm-{i}.log").read_text() for i in [1, 2]]
@@ -343,9 +346,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry", action="store_true")
     parser.add_argument("--cloud", action="store_true")
-    parser.add_argument(
+    prefill = parser.add_mutually_exclusive_group()
+    prefill.add_argument(
         "--independent", action="store_true", help="test the independent-prefill build"
     )
+    prefill.add_argument("--causal", action="store_true", help="test causal-prefill")
     parser.add_argument("--gpu", choices=TARGETS, default="xtx")
     parser.add_argument("--card", default="card1")
     parser.add_argument(
@@ -373,9 +378,10 @@ def main():
         return
     if not args.bin:
         args.bin = Path("target/tune-blocking" if args.cloud else "target/tune-poll")
-        if args.independent:
-            args.bin = args.bin.with_name(args.bin.name + "-independent")
-        build(args.bin, args.cloud, args.independent)
+        if args.independent or args.causal:
+            mode = attention_mode(args.independent, args.causal)
+            args.bin = args.bin.with_name(args.bin.name + "-" + mode)
+        build(args.bin, args.cloud, args.independent, args.causal)
     if args.bundle:
         bundle(args.bundle, args.bin)
         print("Wrote", args.bundle)

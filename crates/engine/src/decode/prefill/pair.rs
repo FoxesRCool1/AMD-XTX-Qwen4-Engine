@@ -2,7 +2,8 @@
 //! Once top-k can omit blocks, merging a neighbor's selection changes which cells
 //! share a 128-cell partial, even when those extra cells are masked before softmax.
 //! Use each query's own ordered selection then. The independent-prefill feature
-//! forces that path even for dense rounds.
+//! forces that path even for dense rounds. The causal-prefill experiment
+//! pairs only fully shared partials and computes each boundary separately.
 
 use super::*;
 
@@ -129,8 +130,13 @@ impl Stage {
     }
 }
 
+struct Dense {
+    union: Option<Kernel>,
+    attn: Kernel,
+}
+
 pub(super) struct Pair {
-    dense: Option<(Kernel, Kernel)>,
+    dense: Option<Dense>,
     attn: Kernel,
     /// Independent queries for a tiered cache (`HOT` = the ring), used unless the chunk is shallow.
     ring: Option<Kernel>,
@@ -150,11 +156,16 @@ impl Pair {
         let (name, spv) = ("pf_attn_independent", kernels::PF_ATTN_INDEPENDENT);
         let dense = if cfg!(feature = "independent-prefill") {
             None
+        } else if cfg!(feature = "causal-prefill") {
+            Some(Dense {
+                union: None,
+                attn: gpu.kernel("pf_attn_causal", kernels::XP_PF_ATTN_CAUSAL, 32, &[0, 0])?,
+            })
         } else {
-            Some((
-                gpu.kernel("pf_pair_union", kernels::PF_PAIR_UNION, 32, &[words])?,
-                gpu.kernel("pf_attn_pair", kernels::PF_ATTN_PAIR, 32, &[0, 0])?,
-            ))
+            Some(Dense {
+                union: Some(gpu.kernel("pf_pair_union", kernels::PF_PAIR_UNION, 32, &[words])?),
+                attn: gpu.kernel("pf_attn_pair", kernels::PF_ATTN_PAIR, 32, &[0, 0])?,
+            })
         };
         Ok(Some(Pair {
             dense,
@@ -173,7 +184,7 @@ impl Pair {
             .chain(
                 self.dense
                     .into_iter()
-                    .flat_map(|(union, attn)| [union, attn]),
+                    .flat_map(|d| d.union.into_iter().chain([d.attn])),
             )
             .chain(self.ring)
             .chain(self.stage)
@@ -234,29 +245,35 @@ impl Pair {
             .dense
             .as_ref()
             .filter(|_| dense_round(end) && !(deep && self.ring.is_some()));
-        let (attn, tiles, records) = if let Some((union, paired)) = dense {
+        let (attn, tiles, records, groups) = if let Some(d) = dense {
             let pairs = cols.div_ceil(2);
-            r.dispatch(
-                union,
-                [pairs, 1, 1],
-                &UnionArgs {
-                    step,
-                    sel,
-                    nsel: sel + TOP_BLOCKS as u64 * 4,
-                    u: uni,
-                    sel_stride: TOP_BLOCKS + 4,
-                    cols,
-                },
-            );
-            r.barrier();
-            (paired, pairs, uni)
+            if let Some(union) = &d.union {
+                r.dispatch(
+                    union,
+                    [pairs, 1, 1],
+                    &UnionArgs {
+                        step,
+                        sel,
+                        nsel: sel + TOP_BLOCKS as u64 * 4,
+                        u: uni,
+                        sel_stride: TOP_BLOCKS + 4,
+                        cols,
+                    },
+                );
+                r.barrier();
+                (&d.attn, pairs, uni, PARTIALS)
+            } else {
+                // No union records on dense prefixes. One extra workgroup
+                // writes the second query's boundary into its usual slot.
+                (&d.attn, pairs, sel, PARTIALS + 1)
+            }
         } else {
             let kernel = self.ring.as_ref().filter(|_| deep).unwrap_or(&self.attn);
-            (kernel, cols, sel)
+            (kernel, cols, sel, PARTIALS)
         };
         r.dispatch(
             attn,
-            [PARTIALS, 2 * tiles, 1],
+            [groups, 2 * tiles, 1],
             &PairArgs {
                 step,
                 u: records,

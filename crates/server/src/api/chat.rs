@@ -109,6 +109,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
     let Prepared {
         ids,
         images,
+        image_tokens,
         thinking,
         continues,
         tools,
@@ -232,7 +233,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
             "created": created,
             "model": app.model_id,
             "choices": [{"index": 0, "message": message, "finish_reason": finish_reason(&stats, stopped, calls)}],
-            "usage": usage(&stats),
+            "usage": usage(&stats, image_tokens),
             "timings": timings(&stats),
         }))
         .into_response());
@@ -244,6 +245,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
         started: bool,
         done: bool,
         include_usage: bool,
+        image_tokens: usize,
         n_calls: usize,
         /// JSON mode: the content passes through this ([`json_mode::JsonStream`]).
         json: Option<json_mode::JsonStream>,
@@ -295,6 +297,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
         started: false,
         done: false,
         include_usage: par.include_usage,
+        image_tokens,
         n_calls: 0,
         json: par.json.then(json_mode::JsonStream::new),
         head: [Some(String::new()), Some(String::new())],
@@ -351,7 +354,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
                 out.push(last.to_string());
                 if st.include_usage {
                     let mut u = st.chunk(json!([]));
-                    u["usage"] = usage(&stats);
+                    u["usage"] = usage(&stats, st.image_tokens);
                     out.push(u.to_string());
                 }
                 out.push("[DONE]".into());

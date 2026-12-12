@@ -8,8 +8,7 @@
 //! Normally copy whole grains to amortize the transfer over many decode steps.
 //!
 //! The kernels are the plain ones while a submission ends at or below [`crate::attn::shallow_limit`]
-//! (TODO T3): no cell is cold by the rule above and cell `c` is in slot `c` there, so nothing changes
-//! for this file.
+//! (TODO T3). They need the entire prefix in the ring at its original offsets.
 //!
 //! Parking (TODO T5): a sequence longer than the ring is parked by handing its host blocks over
 //! ([`Decoder::park`]) — the cells are not copied. The decoder goes on with other host blocks (the
@@ -41,7 +40,17 @@ pub(super) fn ring_end(pos: u32, n: u32) -> u32 {
     pos + n.max(HOT_AHEAD)
 }
 
+// A rejected speculative column is still a write. After wrap even the
+// first cell can differ, so the entire returned payload needs refreshing.
+fn retained_prefix(prefix: u32, hot: u32, pos: u32, n: u32) -> u32 {
+    if pos + n > hot { 0 } else { prefix.min(pos) }
+}
+
 impl Tier {
+    pub(super) fn covers(groups: &[Tier; 2], len: u32) -> bool {
+        groups.iter().all(|t| t.lo == 0 && t.hi >= len)
+    }
+
     /// The copies to make before kernels run at `pos ..` and write `pos .. pos + n`: (host → ring,
     /// ring → host), in that order. The state is advanced as if they and the write were made.
     fn before(&mut self, hot: u32, pos: u32, n: u32) -> (Cells, Cells) {
@@ -56,9 +65,16 @@ impl Tier {
         assert!(n <= hot);
         let t = ring_end(pos, n).saturating_sub(hot);
         let mut refill = None;
-        if self.lo > t {
-            refill = Some((t, self.lo));
-            self.lo = t;
+        // After a cut, previously evicted cells can be needed by the plain
+        // form. Keep the mirror cutoff t for mixed-depth pairs and the next wrap.
+        let first = if pos + n <= crate::attn::shallow_limit(hot) {
+            0
+        } else {
+            t
+        };
+        if self.lo > first {
+            refill = Some((first, self.lo));
+            self.lo = first;
         }
         if pos == 0 {
             self.from_ring = false;
@@ -210,13 +226,13 @@ impl<'g> Decoder<'g> {
         if self.kv_hot == self.ctx {
             return Ok(());
         }
+        self.packed_prefix = retained_prefix(self.packed_prefix, self.kv_hot, pos, n);
         let t0 = super::trace::mono();
         // TODO T3: the plain kernels while they are the same bits; a change of form drops the recordings
         let a = &mut self.k.attn;
         let shallow = !a.shallow_off && crate::attn::shallow_next(a.shallow, self.kv_hot, pos + n);
         // TODO DC5: the one-pass top-k up to 131,072 cells (exact there) also in the ring forms
-        let one =
-            a.topk_one_on && crate::attn::shallow_next(a.topk_one, 131072 + HOT_AHEAD, pos + n);
+        let one = a.topk_one_on && crate::attn::shallow_next(a.topk_one, 131072, pos + n);
         if shallow != a.shallow || one != a.topk_one {
             a.shallow = shallow;
             a.topk_one = one;
@@ -307,6 +323,7 @@ impl<'g> Decoder<'g> {
     /// Host memory was given the cells below `len` of another sequence ([`Decoder::unpark`]): the
     /// rings hold nothing of it.
     pub(super) fn tier_replaced(&mut self, len: u32) {
+        self.packed_prefix = 0;
         // the slots hold blocks of the sequence that was replaced: the next submission empties the maps
         self.slot_top = [u32::MAX; 2];
         self.tier = [Tier::replaced(len); 2];
@@ -314,10 +331,11 @@ impl<'g> Decoder<'g> {
 
     /// Both groups must cover the entire prefix, even after a cut or a seat switch.
     pub(super) fn ring_covers(&self, len: u32) -> bool {
-        len <= self.kv_hot && self.tier.iter().all(|t| t.lo == 0 && t.hi >= len)
+        len <= self.kv_hot && Tier::covers(&self.tier, len)
     }
 
     pub(super) fn tier_restored_ring(&mut self, len: u32) {
+        self.packed_prefix = 0;
         assert!(len <= self.kv_hot);
         self.slot_top = [u32::MAX; 2];
         self.tier = [Tier::restored_ring(len); 2];

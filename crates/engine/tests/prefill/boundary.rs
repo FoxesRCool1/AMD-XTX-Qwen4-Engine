@@ -2,6 +2,59 @@
 //! more token follows it. Keep the allocation and all previous chunks fixed.
 use super::*;
 
+#[cfg(any(feature = "causal-prefill", feature = "independent-prefill"))]
+/// On Navi31 the original dense pair at 1,562 changed when its neighbor
+/// was present. Check the same prefix at different offsets in a pair and
+/// across the last complete 128-cell partial, before top-k can omit blocks.
+#[test]
+#[ignore = "needs the GPU and model"]
+fn q8_dense_prefix() {
+    let c = setup(1564);
+    let g = Gpu::new().unwrap();
+    let (dw, _) = load(&g, &c.w.model, 1 << 30).unwrap();
+    let mut dec = Decoder::with_kv(
+        &g,
+        &dw,
+        131072,
+        c.w.cfg.rms_eps,
+        c.w.cfg.rope_freq_base as f32,
+        false,
+        true,
+    )
+    .unwrap();
+    let mut run = |chunks: &[usize]| {
+        dec.reset().unwrap();
+        let mut rows = Vec::new();
+        let mut pos = 0;
+        for &n in chunks {
+            dec.prefill(&c.ids[pos..pos + n], pos as u32, &c.ples(pos, n), false)
+                .unwrap();
+            for col in 1534_usize.saturating_sub(pos)..n {
+                let row = dec.prefill_residual(col as u32).unwrap();
+                assert!(row.iter().all(|v| v.is_finite()));
+                rows.push(row.into_iter().map(f32::to_bits).collect::<Vec<_>>());
+            }
+            pos += n;
+        }
+        rows
+    };
+    let reference = run(&[1024, 540]);
+    assert_eq!(reference.len(), 30);
+    for chunks in [[1024, 539, 1], [1024, 527, 13], [1024, 511, 29]] {
+        let rows = run(&chunks);
+        assert_eq!(rows.len(), reference.len());
+        for (i, (a, b)) in reference.iter().zip(rows).enumerate() {
+            assert!(
+                a == &b,
+                "dense prefix changed at {} for {chunks:?}",
+                1534 + i
+            );
+        }
+    }
+    dec.destroy();
+    dw.free(&g);
+}
+
 #[test]
 #[ignore = "needs the GPU and model"]
 fn q8_causal_prefix() {

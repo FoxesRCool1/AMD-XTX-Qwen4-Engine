@@ -7,8 +7,9 @@
 
 use crate::{Config, Grid};
 
-/// Target size `(width, height)` of an image of `w × h` pixels: both multiples of `align`, the pixel
-/// count between `min_tokens` and `max_tokens` embeddings. Float arithmetic as in the C++ (f32).
+/// Target size in pixels, using the same f32 operations as llama.cpp. Both sides
+/// are multiples of `align`. Rounding both sides up or down can put the actual
+/// embedding count outside the requested range.
 pub fn target_size(w: u32, h: u32, align: u32, min_tokens: u32, max_tokens: u32) -> (u32, u32) {
     assert!(w > 0 && h > 0, "empty image");
     let a = align as f32;
@@ -28,6 +29,31 @@ pub fn target_size(w: u32, h: u32, align: u32, min_tokens: u32, max_tokens: u32)
         wb = ceil(w as f32 * beta);
     }
     (wb, hb)
+}
+
+/// Keep the compatible resize whenever it fits. On overshoot, fit the original
+/// aspect ratio to the maximum area in cells and round both axes down. Return
+/// `None` if even a single cell on the short side would exceed the budget.
+pub fn capped_target_size(
+    w: u32,
+    h: u32,
+    align: u32,
+    min_tokens: u32,
+    max_tokens: u32,
+) -> Option<(u32, u32)> {
+    let (wo, ho) = target_size(w, h, align, min_tokens, max_tokens);
+    let budget = u64::from(max_tokens);
+    if u64::from(wo / align) * u64::from(ho / align) <= budget {
+        return Some((wo, ho));
+    }
+    // nx / ny = w / h and nx * ny = budget. Integer roots avoid an extra
+    // cell from floating-point rounding at an exact square.
+    let axis = |a, b| (budget * u64::from(a) / u64::from(b)).isqrt() as u32;
+    let (nx, ny) = (axis(w, h), axis(h, w));
+    if nx == 0 || ny == 0 {
+        return None;
+    }
+    Some((nx * align, ny * align))
 }
 
 const PRECISION_BITS: u32 = 32 - 8 - 2;
@@ -203,6 +229,47 @@ mod tests {
         assert_eq!(target_size(1920, 1080, 32, 1024, 1024), (1344, 768));
         // upscaled to the minimum
         assert_eq!(target_size(100, 60, 32, 8, 4096), (128, 96));
+    }
+
+    #[test]
+    fn image_token_boundary() {
+        for (w, h, regular) in [
+            (1360, 768, (1376, 800)),
+            (1361, 768, (1344, 768)),
+            (1280, 720, (1376, 800)),
+            (1920, 1080, (1344, 768)),
+        ] {
+            assert_eq!(target_size(w, h, 32, 1024, 1024), regular);
+            assert_eq!(capped_target_size(w, h, 32, 1024, 1024), Some((1344, 768)));
+            assert_eq!(capped_target_size(h, w, 32, 1024, 1024), Some((768, 1344)));
+        }
+    }
+
+    #[test]
+    fn strict_budget_respects_existing_grids_and_extreme_aspects() {
+        assert_eq!(
+            capped_target_size(1024, 1, 32, 1024, 1024),
+            Some((32768, 32))
+        );
+        assert_eq!(capped_target_size(1025, 1, 32, 1024, 1024), None);
+        assert_eq!(capped_target_size(1, 1025, 32, 1024, 1024), None);
+        for max in [8, 63, 64, 65, 1023, 1024, 1025, 4096] {
+            for min in [8, max] {
+                for w in 1..=2048 {
+                    let regular = target_size(w, 768, 32, min, max);
+                    let Some((x, y)) = capped_target_size(w, 768, 32, min, max) else {
+                        assert!(regular.0 / 32 * (regular.1 / 32) > max);
+                        assert!(768 > w * max);
+                        continue;
+                    };
+                    assert_eq!((x % 32, y % 32), (0, 0));
+                    assert!((1..=max).contains(&(x / 32 * (y / 32))));
+                    if regular.0 / 32 * (regular.1 / 32) <= max {
+                        assert_eq!((x, y), regular);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

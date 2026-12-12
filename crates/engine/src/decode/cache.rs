@@ -100,6 +100,7 @@ impl Decoder<'_> {
     }
 
     pub(super) fn release_packed(&mut self) {
+        self.packed_prefix = 0;
         for b in std::mem::take(&mut self.packed_spare) {
             self.free_cache(b);
         }

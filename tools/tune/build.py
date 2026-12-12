@@ -23,7 +23,14 @@ def tree(path):
     return h.hexdigest()
 
 
-def build(dest, blocking, independent):
+def attention_mode(independent, causal):
+    if independent and causal:
+        raise ValueError("choose a single prefill mode")
+    return "independent" if independent else "causal" if causal else "dense-pairs"
+
+
+def build(dest, blocking, independent, causal=False):
+    mode = attention_mode(independent, causal)
     dest.mkdir(parents=True, exist_ok=True)
     env = dict(
         os.environ,
@@ -59,8 +66,8 @@ def build(dest, blocking, independent):
             "--message-format=json-render-diagnostics",
             *features,
             *(
-                ["--features", "independent-prefill"]
-                if independent and args[0] == "test"
+                ["--features", mode + "-prefill"]
+                if mode != "dense-pairs" and args[0] == "test"
                 else []
             ),
         ]
@@ -78,7 +85,7 @@ def build(dest, blocking, independent):
     assert (dest / "mv_q8_0.spv").is_file()
     meta = {
         "kernels": tree(Path("kernels")),
-        "attention": "independent" if independent else "dense-pairs",
+        "attention": mode,
         "wait": "blocking" if blocking else "poll",
         "files": {
             f.name: digest(f)

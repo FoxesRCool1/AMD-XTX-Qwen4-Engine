@@ -87,6 +87,9 @@ impl<'g> Decoder<'g> {
             self.packed_spare = kv;
             return Err(e);
         }
+        debug_assert!(
+            self.packed_prefix == 0 || (kv.len() == n && self.packed_prefix <= len && !handed)
+        );
         // Keep the promised spare out of the free pool during the end checkpoint.
         let mut set = if using_spare {
             std::mem::take(&mut self.host_spare)
@@ -101,6 +104,9 @@ impl<'g> Decoder<'g> {
                 }
             }
             checkpoint(self)?;
+            // Taking the checkpoint can catch up the draft cache. Count
+            // those writes before deciding how much of the spare to keep.
+            let unchanged = self.packed_prefix;
             // A complete ring can go directly to the packed buffer. A cut
             // after wrap or an incomplete MTP ring still needs the mirror.
             let via_host = c.tiered() && !self.ring_covers(len);
@@ -116,14 +122,19 @@ impl<'g> Decoder<'g> {
                     if via_host {
                         r.copy(&self.hosts[i], c.hk(), dst, 0, cells);
                         r.copy(&self.hosts[i], c.hv(), dst, cells, cells);
-                    } else {
-                        r.copy(src, c.k(), dst, 0, cells);
-                        r.copy(src, c.v(), dst, cells, cells);
+                    } else if unchanged < len {
+                        // The returned buffer already has the unchanged prefix
+                        // at the same offsets. Refresh pooled keys in full,
+                        // including the block straddling a partial rewrite.
+                        let skip = u64::from(unchanged) * AttnCache::cell_bytes(self.kv_q8);
+                        r.copy(src, c.k() + skip, dst, skip, cells - skip);
+                        r.copy(src, c.v() + skip, dst, cells + skip, cells - skip);
                     }
                     r.copy(src, c.pooled(), dst, 2 * cells, pooled);
                 }
             })
         })();
+        self.packed_prefix = 0;
         if let Err(e) = result {
             if using_spare {
                 self.host_spare = std::mem::take(&mut set);
@@ -239,8 +250,8 @@ impl<'g> Decoder<'g> {
     /// request that shares only a prefix with it, so that the rest of the parked sequence can
     /// still be resumed later. `len` must be one of `p`'s checkpoints; the decoder stands there
     /// afterwards (as after [`Decoder::unpark`] + [`Decoder::restore`]) and has no checkpoints of
-    /// its own. The cells are copied (of a handed-over sequence host → host into the decoder's
-    /// own blocks: `p` must hold its blocks).
+    /// its own. A handed-over sequence must hold its blocks. A short branch
+    /// can go straight from these blocks into the destination ring.
     pub(crate) fn unpark_copy(&mut self, p: &Parked, len: u32) -> Result<()> {
         assert!(len > 0 && len <= p.len);
         let c = self.cache_layout();
@@ -259,16 +270,27 @@ impl<'g> Decoder<'g> {
             );
             self.gpu.once(|r| {
                 for (i, (dst, src)) in self.caches.iter().zip(&p.kv).enumerate() {
-                    r.copy(&p.host[i], c.hk(), &self.hosts[i], c.hk(), cells);
-                    r.copy(&p.host[i], c.hv(), &self.hosts[i], c.hv(), cells);
+                    if len <= self.kv_hot {
+                        r.copy(&p.host[i], c.hk(), dst, c.k(), cells);
+                        r.copy(&p.host[i], c.hv(), dst, c.v(), cells);
+                    } else {
+                        r.copy(&p.host[i], c.hk(), &self.hosts[i], c.hk(), cells);
+                        r.copy(&p.host[i], c.hv(), &self.hosts[i], c.hv(), cells);
+                    }
                     r.copy(src, 0, dst, c.pooled(), pooled);
                 }
             })
         } else {
             self.restore_packed(p, len)
         };
-        if c.tiered() && p.handed {
-            self.tier_replaced(len);
+        if p.handed {
+            if r.is_err() {
+                self.tier_replaced(0);
+            } else if len <= self.kv_hot {
+                self.tier_restored_ring(len);
+            } else {
+                self.tier_replaced(len);
+            }
         }
         // the decoder's own checkpoints belong to the sequence that was replaced
         self.checkpoint_trim(0, true);
@@ -303,6 +325,7 @@ impl<'g> Decoder<'g> {
         self.h_src = HSrc::Lost;
         if !p.handed && self.kv_hot < self.ctx && r.is_ok() && self.packed_spare.is_empty() {
             self.packed_spare = p.kv;
+            self.packed_prefix = len;
         } else {
             for b in p.kv {
                 self.free_cache(b);

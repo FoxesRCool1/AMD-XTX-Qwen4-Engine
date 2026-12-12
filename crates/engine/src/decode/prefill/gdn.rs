@@ -113,13 +113,9 @@ impl<'g> Decoder<'g> {
             }
         }
         let sequential = |r: &mut Recorder<'g>| {
-            #[cfg(test)]
-            let groups = pf.delta_groups;
-            #[cfg(not(test))]
-            let groups = 4;
             r.dispatch(
-                &pf.delta,
-                [groups, 32, 1],
+                &pf.delta.0,
+                [pf.delta.1, 32, 1],
                 &DeltaArgs {
                     s: state,
                     qkv: s.qkv,
@@ -158,9 +154,12 @@ impl<'g> Decoder<'g> {
         #[cfg(not(feature = "kernel-tuning"))]
         sequential(r);
         r.barrier();
+        // pack16 supplies zeroes beyond the last real row. Exact mat-vecs
+        // bypass packing and read all four columns of their final batch.
+        let rows = if pf.exact { n } else { nr };
         r.dispatch(
             &self.k.gdn.norm,
-            [32, n, 1],
+            [32, rows, 1],
             &GnormArgs {
                 o: s.o,
                 z: s.qkvz + 8192 * 4,
@@ -175,7 +174,7 @@ impl<'g> Decoder<'g> {
             },
         );
         r.barrier();
-        g.record_pack(r, s.y, 4096, 4096, n, s.y16, s.y16_lo);
+        g.record_pack(r, s.y, 4096, 4096, rows, s.y16, s.y16_lo);
         r.barrier();
         self.pf_mul(r, pf, &out, n);
     }

@@ -167,7 +167,7 @@ fn window_ab() {
         // all four widths on exactly the same state and position.
         run(&mut dec, 4, None);
         dec.flush().unwrap();
-        check_grid(&mut dec, &ids, &ples, &shapes, pos.get(), select);
+        check_grid(&mut dec, &ids, &ples, shapes.split(','), pos.get(), select);
     }
     #[cfg(not(feature = "kernel-tuning"))]
     assert!(set != "delta" && depth == 0, "build with kernel-tuning");
@@ -385,6 +385,21 @@ fn window_ab() {
     if let Ok(skip) = std::env::var("TUNE_AB_SKIP") {
         configs.retain(|(name, _, _)| *name == "base" || !skip.split(',').any(|s| s == *name));
     }
+    // mv_cols and window_vs_steps test consistency *within* a setting. A
+    // consistent change to all widths also needs a comparison to the default.
+    #[cfg(feature = "kernel-tuning")]
+    if set == "tune" {
+        dec.flush().unwrap();
+        let names = configs
+            .iter()
+            .map(|c| c.0)
+            .filter(|name| !matches!(*name, "base" | "lanes" | "all"));
+        check_grid(&mut dec, &ids, &ples, names, pos.get(), |dec, name| {
+            let &(_, mv, mix) = configs.iter().find(|c| c.0 == name).unwrap();
+            dec.set_mv_shapes(mv)?;
+            dec.set_hc_shape(mix)
+        });
+    }
     // the columns of a config's window by sequence (TODO MA1)
     let split_of = |name: &str, cols: usize| match (name, cols) {
         ("ma" | "ma31", 2) => Some((1, 1)),
@@ -561,16 +576,16 @@ fn check_delta(
 }
 
 #[cfg(feature = "kernel-tuning")]
-fn check_grid(
+fn check_grid<'a>(
     dec: &mut Decoder,
     ids: &[u32],
     ples: &impl Fn(usize, usize) -> Vec<f32>,
-    shapes: &str,
+    shapes: impl Iterator<Item = &'a str>,
     pos: usize,
-    select: fn(&mut Decoder, &str) -> gpu::Result<()>,
+    select: impl Fn(&mut Decoder, &str) -> gpu::Result<()>,
 ) {
     let mut reference = Vec::new();
-    for shape in std::iter::once("base").chain(shapes.split(',')) {
+    for shape in std::iter::once("base").chain(shapes) {
         select(dec, shape).unwrap();
         let mut bits = Vec::new();
         for width in 1..=4 {

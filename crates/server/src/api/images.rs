@@ -22,6 +22,8 @@ pub struct VisionApi {
     pub cfg: vision::Config,
     pub min_tokens: u32,
     pub max_tokens: u32,
+    /// Fit oversize grids within the configured maximum before checking tower capacity.
+    pub strict_max: bool,
     /// The largest image the tower is built for, in embeddings. Above `max_tokens`: an image below
     /// `min_tokens` is scaled up with both sides rounded up to whole cells, which can pass `max_tokens`
     /// (1000 × 620 at 1024 / 1024 gives 41 × 26 = 1066; a long strip far more), as in llama.cpp.
@@ -108,7 +110,16 @@ fn load(v: &VisionApi, part: &Value, remaining: u32) -> Result<(prep::Pixels, u6
     }
     // Bound the resize and the accumulated inputs before decoding or allocating pixels.
     let align = v.cfg.align() as u32;
-    let (wo, ho) = prep::target_size(w, h, align, v.min_tokens, v.max_tokens);
+    let (wo, ho) = if v.strict_max {
+        prep::capped_target_size(w, h, align, v.min_tokens, v.max_tokens).ok_or_else(|| {
+            ApiError::bad(format!(
+                "the aspect ratio of {w} x {h} cannot fit the strict limit of {} image tokens",
+                v.max_tokens
+            ))
+        })?
+    } else {
+        prep::target_size(w, h, align, v.min_tokens, v.max_tokens)
+    };
     let (nx, ny) = (wo / align, ho / align);
     let cells = u64::from(nx) * u64::from(ny);
     if cells > u64::from(v.cap) {
