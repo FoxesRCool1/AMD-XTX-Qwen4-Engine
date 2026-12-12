@@ -23,8 +23,8 @@ Medians, except for one cold 250K request. Cold timings use the default build. D
 1. Clone the engine and create the model directory.
 
    ```sh
-   git clone https://github.com/Maggus407/AMD-XTX-Qwen4-Engine.git
-   cd AMD-XTX-Qwen4-Engine
+   git clone https://github.com/Maggus407/AMD-Engine.git
+   cd AMD-Engine
    mkdir -p models
    ```
 

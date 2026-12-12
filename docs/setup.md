@@ -136,7 +136,7 @@ machine with the card:
 
 ```text
 Set up the AMD-Engine inference engine from
-https://github.com/Maggus407/AMD-XTX-Qwen4-Engine on this machine and get one chat completion out
+https://github.com/Maggus407/AMD-Engine on this machine and get one chat completion out
 of it. Work step by step and stop at the first step that fails; explain what failed instead of
 working around it.
 

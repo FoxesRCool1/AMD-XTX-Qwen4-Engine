@@ -81,7 +81,7 @@ position left it allows one output token.
 If `cache_events` shows evictions with `reason: "shelf_budget"` and you have
 RAM to spare, try `--park-budget 16`. Raise `--park` for `"shelf_count"` evictions.
 [Matthew Lenz (@matthewlenz)](https://github.com/matthewlenz) contributed both
-options in [PR #9](https://github.com/Maggus407/AMD-XTX-Qwen4-Engine/pull/9).
+options in [PR #9](https://github.com/Maggus407/AMD-Engine/pull/9).
 In his single-card test with three sub-agents, raising the budget from 4 to
 16 GiB reduced full rereads of the main 95K-token prompt from three to zero.
 
