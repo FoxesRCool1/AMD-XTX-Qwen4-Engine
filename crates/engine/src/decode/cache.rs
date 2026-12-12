@@ -20,6 +20,7 @@ pub struct HostCacheMemory {
     pub total_bytes: u64,
     pub peak_bytes: u64,
     pub resident_kv_bytes: u64,
+    /// Unused full history planes and at most one returned packed payload.
     pub spare_kv_bytes: u64,
     pub active_checkpoint_bytes: u64,
     pub free_checkpoint_bytes: u64,
@@ -65,11 +66,16 @@ impl Decoder<'_> {
         if let Some(free) = budget
             && free < self.host_cache.total_bytes
         {
-            return Err(gpu::Error::OutOfBudget {
-                heap: Heap::Host,
-                need: self.host_cache.total_bytes,
-                free,
-            });
+            let packed = self.packed_bytes();
+            if free < self.host_cache.total_bytes - packed {
+                return Err(gpu::Error::OutOfBudget {
+                    heap: Heap::Host,
+                    need: self.host_cache.total_bytes - packed,
+                    free,
+                });
+            }
+            self.release_packed();
+            self.host_cache.reclaimed_bytes += packed;
         }
         self.host_cache.budget_bytes = budget;
         Ok(())
@@ -77,7 +83,7 @@ impl Decoder<'_> {
 
     pub fn host_cache_memory(&self) -> HostCacheMemory {
         HostCacheMemory {
-            spare_kv_bytes: self.host_spare_bytes(),
+            spare_kv_bytes: self.host_spare_bytes() + self.packed_bytes(),
             active_checkpoint_bytes: self.slots.iter().map(|s| s.buf.size).sum::<u64>()
                 + self.other_checkpoint_bytes(),
             free_checkpoint_bytes: self.slot_free.iter().map(|b| b.size).sum(),
@@ -87,6 +93,16 @@ impl Decoder<'_> {
 
     pub(crate) fn cache_refusals(&self) -> u64 {
         self.host_cache.refusals
+    }
+
+    fn packed_bytes(&self) -> u64 {
+        self.packed_spare.iter().map(|b| b.size).sum()
+    }
+
+    pub(super) fn release_packed(&mut self) {
+        for b in std::mem::take(&mut self.packed_spare) {
+            self.free_cache(b);
+        }
     }
 
     /// Check actual headroom and the independent cache cap. Discard only unused
@@ -103,9 +119,11 @@ impl Decoder<'_> {
             } else {
                 self.host_spare_bytes()
             };
-            if short <= slots + spare {
+            let packed = self.packed_bytes();
+            if short <= slots + spare + packed {
                 let before = self.host_cache.total_bytes;
-                if short > slots {
+                self.release_packed();
+                if short > slots + packed {
                     self.host_spare_drop();
                 }
                 while before - self.host_cache.total_bytes < short {

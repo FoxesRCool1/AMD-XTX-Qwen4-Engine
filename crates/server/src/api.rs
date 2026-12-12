@@ -280,6 +280,15 @@ fn parse(body: &Bytes) -> Result<Value, ApiError> {
 }
 
 async fn models(State(app): State<Arc<App>>) -> Json<Value> {
+    // Listing models must not commit a lazy server to a chunk before it sees the GPU.
+    let mut config = app.config.clone();
+    if config.get("prefill_chunk_tokens").is_some()
+        && let Some(n) = engine::decode::Decoder::prefill_chunk()
+    {
+        config["prefill_chunk_tokens"] = json!(n);
+        config["prefill_scratch_bytes"] =
+            json!(engine::decode::Decoder::prefill_plan(app.ctx as u32, n).bytes());
+    }
     Json(json!({
         "object": "list",
         "data": [{
@@ -287,7 +296,7 @@ async fn models(State(app): State<Arc<App>>) -> Json<Value> {
             "object": "model",
             "created": app.started,
             "owned_by": "amd-engine",
-            "meta": {"n_ctx": app.ctx, "n_vocab": app.tok.tokens.len(), "engine": app.config},
+            "meta": {"n_ctx": app.ctx, "n_vocab": app.tok.tokens.len(), "engine": config},
         }],
     }))
 }

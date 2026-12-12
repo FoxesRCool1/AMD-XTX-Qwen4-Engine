@@ -7,14 +7,12 @@ pub const PF_MAX: u32 = if cfg!(feature = "kernel-tuning") {
     2048
 };
 
-/// Largest chunk of this process. `PF_MAX_TOK` sets a multiple of 64 up to [`PF_MAX`].
-/// The default fits the serving configuration beside the desktop.
-pub fn pf_max() -> u32 {
-    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *M.get_or_init(|| {
-        let n = std::env::var("PF_MAX_TOK")
-            .ok()
-            .map_or(1024u32, |v| v.parse().expect("PF_MAX_TOK"));
+// The layout, dispatches and prompt scheduler must agree for the entire process.
+pub(super) static CHUNK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+pub(super) fn configured_chunk() -> Option<u32> {
+    std::env::var("PF_MAX_TOK").ok().map(|v| {
+        let n: u32 = v.parse().expect("PF_MAX_TOK");
         assert!(
             n.is_multiple_of(64) && (64..=PF_MAX).contains(&n),
             "PF_MAX_TOK = {n}"
@@ -22,6 +20,12 @@ pub fn pf_max() -> u32 {
         n
     })
 }
+
+/// The server selects a chunk at load. Standalone library users keep the 1,024-token baseline.
+pub fn pf_max() -> u32 {
+    *CHUNK.get_or_init(|| configured_chunk().unwrap_or(1024))
+}
+
 /// Number format of the prefill products (TODO F7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefillFormat {
@@ -71,13 +75,14 @@ pub fn prefill_format() -> PrefillFormat {
 #[cfg(feature = "kernel-tuning")]
 pub(super) fn check_experiments(t: u64, split: bool, hot: u32, family: u64) -> gpu::Result<bool> {
     use super::{exp_fuse, gdn, gdn_s};
-    // A ring shader assumes at most 2048 cells of lookahead. Without
-    // fused packing the routed SwiGLU grid can exceed 65535 workgroups.
+    if hot != 0 && t > u64::from(hot) {
+        return Err(gpu::Error::Shader("prefill chunk exceeds KV ring".into()));
+    }
+    // Without fused packing the routed SwiGLU grid can exceed 65535 workgroups.
     let enabled = |key| std::env::var(key).is_ok_and(|v| v == "1");
-    if t > 2048 && (hot != 0 || !exp_fuse(split) || enabled("PF_MOE_MV") || enabled("PF_EXACT")) {
+    if t > 2048 && (!exp_fuse(split) || enabled("PF_MOE_MV") || enabled("PF_EXACT")) {
         return Err(gpu::Error::Shader(
-            "chunks above 2048 require an untiered cache, single f16 and fused expert packing"
-                .into(),
+            "chunks above 2048 require single f16 and fused expert packing".into(),
         ));
     }
     if !enabled("PF_GDN_PREP") {
@@ -97,7 +102,7 @@ pub(super) fn check_experiments(t: u64, split: bool, hot: u32, family: u64) -> g
 
 #[cfg(all(test, feature = "kernel-tuning"))]
 #[test]
-fn large_chunks_require_full_cache_and_single_f16() {
-    assert!(check_experiments(4096, false, 8192, u64::MAX).is_err());
+fn large_chunks_must_fit_ring_and_use_single_f16() {
+    assert!(check_experiments(4096, false, 2048, u64::MAX).is_err());
     assert!(check_experiments(4096, true, 0, u64::MAX).is_err());
 }

@@ -19,6 +19,7 @@ use crate::gemm::{self, Gemm};
 use crate::moe::{CombineArgs as MoeCombineArgs, FF, N_USED, RouteArgs, SwigluArgs};
 use crate::ple::EmbedArgs;
 
+mod chunk;
 mod format;
 pub use format::*;
 mod run;

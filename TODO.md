@@ -135,7 +135,7 @@ diagnostic mode and a benchmark suite. Checked against the records and the code 
 | Indexer numerics (projections, RoPE, RMSNorm, pooling, top-k) | one `attn_prep` for step, window, prefill and MTP cells (J2, J3: the rotation is contracted, and is not what separates the cache from the oracle); score sums f32, top-k exact with the reference's tie rule (`attn_xp_same_bits`, `attn_wide_same_bits`, to 262,144 blocks). **Open: with `--prefill f16` the indexer query / key projections of every prompt token are single-f16 products (`decode/prefill/attn.rs` `pf_dec` / `pf_mul`), so the haystack's pooled keys are; `pf_attn_score` (split) is "close to `attn_score`, not the same bits"; `pf_attn_pair` rounds queries, cells and softmax weights to f16 with a loose bound as its only test. No test compares the selection with the reference or llama.cpp beyond ≈ 3K tokens** (`attn_vs_reference` 2,600; old 3.10: layer 3 to 9K, residual forced, 6,929 of 6,949 tokens equal); the deep tests are bit-identical self-comparisons or logits | → NR3, NR4 |
 | F16 key cache | the indexer's pooled keys are f16 at every `--kv` (llama.cpp's `-ctk q8_0` stores them Q8_0): already more than the note asks. Main K/V Q8_0 on both; F16 fits at 65536 only (old A8: ≈ 1.1e-2 mean KL) | NR4 at ≤ 60K |
 | MTP on / off, forced rejection, rollback | `spec_equals_plain`, `window_vs_steps`, `cache_append_equals_full`: identical tokens / bits with forced rejections; margins only choose how much is verified | exact by gate; one `--spec 0` row in NR4 |
-| Prefill chunk sizes, needles at chunk borders | Q8 dense pairs + independent sparse queries passed all 2,304 rows across irregular splits on R9700 (KT3). 4,096 and 8,192 exceed card memory (F8) | check quality at depth → NR4 |
+| Prefill chunk sizes, needles at chunk borders | R9700 Q8 passed 8,448 rows across irregular splits with a 4,096-cell ring and 4,096-token chunks (F8, tuning build). 8,192 remains a memory projection | check quality at depth → NR4 |
 | GDN state over long sequences | `greedy_long_context` (65K against the f64 oracle, argmax); state f32 | no box unless NR3 points there |
 | Top-k budget 768 … 4,096, adaptive budget | `TOP_BLOCKS = 512` is the trained configuration and is in every selection layout; nothing measured | → NR5, only if NR3 shows needles that neither engine selects |
 | Benchmark suite (sizes × depths × kinds × distractors) | G1 / T4 12 of 12, F17 9 / 9 / 8, N5 3 of 3 triple and tail: one haystack, one wording, greedy | → NR1 |
@@ -734,7 +734,7 @@ Card work: one script and one ask per box that has `card`.
   CPU 0 led the stream probe by 0.58 µs. With generation the pooled median round fell
   only 0.031% (7.747 → 7.745 ms), with matched token hashes on all 20 pairs. Keep
   placement benchmark-only. The privileged interrupt and latency tests remain unmeasured.
-- [ ] HS2 `host` → `card` **Park and restore against their roof — only if MA1's block G shows parks on the
+- [x] HS2 `host` → `card` **Park and restore against their roof — only if MA1's block G shows parks on the
   path.** Bytes per second of the copied park and unpark at 32K / 64K / 100K positions and of the handover,
   against a plain copy of the same bytes in host memory and against `Staging`'s upload / download rate;
   the spare host blocks touched at load on the thread that locks the n-gram table (the first handover's
@@ -742,6 +742,13 @@ Card work: one script and one ask per box that has `card`.
   `handed_sessions`, `park_refused` unchanged, the parked bytes equal by checksum. Bar: a switch between
   two parked 64K sequences ≥ 20 % sooner, no swap use, `MemAvailable` never under the budget's reserve.
   Else closed.
+  **R9700, 2026-12-12.** [Measurements](research/2026-12-12-hs2-r9700.md).
+  Direct ring restoration and one reusable, budgeted payload reduced the median through the
+  first draft and step from 369–372 to 192 ms across two runs of ten 64K switches (−48%).
+  The first switch took 260–289 ms. Reuse needs an equal size and retains 792 MiB at 64K.
+  All payload checksums, logits and drafts matched. The three session tests and cache pressure
+  passed. The two 64K trials had zero process swap and at least 24,328 MiB available.
+  Keep full-plane handover on demand. Four CPU streams were inconsistent.
 - No box, by the table above: PLE prefetch / lock / hot-row cache (hidden: 13–23 µs per round, 0.5 % of a
   chunk), CPU expert kernels and spill thresholds (no expert leaves the card), NUMA placement (one node),
   huge pages (`always` already), a transfer queue beside the compute queue.
@@ -4182,8 +4189,11 @@ decoder; which prompt form), then AV7.**
 2026-12-12 · [R9700 prefill experiments](research/2026-12-12-prefill-r9700.md).
 Long prefill measured 4,114 and 4,100 tok/s at 4,096 tokens per chunk against the
 1,024-token snapshot’s 3,480. All 30 generations and 14 cache replays matched.
-The 4,096-token benchmark matched all 4,352 residuals and 16 following positions
-with the untiered cache. The 16-token GDN scan failed irregular split and sampled
+The 4,096-token benchmark matched all 4,352 residuals with the untiered cache
+and 8,448 with a 4,096-cell ring, plus 16 following positions in each case.
+At 262,144 context, two runs measured 4,115 and 4,105 long prompt tok/s
+with matching generations and replays. Restoring at 249,856 tokens preserved
+the logit hash across two switches. The 16-token GDN scan failed irregular split and sampled
 output parity. Both remain in tuning builds. F12 is a hardware decision and F26
 remains conditional on observed cold re-reads.
 
@@ -4258,7 +4268,7 @@ re-propose the rows marked built, dropped or not pursued without a new measureme
 | B2 indirect dispatch for the work list | Q2: empty workgroups cost ≤ 0.3 % of a window | no box |
 | B3 cooperative-matrix types of the driver | old 1.5: 16×16×16 only, s8 / u8 → i32, f16 → f16 / f32 | done |
 | B3 IQ4_XS / Q4_K decoded in the kernel + FP16 WMMA, prefill | old 7.2–7.7, X1, F7: single f16 served, 2,736 → 3,830 prompt tok/s on `long` | built |
-| B3 chunk sizes 512–8,192 | 512 / 1,024 / 1,536 / 2,048 measured, 2,048 served (F2, F3); 4,096 waits for card memory (F8) | F8 |
+| B3 chunk sizes 512–8,192 | 512 / 1,024 / 1,536 / 2,048 measured, 2,048 served (F2, F3). 4,096 tested on R9700 with full and tiered caches in tuning builds | F8 |
 | B3 token batch 1 … 16 in the verifier | windows of 1–4 columns (K1–K10); 8 columns cost ≈ 18.5 ms and gain nothing (C5); WMMA wastes 12 of 16 rows at ≤ 4 columns | built / measured |
 | B3 int8 activations, decode | K9: −1.5 … −7 % per kernel = ≈ 0.2 % of a window, rel-L2 up to 4.5e-2 | dropped |
 | B3 WMMA attention on the Q8_0 cache | old 7.7: `pf_attn_q8` correct, 37.8 against 39 ms — with 54 KB of shared memory; X1 (a) found later that more than 32 KB halves a kernel and never went back | → N2 |

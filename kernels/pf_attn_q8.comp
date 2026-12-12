@@ -34,16 +34,16 @@ layout(push_constant, scalar) uniform P {
     float scale;
     uint chunk;    // cells per workgroup: 64
     uint sel_stride; // u32 words between the columns' sel / nsel
-    uint pad;
+    uint ring_end;
     uint64_t kh;   // host planes, HOT != 0 only
     uint64_t vh;
 } p;
 // Tiered cache (TODO T2), as in attn_sparse.comp: 0 = every cell at kc / vc; otherwise those are rings of
-// HOT cells and a cell more than HOT − 2048 positions behind column 0 is read from kh / vh.
+// HOT cells and a cell below ring_end − HOT is read from kh / vh.
 layout(constant_id = 1) const uint HOT = 0;
 uint64_t cell_at(uint64_t card, uint64_t host, uint cell, uint j) {
     if (HOT != 0u) {
-        if (cell + HOT < p.step.v[0] + 2048u) card = host;
+        if (cell + HOT < p.ring_end) card = host;
         else cell = cell % HOT;
     }
     return card + uint64_t(cell * 2u + j) * 272ul;

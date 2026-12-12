@@ -72,8 +72,8 @@ Generation (the defaults are the measured configuration)
 Environment
   AMD_ENGINE_MODEL     path of the model's first shard (see --model)
   AMD_ENGINE_DEVICE    the card to open (see --device)
-  PF_MAX_TOK           prompt tokens per prefill chunk, a multiple of 64 up to 2048 (1024);
-                       2048 is faster on a long prompt and needs more VRAM
+  PF_MAX_TOK           prompt tokens per prefill chunk, a multiple of 64 up to 2048.
+                       Default 2048 on RX 7900 XTX with f16 and enough VRAM, otherwise 1024.
 
 The model is opened at start and loaded into VRAM by the first chat request (--preload: at start).
 ";

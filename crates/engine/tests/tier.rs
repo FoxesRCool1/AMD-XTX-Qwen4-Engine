@@ -5,7 +5,7 @@
 //!
 //! Scenario A (trunk caches), on the long prompt: prefill of 6,000 tokens (the ring of 4,096 turns
 //! over; cells older than the ring less 2,048 come from host memory); plain steps; 40 windows of 1–4
-//! columns of which a prefix is accepted and the rest are wrong tokens; a checkpoint; 3,000 more
+//! columns of which a prefix is accepted and the rest are wrong tokens; a checkpoint; 4,096 more
 //! tokens; a restore of the checkpoint (the ring is refilled from host memory), whose next step must
 //! repeat the one taken before; park, another sequence of 5,000 tokens in the same decoder, unpark and
 //! restore; then (TODO T5) park again, go on inside the parked sequence from its checkpoint
@@ -22,7 +22,6 @@ use engine::spec::{Config, Depth, Generated, Session, generate_in};
 use engine::weights::load;
 use gpu::Gpu;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
 
 const CTX: u32 = 65536;
 
@@ -133,7 +132,8 @@ fn scenario(dec: &mut Decoder, w: &model::Weights, ids: &[u32]) -> Vec<(String, 
     step(dec, &mut rec, p1, "step at the checkpoint");
     pos += 1;
     {
-        let (from, n) = (pos, 3000);
+        // At PF_MAX_TOK=4096 this overwrites the entire small ring at an unaligned start.
+        let (from, n) = (pos, 4096);
         let pl = |p: usize, k: usize| ples(from + p, k);
         let mut at = 0;
         while at < n {
@@ -149,7 +149,7 @@ fn scenario(dec: &mut Decoder, w: &model::Weights, ids: &[u32]) -> Vec<(String, 
         }
         pos += n;
     }
-    step(dec, &mut rec, pos, "step 3,000 tokens on");
+    step(dec, &mut rec, pos, "step 4,096 tokens on");
     dec.restore(p1 as u32).unwrap();
     step(dec, &mut rec, p1, "step at the checkpoint");
     let n = rec.len();
@@ -369,10 +369,7 @@ fn score_win_at_depth() {
     let mp = gguf::locate::model_path();
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
-    let text = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/workloads/long250k.txt"),
-    )
-    .unwrap();
+    let text = gguf::locate::prompt("long250k");
     let ids: Vec<u32> = tok.encode(&text, true);
     let last = *depths.last().unwrap();
     assert!(
@@ -865,10 +862,7 @@ fn handed_depth() {
     let mp = gguf::locate::model_path();
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
-    let text = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/workloads/long250k.txt"),
-    )
-    .unwrap();
+    let text = gguf::locate::prompt("long250k");
     let ids: Vec<u32> = tok.encode(&text, true);
     assert!(ids.len() > depth + 1, "prompt too short: {}", ids.len());
     let other: Vec<u32> = ids[ids.len() - 2001..].to_vec();

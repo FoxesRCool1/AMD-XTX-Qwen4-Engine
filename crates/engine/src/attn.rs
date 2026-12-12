@@ -121,7 +121,7 @@ pub(crate) struct SparseArgs {
     pub(crate) scale: f32,
     pub(crate) chunk: u32,
     pub(crate) sel_stride: u32,
-    pub(crate) pad: u32,
+    pub(crate) ring_end: u32,
     /// Host planes of a tiered cache ([`AttnCache::hk`]); 0 otherwise.
     pub(crate) kh: u64,
     pub(crate) vh: u64,
@@ -247,8 +247,7 @@ pub fn score_win(ctx: u32) -> (bool, bool) {
 mod room;
 pub use room::{HOT_MIN, kv_hot, seq_room, seq_slots};
 
-/// Cells a kernel may find written beyond the position of its column 0 (window columns, a padded chunk);
-/// the kernels' constant.
+/// Fixed decode lookahead in cells. Prefill extends it to cover the whole chunk.
 pub const HOT_AHEAD: u32 = 2048;
 
 impl AttnCache {

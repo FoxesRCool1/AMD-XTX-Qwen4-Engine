@@ -174,6 +174,8 @@ pub struct Decoder<'g> {
     hosts: Vec<Buffer>,
     /// A second set of host blocks without a sequence (TODO T5, [`Decoder::park`]); mostly empty.
     host_spare: Vec<Buffer>,
+    /// One idle set of packed K/V buffers, still charged to the host cache.
+    packed_spare: Vec<Buffer>,
     host_cache: HostCacheMemory,
     /// Host memory that parking leaves free ([`Decoder::set_park_keep`]).
     park_keep: u64,
@@ -372,6 +374,7 @@ impl<'g> Decoder<'g> {
         }
         for b in (self.hosts.into_iter())
             .chain(self.host_spare)
+            .chain(self.packed_spare)
             .chain(self.slotbufs)
         {
             g.free(b);

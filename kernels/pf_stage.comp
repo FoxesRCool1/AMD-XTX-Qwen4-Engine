@@ -1,8 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // Prefill on a tiered K/V cache (TODO DC3): before a layer's rounds of `pf_attn_pair`, every selected block
-// of the chunk whose four cells are cold for its column's round (`cell + HOT < position of the round's
-// column 0 + 2048`: in host memory) is copied host → card once, into a stage slot, and the stage map says
+// whose four cells are cold for the chunk (`cell + HOT < ring_end`) is copied from host memory
+// to the card once, into a stage slot, and the stage map says
 // so. `pf_attn_pair` then reads those cells from the stage: the same bytes, read over the link once per
 // layer and chunk instead of once per pair of columns that selects them (DC1: 7–25× fewer bytes).
 //
@@ -23,7 +23,8 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) buffer A32 { uint v
 layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer R128 { uvec4 v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 16) writeonly buffer O128 { uvec4 v[]; };
 layout(push_constant, scalar) uniform P {
-    U32Buf step;     // u32[0] = position of the chunk's column 0
+    uint ring_end;
+    uint pad;
     U32Buf sel;      // u32[] selected blocks per column, `sel_stride` words apart; the count at word 512
     A32 map;
     A32 count;
@@ -37,7 +38,6 @@ layout(push_constant, scalar) uniform P {
 const uint NONE = 0xFFFFFFFFu;
 const uint CLAIM = 0xFFFFFFFEu;
 const uint OVER = 0xFFFFFFFDu;
-const uint ROUND = 64u;              // columns per attention round (ATT_ROUND)
 const uint WORDS = 136u;             // 16-byte words of a block in one plane: 4 cells × 2 heads × 272 B
 shared uint list[512];
 shared uint slot_of[512];
@@ -46,12 +46,11 @@ void main() {
     uint col = gl_WorkGroupID.x, L = gl_LocalInvocationIndex;
     uint so = col * p.sel_stride;
     uint n = p.sel.v[so + 512u];
-    uint round0 = p.step.v[0] + (col / ROUND) * ROUND;
     if (L == 0u) nl = 0u;
     barrier();
     for (uint i = L; i < n; i += 256u) {
         uint b = p.sel.v[so + i];
-        if (b * 4u + 3u + HOT >= round0 + 2048u) continue;   // a cell of it is in the ring for this round
+        if (b * 4u + 3u + HOT >= p.ring_end) continue;   // a cell of it is in the ring for this round
         if (atomicCompSwap(p.map.v[b], NONE, CLAIM) != NONE) continue;
         uint s = atomicAdd(p.count.v[0], 1u);
         if (s >= p.slots) {

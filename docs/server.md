@@ -54,8 +54,22 @@ most often needed:
 | `--idle-unload SECONDS` | free the card after this long without a request |
 | `--alias NAME` | the model name in responses (default `amd-engine`), for clients that expect a particular one |
 | `--temp`, `--top-p`, `--top-k`, `--presence-penalty` | sampling defaults for requests that leave the field out (otherwise the model card's values) |
-| `PF_MAX_TOK=2048` (environment) | prompt tokens per prefill chunk (default 1024): faster on long prompts, needs more VRAM |
+| `PF_MAX_TOK` (environment) | override the automatic prefill chunk size with a multiple of 64 from 64 to 2,048 in the standard build |
 | `--mmproj FILE` | image input: `image_url` parts (data: URIs, base64) through the vision tower of FILE, 1024 tokens per image (`--image-min-tokens`, `--image-max-tokens`); its weights go on the card as far as more than `--vision-reserve` MiB (256) of VRAM stay free, the rest is streamed from host memory |
+
+### Prefill chunk size
+
+On the RX 7900 XTX the server selects **2,048 tokens** for F16 prefill when the
+remaining VRAM budget allows it. After loading the decoder and draft shortlist,
+it checks the device and BAR heaps and keeps the 256 MiB device reserve.
+It uses **1,024** when space is tight, on other cards or with split or dense prefill.
+An explicit `PF_MAX_TOK` takes precedence. The allocation checks still apply.
+
+The selection lasts for the process lifetime, including idle unloads. Restart the
+server to reassess the budget. Before the first load, `/v1/models` reports
+`prefill_chunk_tokens` and `prefill_scratch_bytes` as `null` for automatic selection.
+After loading, check both fields under `data[0].meta.engine`. To reproduce the
+older 1,024-token runs, use `PF_MAX_TOK=1024 target/release/amd-engine-server`.
 
 ### Sizing the multi-agent cache
 

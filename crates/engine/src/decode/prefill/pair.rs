@@ -47,14 +47,15 @@ struct PairArgs {
     sk: u64,
     sv: u64,
     slots: u32,
-    pad: u32,
+    ring_end: u32,
 }
 unsafe impl Args for PairArgs {}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct StageArgs {
-    step: u64,
+    ring_end: u32,
+    pad: u32,
     sel: u64,
     map: u64,
     count: u64,
@@ -179,12 +180,12 @@ impl Pair {
     }
 
     /// `pf_stage` over the selections of the chunk's `cols` columns (`sel`, column stride
-    /// `TOP_BLOCKS + 4`) into `st`, whose map is empty and count zero. `step` = the chunk's position word.
+    /// `TOP_BLOCKS + 4`) into `st`, whose map is empty and count zero.
     pub(super) fn record_stage(
         &self,
         r: &mut Recorder,
         cache: &AttnCache,
-        step: u64,
+        ring_end: u32,
         sel: u64,
         cols: u32,
         st: &Stage,
@@ -193,7 +194,8 @@ impl Pair {
             self.stage.as_ref().expect("a tiered cache"),
             [cols, 1, 1],
             &StageArgs {
-                step,
+                ring_end,
+                pad: 0,
                 sel,
                 map: st.map,
                 count: st.count,
@@ -219,6 +221,7 @@ impl Pair {
         deep: bool,
         step: u64,
         end: u32,
+        ring_end: u32,
         sel: u64,
         q: u64,
         uni: u64,
@@ -269,7 +272,7 @@ impl Pair {
                 sk: stage.map_or(0, |s| s.sk),
                 sv: stage.map_or(0, |s| s.sv),
                 slots: stage.map_or(0, |s| s.slots),
-                pad: 0,
+                ring_end,
             },
         );
     }

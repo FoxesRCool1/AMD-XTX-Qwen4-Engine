@@ -133,11 +133,15 @@ fn serve(
     // the prefill scratch too, which otherwise comes with the first long prompt.
     let mut result = dec
         .set_host_cache_budget(opt.host_cache_budget)
-        .and_then(|_| dec.prefill_alloc())
         .map_err(failure);
     if result.is_ok() && opt.depth.drafts() > 0 && opt.shortlist > special.len() {
         let ids = spec::draft_vocab(special, opt.shortlist - special.len());
         result = dec.set_shortlist(&ids, 8192).map_err(failure);
+    }
+    if result.is_ok() {
+        // Account for the shortlist before checking the remaining device budget.
+        dec.select_server_chunk();
+        result = dec.prefill_alloc().map_err(failure);
     }
     // the tower's scratch is the prefill scratch: after it exists
     let mut tower: Option<Tower> = None;

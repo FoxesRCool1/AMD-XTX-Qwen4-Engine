@@ -2,8 +2,7 @@
 
 use super::{AttnCache, SLOTS_MIN, kv_slots};
 
-/// Smallest ring of a tiered cache: the kernels read a cell from host memory once it is `hot` − 2048
-/// positions behind, and a prefill chunk writes up to 1,087 cells ahead of the mirrored ones.
+/// A tiered cache must fit the largest prefill chunk before its first round attends.
 pub const HOT_MIN: u32 = 4096;
 /// Cells per K/V plane on the card for a context of `ctx` cells: `ctx` (every cell there), or the ring of
 /// a tiered cache (TODO T2). Tiered above 131072: the ring takes what today's cache at 131072 with Q8_0

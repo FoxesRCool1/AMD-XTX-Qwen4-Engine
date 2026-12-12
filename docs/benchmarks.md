@@ -4,23 +4,38 @@
 
 ## How to read the results
 
-The [December 12 measurements](../research/2026-12-12-warm-decode-xtx.md) used the
-RX 7900 XTX with high clocks, Q8 K/V, F16 prefill, speculation depth 2, one sequence
-and no image projector. Times come from the server and exclude model loading.
+The December 12 XTX runs used high clocks, Q8 K/V, F16 prefill, speculation
+depth 2, one sequence and no image projector. The server selected **2,048 tokens**
+automatically for every README row. Times exclude model loading. Check the
+[server's selection](server.md#prefill-chunk-size) when reproducing these results.
 
-- Copy, long and reasoning used a 131,072-token context and 1,024-token chunks.
-  Cold prefill and first-token time are medians of five fresh prompts. Decode uses
-  the following five-seed suite with one cold request and four cache hits per prompt.
-- The 249,978-token prompt used a 262,144-token context and 2,048-token chunks.
-  Each build ran twice in opposite order. The cold medians cover two requests per
-  build. Decode covers ten. The eight replays reused 249,977 prompt tokens.
-  The default build took 12.63 ms to return the first token on a replay.
-  A new turn adds more tokens than this exact repeat.
+- Copy, long and reasoning used a 131,072-token context. We pooled two launches
+  per build in opposite orders, with five seeds per prompt in each cold pass.
+  For decode, the same server then ran five seeds with prompt caching enabled.
+  The first request for each prompt was cold. The other four reused all but
+  the last input token. Each answer was 512 tokens.
+- The 249,978-token prompt used a 262,144-token context. Each server processed
+  the full prompt once and reused 249,977 tokens for the next four seeds.
+  The cold prefill rate and first-token time each come from one request.
+  The decode rate is the median across all five seeds.
 - The default and sparse builds generated identical text for all paired requests.
   The [vision tests](../research/2026-12-12-warm-decode-xtx.md#vision-enabled-prefill-follow-up)
   found a small cold-prefill slowdown on short prompts with the projector loaded.
   Sparse decode remains optional. To try it on an XTX, build with
   `cargo build --release --locked -p server --features engine/xtx-sparse`.
+
+## Comparing chunk sizes
+
+On the same standard build, forcing `PF_MAX_TOK=1024` gave 4,394 tok/s on copy,
+4,714 on long and 3,553 on reasoning. Automatic selection used 2,048 and
+reached 5,244, 5,155 and 3,574 tok/s respectively. All 15 output hashes and
+draft counts matched across chunk sizes. The 1,307-token copy prompt fits
+in one larger chunk. The 407-token reasoning prompt fits in either size.
+
+The two settings used 232.3 and 419.4 MiB of prefill scratch. The larger
+setting also used 8 MiB more host-visible VRAM for input rows. The [earlier
+XTX study](../research/2026-12-12-warm-decode-xtx.md) used 1,024 tokens for
+the three shorter prompts and 2,048 for 250K.
 
 ## Benchmark
 
@@ -34,7 +49,7 @@ target/release/bench-endpoint --prompts copy,long,reason --seeds 5 --n 512 --war
 ```
 
 For 250K, stop the first server. Start a fresh one with
-`PF_MAX_TOK=2048 target/release/amd-engine-server --ctx 262144 --preload`.
+`target/release/amd-engine-server --ctx 262144 --preload`.
 Run the following command in another terminal.
 
 ```sh

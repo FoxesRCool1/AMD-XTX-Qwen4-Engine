@@ -188,7 +188,9 @@ fn main() {
     opt.vision = arg("--mmproj").map(|p| {
         let m = model::gguf::Model::open(&p).unwrap_or_else(|e| die(format!("cannot open {p}: {e}")));
         let cfg = vision::Config::from_gguf(&m).unwrap_or_else(|e| die(e.to_string()));
-        let room = engine::decode::Decoder::prefill_plan_bytes(opt.ctx);
+        // Validate against the smaller guaranteed plan before the GPU is opened.
+        let chunk = engine::decode::Decoder::prefill_chunk().unwrap_or(1024);
+        let room = engine::decode::Decoder::prefill_plan(opt.ctx, chunk).bytes();
         let fits = |t: u32| engine::vit::work_bytes(&m, &cfg, t, engine::vit::Home::Stream) <= room;
         image_cap = (1..=vision::MAX_TOKENS / 64).rev().map(|k| 64 * k).find(|&t| fits(t)).unwrap_or(0);
         if image_cap < image_max {
@@ -317,9 +319,9 @@ fn main() {
         "suffix": opt.suffix.map(|p| p.min_k),
         "call_margins": opt.suffix.and_then(|p| p.call_depth).and_then(|d| d.margins()),
         "shortlist": opt.shortlist,
-        "prefill_chunk_tokens": engine::decode::pf_max(),
+        "prefill_chunk_tokens": null,
         "prefill_format": engine::decode::prefill_format().name(),
-        "prefill_scratch_bytes": engine::decode::Decoder::prefill_plan_bytes(opt.ctx),
+        "prefill_scratch_bytes": null,
         "prefill_dense_correction": std::env::var("PF_DENSE_CORRECTION").as_deref().unwrap_or("both"),
         "prefill_expert_correction": std::env::var("PF_EXPERT_CORRECTION").as_deref().unwrap_or("both"),
         "park": opt.park,

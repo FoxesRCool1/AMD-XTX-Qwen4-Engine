@@ -294,3 +294,6 @@ impl<'g> Decoder<'g> {
         })
     }
 }
+
+#[cfg(test)]
+mod switch;

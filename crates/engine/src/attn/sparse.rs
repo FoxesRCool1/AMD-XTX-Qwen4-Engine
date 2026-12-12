@@ -212,7 +212,7 @@ impl AttnKernels {
                 scale: 1.0 / 16.0,
                 chunk: CHUNK,
                 sel_stride: TOP_BLOCKS + 4,
-                pad: 0,
+                ring_end: 0,
                 kh,
                 vh,
                 smap,

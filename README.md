@@ -5,16 +5,17 @@ The Rust server uses Vulkan on Linux and supports OpenAI and Anthropic chat APIs
 
 ## Performance
 
-RX 7900 XTX · Text-only medians · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
+RX 7900 XTX · Text only · 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
 
 | Prompt | Cold prefill | First token | Default decode | Sparse decode¹ |
 | --- | ---: | ---: | ---: | ---: |
-| Copy · 1,307 tokens | 4,421 tok/s | 303 ms | 299.1 tok/s | **306.9 tok/s** |
-| Long · 19,505 tokens | 4,720 tok/s | 4.14 s | 332.6 tok/s | **339.9 tok/s** |
-| Reasoning · 407 tokens | 3,566 tok/s | 121 ms | 313.0 tok/s | **322.0 tok/s** |
-| 250K · 249,978 tokens | 4,571 tok/s | 54.69 s | 266.6 tok/s | **273.1 tok/s** |
+| Copy · 1,307 tokens | 5,244 tok/s | 257 ms | 298.6 tok/s | **306.4 tok/s** |
+| Long · 19,505 tokens | 5,155 tok/s | 3.79 s | 331.9 tok/s | **338.5 tok/s** |
+| Reasoning · 407 tokens | 3,574 tok/s | 121 ms | 311.5 tok/s | **319.7 tok/s** |
+| 250K · 249,978 tokens | 4,651 tok/s | 53.76 s | 267.6 tok/s | **271.3 tok/s** |
 
-Cold timings use the default build. Decode includes cache hits.
+Medians, except for one cold 250K request. Cold timings use the default build. Decode includes cache hits.
+
 ¹ [Sparse decode](docs/benchmarks.md#how-to-read-the-results) is opt-in because it slowed cold prefill with vision enabled.
 
 ## Download

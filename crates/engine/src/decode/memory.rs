@@ -149,6 +149,9 @@ impl<'g> Decoder<'g> {
         for b in &self.host_spare {
             add("K/V history (host, spare)", b);
         }
+        for b in &self.packed_spare {
+            add("packed K/V (host, spare)", b);
+        }
         for b in &self.slotbufs {
             add("K/V slots", b);
         }

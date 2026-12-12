@@ -23,15 +23,15 @@ layout(push_constant, scalar) uniform P {
     uint64_t sk;   // stage planes, a block as in the host planes
     uint64_t sv;
     uint slots;
-    uint pad;
+    uint ring_end;
 } p;
 // Tiered cache (TODO T2), as in attn_sparse.comp: 0 = every cell at kc / vc; otherwise those are rings of
-// HOT cells and a cell more than HOT − 2048 positions behind column 0 is read from kh / vh — or from the
+// HOT cells and a cell below ring_end − HOT is read from kh / vh — or from the
 // stage, when `pf_stage` gave its block a slot (the same bytes).
 layout(constant_id = 1) const uint HOT = 0;
 uint64_t cell_at(uint64_t card, uint64_t host, uint64_t stage, uint cell, uint j) {
     if (HOT != 0u) {
-        if (cell + HOT < p.step.v[0] + 2048u) {
+        if (cell + HOT < p.ring_end) {
             uint s = p.slots != 0u ? p.smap.v[cell >> 2] : 0xFFFFFFFFu;
             if (s < p.slots) return stage + uint64_t(((s * 4u + (cell & 3u)) * 2u + j) * 272u);
             card = host;

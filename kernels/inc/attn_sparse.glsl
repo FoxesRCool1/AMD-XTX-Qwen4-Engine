@@ -29,7 +29,7 @@ layout(local_size_x = 64) in;
 // 0: K/V cache in F16 [cell][2][256]; 1: Q8_0 cells {f16 d[8]; i8 q[256]} per kv head (TODO A8)
 layout(constant_id = 0) const uint KVQ8 = 0;
 // Tiered cache (TODO T2): 0 = every cell at kc / vc. Otherwise kc / vc are rings of HOT cells (cell % HOT)
-// and kh / vh hold every cell in host memory: a cell more than HOT − 2048 positions behind column 0 is
+// and kh / vh hold every cell in host memory: a cell below ring_end − HOT is
 // read from there (the same bytes; `Decoder::tier_before` keeps both sides valid for this rule).
 layout(constant_id = 1) const uint HOT = 0;
 // Slot cache (TODO T3, kernels/attn_promote.comp): 0 = none. Otherwise a cold cell whose block has a
@@ -53,7 +53,7 @@ layout(push_constant, scalar) uniform P {
     float scale;
     uint chunk;    // cells per workgroup: 64
     uint sel_stride; // u32 words between the columns' sel / nsel
-    uint pad;
+    uint ring_end;
     uint64_t kh;   // host planes, HOT != 0 only
     uint64_t vh;
     U32Buf smap;   // slot map and slot planes, SLOTS != 0 only
@@ -66,7 +66,7 @@ const float NINF = -1.0 / 0.0;
 // block's slot in `slot`, or `host`.
 uint64_t cell_at(uint64_t card, uint64_t host, uint64_t slot, uint cell, uint j, uint64_t stride) {
     if (HOT != 0u) {
-        if (cell + HOT < p.step.v[0] + 2048u) {
+        if (cell + HOT < (p.ring_end == 0u ? p.step.v[0] + 2048u : p.ring_end)) {
             card = host;
             if (SLOTS != 0u) {
                 uint s = p.smap.v[cell >> 2];

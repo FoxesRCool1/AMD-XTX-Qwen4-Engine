@@ -284,6 +284,7 @@ impl<'g> Decoder<'g> {
             ),
             hosts,
             host_spare: Vec::new(),
+            packed_spare: Vec::new(),
             park_keep: HOST_KEEP,
             tier: Default::default(),
             kv_slots,

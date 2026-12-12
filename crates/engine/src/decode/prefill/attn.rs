@@ -116,6 +116,7 @@ impl<'g> Decoder<'g> {
         assert_eq!(CHUNK, 64);
         let deep = !self.k.attn.shallow();
         let rounds = nr.div_ceil(ATT_ROUND);
+        let ring_end = tier::ring_end(pos0, n);
         // TODO DC3: on a tiered cache `sel` has every column's selection; a deep chunk scores and selects
         // all rounds first, stages the layer's cold blocks once, then attends round by round
         let all = staged(self.ctx);
@@ -129,10 +130,25 @@ impl<'g> Decoder<'g> {
                     0
                 }
         };
+        let attend = |r: &mut Recorder<'g>, b, stage| {
+            self.pf_attend(
+                r,
+                pf,
+                &s,
+                cache,
+                b,
+                nr,
+                pos0,
+                ring_end,
+                deep,
+                sel_of(b),
+                stage,
+            );
+        };
         for b in 0..rounds {
             self.pf_select(r, pf, &s, cache, b, nr, pos0, ia, sel_of(b));
             if stage.is_none() {
-                self.pf_attend(r, pf, &s, cache, b, nr, pos0, deep, sel_of(b), None);
+                attend(r, b, None);
             }
         }
         if let Some(st) = stage {
@@ -146,10 +162,10 @@ impl<'g> Decoder<'g> {
             r.fill(pb, st.count - pb.addr, 16, 0);
             r.barrier();
             let pair = pf.pair.as_ref().unwrap();
-            pair.record_stage(r, cache, step, s.sel, nr, st);
+            pair.record_stage(r, cache, ring_end, s.sel, nr, st);
             r.barrier();
             for b in 0..rounds {
-                self.pf_attend(r, pf, &s, cache, b, nr, pos0, deep, sel_of(b), Some(st));
+                attend(r, b, Some(st));
             }
         }
         g.record_pack(r, s.o, 4096, 4096, n, s.o16, s.o16_lo);
@@ -234,6 +250,7 @@ impl<'g> Decoder<'g> {
         b: u32,
         nr: u32,
         pos0: u32,
+        ring_end: u32,
         deep: bool,
         sel: u64,
         stage: Option<&pair::Stage>,
@@ -247,7 +264,7 @@ impl<'g> Decoder<'g> {
             let q = s.q + c0 * 4096 * 4;
             let end = pos0 + b * ATT_ROUND + cols;
             pair.record(
-                r, cache, deep, rstep, end, sel, q, s.uni, s.part, cols, stage,
+                r, cache, deep, rstep, end, ring_end, sel, q, s.uni, s.part, cols, stage,
             );
         } else {
             let sparse = if cache.q8 && !pf.attn_f32 {
@@ -277,7 +294,7 @@ impl<'g> Decoder<'g> {
                     scale: 1.0 / 16.0,
                     chunk: CHUNK,
                     sel_stride: TOP_BLOCKS + 4,
-                    pad: 0,
+                    ring_end,
                     kh: cache.hk(),
                     vh: cache.hv(),
                     // the ring form of `attn_sparse` reads slots; `pf_attn_q8` has no such fields
