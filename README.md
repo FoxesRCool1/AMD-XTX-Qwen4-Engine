@@ -5,9 +5,9 @@ The Rust server uses Vulkan on Linux and supports OpenAI and Anthropic chat APIs
 
 ## Performance
 
-RX 7900 XTX · Text only · 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
+RX 7900 XTX · 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
 
-| Prompt | Cold prefill | First token | Default decode | Sparse decode¹ |
+| Text prompt | Cold prefill | First token | Default decode | Sparse decode¹ |
 | --- | ---: | ---: | ---: | ---: |
 | Copy · 1,307 tokens | 5,244 tok/s | 257 ms | 298.6 tok/s | **306.4 tok/s** |
 | Long · 19,505 tokens | 5,155 tok/s | 3.79 s | 331.9 tok/s | **338.5 tok/s** |
@@ -17,6 +17,9 @@ RX 7900 XTX · Text only · 2,048-token chunks · December 12, 2026 · [Benchmar
 Medians, except for one cold 250K request. Cold timings use the default build. Decode includes cache hits.
 
 ¹ [Sparse decode](docs/benchmarks.md#how-to-read-the-results) is opt-in because it slowed cold prefill with vision enabled.
+
+- **[Vision](docs/benchmarks.md#vision)** · With `--mmproj FILE`, the engine took **377 ms** to produce the first token for a 768 × 768 image, including **152 ms** to encode it. A cached repeat took **10 ms**.
+- **[Subagents](docs/benchmarks.md#subagents)** · Experimental `--seqs 2` lets two cached text requests run together. In a 262K-context test, a 250K-token parent and a 180K-token subagent each resumed with **one prompt token** left to process. Image requests run alone.
 
 ## Download
 

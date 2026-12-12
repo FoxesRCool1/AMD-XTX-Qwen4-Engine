@@ -1,12 +1,12 @@
 # Benchmarks and tests
 
-[Current results](../README.md#performance) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
+[Current results](../README.md#performance) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
 
 ## How to read the results
 
-The December 12 XTX runs used high clocks, Q8 K/V, F16 prefill, speculation
+The December 12 text-only XTX runs used high clocks, Q8 K/V, F16 prefill, speculation
 depth 2, one sequence and no image projector. The server selected **2,048 tokens**
-automatically for every README row. Times exclude model loading. Check the
+automatically for every row in the text table. Times exclude model loading. Check the
 [server's selection](server.md#prefill-chunk-size) when reproducing these results.
 
 - Copy, long and reasoning used a 131,072-token context. We pooled two launches
@@ -23,6 +23,50 @@ automatically for every README row. Times exclude model loading. Check the
   found a small cold-prefill slowdown on short prompts with the projector loaded.
   Sparse decode remains optional. To try it on an XTX, build with
   `cargo build --release --locked -p server --features engine/xtx-sparse`.
+
+## Vision
+
+Start the server with `--mmproj models/Qwen4-35B-A3B-mmproj-BF16.gguf` to
+accept base64 images in `image_url` parts. Check the [projector hash](setup.md#get-the-model)
+before loading it. This XTX test used the default build, one sequence,
+131,072 context, Q8 K/V, 2,048-token F16 chunks and high clocks. The GPU
+held 706 of 850 MiB of projector weights. The rest streamed from host memory,
+so available VRAM can affect encoding time.
+
+| Same image and question | Image encoding | Prompt tokens reused | First token including encoding | Decode |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 152 ms | 0 of 1,065 | 377 ms | 305.8 tok/s |
+| Cached repeat | Skipped | 1,064 of 1,065 | 10 ms | 309.3 tok/s |
+
+These are medians over seeds 1–5 on the [768 × 768 test image](../tools/vision/images.py)
+(`sq768.png`) with the [image description prompt](../tools/vision/ask.py).
+The image contributed 1,024 tokens. Each request used temperature 1, top-p
+0.95, top-k 20 and a 512-token limit. After warm-up, five requests bypassed
+the cache. A separate request primed it before the five repeats. All five
+replies matched their cold counterparts and ranged from 181 to 245 tokens.
+
+For each request, we added `timings.image_ms` and `timings.ttft_ms` before
+taking the median. The server starts the latter timer after image encoding.
+These times exclude model loading, HTTP, queueing and image preprocessing.
+The [image cache check](../tools/check-image-cache.py) also verified that
+changing the pixels triggered a new encode.
+
+## Subagents
+
+Experimental [`--seqs 2`](server.md#sizing-the-multi-agent-cache) keeps two
+conversations resident and lets two text requests with prompt caching
+enabled share decode work. Requests with images or `"cache_prompt": false`
+run alone. The client manages the parent and subagent conversations.
+
+In the [XTX cache test](../research/2026-12-12-multi-agent-cache-audit.md#long-conversations-and-a-third-caller),
+a third request arrived after a 249,978-token parent and a 180,000-token
+child. On their return, the two-slot server reused 249,977 and 179,999
+tokens respectively. The test used `--ctx 262144 --kv q8 --seqs 2 --host-cache-budget 16`.
+At the default 131,072 context, two slots get 65,536 tokens each.
+
+The [paired decode experiment](../research/2026-12-12-ma4-xtx.md) measures
+how long two cached requests take to finish together. The server keeps one
+draft per request during shared rounds.
 
 ## Comparing chunk sizes
 

@@ -629,10 +629,19 @@ Card work: one script and one ask per box that has `card`.
   inside the 0.5 %. Open: per-agent round times are not in the table (8.9–9.1 ms per round at 3.2–3.3
   tokens with two agents, 8.8 alone); the second sequence of a pair takes no checkpoint inside its
   answer while it shares windows; the route still runs `--seqs 1`.
-- [ ] MA4 `host` → `card` Only on MA3's numbers: depth 2 for both (6 columns: `MAX_COLS` and every
+- [x] MA4 `host` → `card` Only on MA3's numbers: depth 2 for both (6 columns: `MAX_COLS` and every
   multi-column kernel, C5) if a 6-column window is measured ≥ 15 % under two 3-column ones; a third
   resident sequence; the system part stored once (104 MB per sequence on Qwen Code's header) only when a
   third sequence does not fit otherwise. No build without the measurement that asks for it.
+  [R9700 probe, 2026-12-12](research/2026-12-12-ma4-r9700.md). The isolated 3+3 window cleared
+  the 15% threshold and matched both solo token streams with the dense row kernels enabled.
+  Overall throughput depended on draft acceptance.
+  [XTX equal-length follow-up, 2026-12-12](research/2026-12-12-ma4-xtx.md).
+  **Closed, keep 2+2.** All 160 timed outputs matched solo at 384 tokens each.
+  Six-column verification saved 18.1–20.0% against two solo windows, but including drafts
+  and the solo finish, 3+3 took 4.61% longer on sampled reason/novel and 2.27% longer
+  on sampled copy/long. Greedy changes were +4.78% and +0.20%. Both orders tested.
+  A third resident slot and shared header storage remain conditional on a measured need.
 
 - [x] MA6 **Cache and request lifecycle checks.** See the [audit](research/2026-12-12-multi-agent-cache-audit.md)
   and [release tests](tools/multiagent/README.md). On the local XTX a third request

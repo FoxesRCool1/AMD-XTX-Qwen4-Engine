@@ -60,7 +60,9 @@ fn device_and_budgets() {
         assert!(b.size > 0);
     }
     assert!(gib(g.budget(Heap::Device).unwrap().size) > 22.0);
-    match g.check_budget(Heap::Bar, 4 << 30, 0) {
+    // With resizable BAR the entire VRAM heap can be CPU-visible.
+    let too_large = g.budget(Heap::Bar).unwrap().size + 1;
+    match g.check_budget(Heap::Bar, too_large, 0) {
         Err(Error::OutOfBudget {
             heap: Heap::Bar, ..
         }) => {}
@@ -293,10 +295,13 @@ fn bandwidth_roof() {
         );
         best = best.max(s[3]);
     }
-    assert!(
-        best > 700.0,
-        "bandwidth {best:.0} GB/s is far below the spike's 912"
-    );
+    // The R9700 measured 636 GB/s on this stream, the XTX 912 GB/s.
+    let floor = if g.name.contains("R9700") {
+        550.0
+    } else {
+        700.0
+    };
+    assert!(best > floor, "bandwidth {best:.0} GB/s, expected > {floor}");
     g.destroy_kernel(k);
     g.free(src);
     g.free(dst);
