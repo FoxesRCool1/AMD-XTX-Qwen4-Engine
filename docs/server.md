@@ -24,6 +24,17 @@ Claude Code speaks. `thinking_budget_tokens` caps the reasoning, as in llama-ser
 request without one a budget of N tokens, at most three quarters of its `max_tokens`, and `--no-tools-note`
 tells a request that has neither tools nor a system message that it has none.
 
+`POST /unload` waits for earlier jobs to finish and releases the model from GPU
+memory. It returns `{"ok":true}` once the worker has unloaded the model or confirmed
+it was already unloaded. The server stays up. The next chat reloads the model,
+so a successful response does not reserve the card for another application.
+Driver memory counters can lag behind the worker. Check available VRAM before
+starting another workload. If the worker is unavailable, the request returns HTTP 503.
+
+`GET /health` includes `loaded` and `pending`. The latter counts queued and
+running generation requests. A server that is preloading can report both
+`loaded: false` and `pending: 0` until the model is ready.
+
 The default is one generation at a time. Experimental `--seqs 2` lets two cached text
 requests run together. Image requests and requests with `"cache_prompt": false` run
 alone. See [sizing the multi-agent cache](#sizing-the-multi-agent-cache) before
@@ -92,9 +103,11 @@ the upper target is enforced. The tower capacity and the per-request limit of
 ### Comparing context sizes
 
 The startup log shows the configured context, the effective KV format, and the
-context and GPU capacity of each sequence. For example, use `--kv q8 --seqs 1`
-with both `--ctx 98304` and `--ctx 131072` for the same prompt. Keep the
-prefill chunk size and cache reuse fixed as well.
+context and GPU capacity of each sequence. `/v1/models` reports the same under
+`meta.engine.ctx` (the `--ctx` value) and `meta.engine.seq_ctx` (one sequence's
+context). For example, use `--kv q8 --seqs 1` with both `--ctx 98304` and
+`--ctx 131072` for the same prompt. Keep the prefill chunk size and cache reuse
+fixed as well.
 
 At `--ctx 262144 --kv q8` one sequence gets a 106,496-token GPU ring by
 default. Two sequences get 41,984 each. With spare VRAM, adding

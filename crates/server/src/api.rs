@@ -3,7 +3,7 @@
 //! * `POST /v1/chat/completions` — streaming (SSE) and non-streaming; `reasoning_content` apart from
 //!   `content`; `timings` as llama-server reports them (`bench-endpoint` reads those).
 //! * `GET /v1/models`, `GET /health`, `GET /metrics` (Prometheus text)
-//! * `POST /tokenize`, `POST /detokenize`, `POST /apply-template`
+//! * `POST /unload`, `POST /tokenize`, `POST /detokenize`, `POST /apply-template`
 //!
 //! A request is rendered and tokenized here, then queued for the GPU thread ([`crate::worker::Job`]).
 //! Dropping the connection cancels it.
@@ -17,7 +17,7 @@
 //! delta that starts with everything received so far for a cumulative snapshot and cuts it.
 
 use crate::text::{CallPart, Delta, TextStream, ToolCall, ToolTypes};
-use crate::worker::{Failure, GenRequest, GenStats, ImageInput, Job, Sampling, Sink};
+use crate::worker::{Command, Failure, GenRequest, GenStats, ImageInput, Job, Sampling, Sink};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
@@ -96,7 +96,7 @@ pub struct App {
     pub defaults: SamplingOverrides,
     /// Tokens whose text is no part of an answer (control tokens other than the thinking / tool tags).
     hidden: Vec<bool>,
-    jobs: Sender<Job>,
+    jobs: Sender<Command>,
     /// The model sits in VRAM.
     pub loaded: Arc<AtomicBool>,
     /// A streaming request waits this long for the engine's first event (so a refused load is an HTTP
@@ -131,7 +131,7 @@ impl App {
     pub fn new(
         m: &model::gguf::Model,
         ctx: usize,
-        jobs: Sender<Job>,
+        jobs: Sender<Command>,
         loaded: Arc<AtomicBool>,
     ) -> Result<App, String> {
         let tok = Tokenizer::from_gguf(m)?;
@@ -203,6 +203,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/tokenize", post(tokenize))
         .route("/detokenize", post(detokenize))
         .route("/apply-template", post(apply_template))
+        .route("/unload", post(unload))
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::new(tokio::sync::Semaphore::new(MAX_PENDING)),
             admit,
@@ -310,7 +311,26 @@ async fn slots(State(app): State<Arc<App>>) -> Json<Value> {
 
 /// Always 200 once the server listens: the model is loaded by the first request.
 async fn health(State(app): State<Arc<App>>) -> Json<Value> {
-    Json(json!({"status": "ok", "loaded": app.loaded.load(Ordering::Relaxed)}))
+    Json(json!({
+        "status": "ok",
+        "loaded": app.loaded.load(Ordering::Relaxed),
+        "pending": app.metrics.pending.load(Ordering::Relaxed),
+    }))
+}
+
+/// Wait for the worker to finish earlier requests and release the model. The next chat reloads it.
+async fn unload(
+    State(app): State<Arc<App>>,
+    Extension(slot): Extension<Admission>,
+) -> Result<Json<Value>, ApiError> {
+    let (done, released) = tokio::sync::oneshot::channel();
+    app.jobs
+        .send(Command::Unload { done, _slot: slot })
+        .map_err(|_| Failure::Unavailable("the engine thread is gone".into()))?;
+    released
+        .await
+        .map_err(|_| Failure::Unavailable("the engine did not confirm unload".into()))?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn tokenize(State(app): State<Arc<App>>, body: Bytes) -> Result<Json<Value>, ApiError> {

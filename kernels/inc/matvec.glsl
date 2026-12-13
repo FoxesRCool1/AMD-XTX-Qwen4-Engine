@@ -16,7 +16,8 @@ layout(constant_id = 0) const uint LPR = 32;
 layout(local_size_x_id = 1) in;
 layout(constant_id = 1) const uint WG = 256;
 // 1: four units per loop iteration (only pays when a lane has many simple units, e.g. the F32 router;
-// for heavy decoders the extra registers cost more than the overlap gains)
+// for heavy decoders the extra registers cost more than the overlap gains).
+// UNROLL requires NCOL = 1. Grid Z selects the column using the same pipeline as a single step.
 layout(constant_id = 2) const uint UNROLL = 0;
 
 // Columns (TODO 6.3): NCOL input vectors at x + c · x_col floats give NCOL outputs at y + c · y_col; each
@@ -64,7 +65,8 @@ void main() {
     uint row = gl_WorkGroupID.x * (WG / LPR) + gl_LocalInvocationIndex / LPR;
     uint b = gl_WorkGroupID.y;
     uint e = p.ids != 0ul ? U32Buf(p.ids).v[b] : b;
-    x0 = p.x + uint64_t(4u * (b / max(p.x_div, 1u)) * p.x_stride);
+    uint col0 = UNROLL != 0u ? gl_WorkGroupID.z : 0u;
+    x0 = p.x + uint64_t(4u * (b / max(p.x_div, 1u)) * p.x_stride) + uint64_t(4u * col0 * p.x_col);
     float acc[NCOL];
     [[unroll]] for (uint c = 0u; c < NCOL; c++) acc[c] = 0.0;
     if (row < p.rows && NV > 1u) {
@@ -88,15 +90,14 @@ void main() {
         uint u = lane;
         if (UNROLL != 0u)
             for (; u + 3u * LPR < p.units; u += 4u * LPR) {
-                float a0[NCOL], a1[NCOL], a2[NCOL];
                 unit_dots(ra, u);
-                [[unroll]] for (uint c = 0u; c < NCOL; c++) a0[c] = ud[c];
+                float a0 = ud[0];
                 unit_dots(ra, u + LPR);
-                [[unroll]] for (uint c = 0u; c < NCOL; c++) a1[c] = ud[c];
+                float a1 = ud[0];
                 unit_dots(ra, u + 2u * LPR);
-                [[unroll]] for (uint c = 0u; c < NCOL; c++) a2[c] = ud[c];
+                float a2 = ud[0];
                 unit_dots(ra, u + 3u * LPR);
-                [[unroll]] for (uint c = 0u; c < NCOL; c++) acc[c] += (a0[c] + a1[c]) + (a2[c] + ud[c]);
+                acc[0] += (a0 + a1) + (a2 + ud[0]);
             }
         for (; u < p.units; u += LPR) {
             unit_dots(ra, u);
@@ -106,6 +107,6 @@ void main() {
     [[unroll]] for (uint c = 0u; c < NCOL; c++) {
         float a = acc[c];
         for (uint o = LPR / 2u; o > 0u; o >>= 1u) a += subgroupShuffleXor(a, o);
-        if (lane == 0u && row < p.rows) F32Buf(p.y).v[c * p.y_col + b * p.y_stride + row] = a;
+        if (lane == 0u && row < p.rows) F32Buf(p.y).v[(col0 + c) * p.y_col + b * p.y_stride + row] = a;
     }
 }

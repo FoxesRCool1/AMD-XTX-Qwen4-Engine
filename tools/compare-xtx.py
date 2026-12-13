@@ -77,6 +77,7 @@ def read(path, power="high", digest=None, *, with_mmproj=False):
     require(
         config.pop("host_expert_layers", 0) == 0
         and config.pop("seqs", 1) == 1
+        and config.pop("ctx", meta["n_ctx"]) == meta["n_ctx"]
         and config.pop("seq_ctx", meta["n_ctx"]) == meta["n_ctx"]
         and not config.get("round_log"),
         "need single-sequence text runs with all experts on the GPU and no round log",

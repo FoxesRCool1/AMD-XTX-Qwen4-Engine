@@ -337,10 +337,12 @@ impl MatVec {
                 } else {
                     256
                 });
-        // unrolling pays only with many cheap units per lane (F32 router: 2.4 vs 5.5 µs; it slows the
-        // K-quant decoders through register pressure)
-        let unroll =
-            units / lpr >= 8 && matches!(ty, GgmlType::F32 | GgmlType::BF16 | GgmlType::Q8_0);
+        let rows::Columns {
+            unroll,
+            ncol,
+            wave,
+            groups_z,
+        } = rows::skeleton_columns(ty, units / lpr, bt.cols, self.shapes.wave, sh.wave);
         // fewer lanes at many columns, each standing in for lanes of the form above (same bits)
         let mut vlpr = 0;
         if let Some(n) = sh.narrow(ty, k, rows, bt.cols).filter(|_| bt.slots == 1) {
@@ -350,8 +352,8 @@ impl MatVec {
             );
             (vlpr, lpr, wg) = (lpr, n.lpr, n.wg);
         }
-        assert!(wg >= lpr && wg.is_multiple_of(sh.wave));
-        let key: Variant = (ty, lpr, wg, unroll, bt.cols, sh.wave, vlpr);
+        assert!(wg >= lpr && wg.is_multiple_of(wave));
+        let key: Variant = (ty, lpr, wg, unroll, ncol, wave, vlpr);
         let mut ks = self.kernels.borrow_mut();
         let idx = match ks.iter().position(|e| e.0 == key) {
             Some(i) => i,
@@ -359,7 +361,7 @@ impl MatVec {
                 let (name, spv) = Self::spirv(ty);
                 let k = r
                     .gpu()
-                    .kernel(name, spv, sh.wave, &[lpr, wg, unroll as u32, bt.cols, vlpr])
+                    .kernel(name, spv, wave, &[lpr, wg, unroll as u32, ncol, vlpr])
                     .expect("mat-vec pipeline");
                 ks.push((key, k));
                 ks.len() - 1
@@ -382,7 +384,7 @@ impl MatVec {
             x_col: bt.x_col,
             y_col: bt.y_col,
         };
-        r.dispatch(kern, [rows.div_ceil(rpw), bt.slots, 1], &args);
+        r.dispatch(kern, [rows.div_ceil(rpw), bt.slots, groups_z], &args);
     }
 
     pub fn destroy(self, gpu: &Gpu) {

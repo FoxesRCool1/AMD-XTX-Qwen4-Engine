@@ -7,7 +7,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use server::api::{App, router};
-use server::worker::{Failure, GenStats, Job, Sampling};
+use server::worker::{Command, Failure, GenStats, Job, Sampling};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,6 +46,8 @@ struct Script {
     /// Tokens handed out per job, and whether the job was ended by the sink or the cancel flag.
     emitted: Vec<usize>,
     cut: Vec<bool>,
+    /// Unload requests the worker took (the card is freed, the process stays up).
+    unloads: usize,
 }
 
 struct Rig {
@@ -88,7 +90,7 @@ fn rig_with(
     vision: Option<server::api::VisionApi>,
 ) -> Option<Rig> {
     let w = weights()?;
-    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    let (tx, rx) = std::sync::mpsc::channel::<Command>();
     let mut app = App::new(&w.model, ctx, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = wait;
     app.vision = vision;
@@ -99,13 +101,20 @@ fn rig_with(
     }));
     let (a, s) = (app.clone(), script.clone());
     std::thread::spawn(move || {
-        while let Ok(Job {
-            req,
-            mut sink,
-            cancel,
-            ..
-        }) = rx.recv()
-        {
+        while let Ok(cmd) = rx.recv() {
+            let Job {
+                req,
+                mut sink,
+                cancel,
+                ..
+            } = match cmd {
+                Command::Gen(j) => j,
+                Command::Unload { done, .. } => {
+                    s.lock().unwrap().unloads += 1;
+                    let _ = done.send(());
+                    continue;
+                }
+            };
             let (mut toks, pace, fail, round) = {
                 let mut s = s.lock().unwrap();
                 s.prompts.push(req.prompt.clone());
@@ -600,7 +609,7 @@ async fn small_routes() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         serde_json::from_str::<Value>(&b).unwrap(),
-        json!({"status": "ok", "loaded": false})
+        json!({"status": "ok", "loaded": false, "pending": 0})
     );
     let (s, _) = call(&r, "GET", "/", None).await;
     assert_eq!(s, StatusCode::OK);
@@ -624,6 +633,60 @@ async fn small_routes() {
     let sc = r.script.lock().unwrap();
     let last = sc.prompts.last().unwrap();
     assert_eq!(last.iter().filter(|&&t| t == pad).count(), 1);
+}
+
+#[tokio::test]
+async fn unload_route() {
+    let Some(r) = rig(4096, "ok") else {
+        return eprintln!("model absent, skipped");
+    };
+    let (s, v) = call(&r, "POST", "/unload", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&v).unwrap(),
+        json!({"ok": true})
+    );
+    // the worker survived the unload and answers the next chat
+    let (s, v) = chat(&r, json!({"messages": user("hi")})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(r.script.lock().unwrap().unloads, 1);
+}
+
+/// The HTTP success response must wait for the worker to release the model.
+#[tokio::test]
+async fn unload_waits_for_worker_and_reports_worker_loss() {
+    let Some(w) = weights() else { return };
+    let (tx, rx) = std::sync::mpsc::channel::<Command>();
+    let app = App::new(&w.model, 4096, tx, Arc::new(AtomicBool::new(true))).unwrap();
+    let service = router(Arc::new(app));
+    let post = || {
+        service
+            .clone()
+            .oneshot(Request::post("/unload").body(Body::empty()).unwrap())
+    };
+    for success in [true, false] {
+        let mut request = Box::pin(post());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(request.as_mut().poll(&mut cx).is_pending());
+        let Command::Unload { done, .. } = rx.try_recv().unwrap() else {
+            panic!("expected an unload command");
+        };
+        if success {
+            done.send(()).unwrap();
+            assert_eq!(request.await.unwrap().status(), StatusCode::OK);
+        } else {
+            drop(done);
+            assert_eq!(
+                request.await.unwrap().status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+    }
+    drop(rx);
+    assert_eq!(
+        post().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }
 
 #[tokio::test]
@@ -1658,7 +1721,7 @@ async fn rejected_request_keeps_the_span_cache() {
 #[tokio::test]
 async fn admission_survives_stream_headers_and_disconnect() {
     let Some(w) = weights() else { return };
-    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    let (tx, rx) = std::sync::mpsc::channel::<Command>();
     let mut app = App::new(&w.model, 4096, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = Duration::ZERO;
     let service = router(Arc::new(app));
@@ -1676,7 +1739,7 @@ async fn admission_survives_stream_headers_and_disconnect() {
         assert_eq!(response.status(), StatusCode::OK);
         drop(response);
     }
-    for path in ["/v1/messages", "/chat/completions", "/tokenize"] {
+    for path in ["/v1/messages", "/chat/completions", "/tokenize", "/unload"] {
         assert_eq!(
             post(path).await.unwrap().status(),
             StatusCode::SERVICE_UNAVAILABLE
@@ -1688,7 +1751,15 @@ async fn admission_survives_stream_headers_and_disconnect() {
         .await
         .unwrap();
     assert_eq!(health.status(), StatusCode::OK);
+    let body = health.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["pending"],
+        8
+    );
     let first = rx.try_recv().unwrap();
+    let Command::Gen(first) = first else {
+        panic!("expected a generation job");
+    };
     assert!(first.cancel.load(Ordering::Relaxed));
     first.sink.finish(Ok(GenStats::default()));
     assert_eq!(post("/v1/messages").await.unwrap().status(), StatusCode::OK);
@@ -1699,7 +1770,7 @@ async fn admission_survives_stream_headers_and_disconnect() {
 #[tokio::test]
 async fn worker_loss_drains_pending_requests() {
     let Some(w) = weights() else { return };
-    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    let (tx, rx) = std::sync::mpsc::channel::<Command>();
     let mut app = App::new(&w.model, 4096, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = Duration::ZERO;
     let app = Arc::new(app);
@@ -1716,6 +1787,9 @@ async fn worker_loss_drains_pending_requests() {
     let reading = post().await.unwrap();
     assert_eq!(reading.status(), StatusCode::OK);
     let active = rx.try_recv().unwrap();
+    let Command::Gen(active) = active else {
+        panic!("expected a generation job");
+    };
     for _ in 1..8 {
         assert_eq!(post().await.unwrap().status(), StatusCode::OK);
     }

@@ -165,7 +165,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
         cancel,
         queued: std::time::Instant::now(),
     };
-    if app.jobs.send(job).is_err() {
+    if app.jobs.send(Command::Gen(job)).is_err() {
         return Err(Failure::Unavailable("the engine thread is gone".into()).into());
     }
     let gone = || ApiError::from(Failure::Internal("the engine thread is gone".into()));

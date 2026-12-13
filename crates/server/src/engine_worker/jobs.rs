@@ -4,19 +4,19 @@
 
 use super::failure;
 use super::run::{Run, Shop, Start, exclusive, nothing};
-use crate::worker::{Failure, Job};
+use crate::worker::{Command, Failure};
 use engine::spec::{Duo, Phase};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-/// Serves `next` and what follows until `idle` passes without a job or every sender is gone.
+/// Serves `next` and what follows until an unload, an idle timeout or channel closure.
 /// `Err` = the engine cannot go on (every job at hand was answered with it, but one still in
 /// `next`).
 pub(super) fn serve_jobs(
     shop: &mut Shop<'_, '_, '_>,
-    rx: &Receiver<Job>,
-    next: &mut Option<Job>,
+    rx: &Receiver<Command>,
+    next: &mut Option<Command>,
     idle: Option<Duration>,
 ) -> Result<(), Failure> {
     let mut runs: [Option<Box<Run>>; 2] = [None, None];
@@ -43,13 +43,13 @@ pub(super) fn serve_jobs(
             *next = match active {
                 0 => match idle {
                     Some(d) => match rx.recv_timeout(d) {
-                        Ok(j) => Some(j),
+                        Ok(cmd) => Some(cmd),
                         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                             return Ok(());
                         }
                     },
                     None => match rx.recv() {
-                        Ok(j) => Some(j),
+                        Ok(cmd) => Some(cmd),
                         Err(_) => return Ok(()),
                     },
                 },
@@ -57,27 +57,29 @@ pub(super) fn serve_jobs(
                 _ => None,
             };
         }
-        if next
-            .as_ref()
-            .is_some_and(|j| j.cancel.load(Ordering::Relaxed))
-        {
-            nothing(next.take().unwrap());
-            continue;
-        }
         let running = runs.iter().flatten().next();
-        let room = match running {
-            None => true,
-            // not beside a prompt: that one is first anyway, and once it is in, its checkpoints
-            // are what a request on the same system part starts from
-            Some(r) => {
-                active == 1
-                    && shop.dec.seq_count() >= 2
-                    && !r.exclusive()
-                    && r.gen_.as_ref().is_some_and(|g| g.phase() != Phase::Prompt)
-                    && next.as_ref().is_some_and(|j| !exclusive(&j.req))
+        // Keep an unload at the head of the queue until all runs have drained.
+        // Leave it in `next` for the worker to acknowledge after teardown.
+        let ready = match next.as_ref() {
+            Some(Command::Unload { .. }) if active == 0 => return Ok(()),
+            Some(Command::Gen(job)) => {
+                job.cancel.load(Ordering::Relaxed)
+                    || running.is_none_or(|r| {
+                        // Let the first prompt create its checkpoints before starting a second one.
+                        active == 1
+                            && shop.dec.seq_count() >= 2
+                            && !r.exclusive()
+                            && r.gen_.as_ref().is_some_and(|g| g.phase() != Phase::Prompt)
+                            && !exclusive(&job.req)
+                    })
             }
+            _ => false,
         };
-        if room && let Some(job) = next.take() {
+        if ready && let Some(Command::Gen(job)) = next.take() {
+            if job.cancel.load(Ordering::Relaxed) {
+                nothing(job);
+                continue;
+            }
             let beside = running.and_then(|r| r.gen_.as_ref());
             match Run::start(shop, job, beside) {
                 Start::Run(r) => {

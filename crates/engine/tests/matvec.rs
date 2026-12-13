@@ -211,7 +211,69 @@ fn mv_sweep() {
     dw.free(&g);
 }
 
-/// Multi-column mat-vec (TODO 6.3): for one tensor of every type, 4 columns at once must equal 4
+/// Exercise the unrolled Q8_0 path (the 4096-wide tensor in mv_cols has too few units
+/// per lane). Grid Y indexes two matrices, grid Z selects columns with padded strides.
+/// Small integer products make every sum exact, including the CPU expectation.
+#[test]
+#[ignore = "needs the GPU"]
+fn mv_unrolled_slots() {
+    use engine::matvec::Batch;
+    const K: u32 = 8192;
+    const ROWS: u32 = 5;
+    let g = Gpu::new().unwrap();
+    let mv = MatVec::new(&g).unwrap();
+    let ty = gguf::GgmlType::Q8_0;
+    let bt = Batch {
+        slots: 2,
+        w_stride: ty.row_bytes(K.into()) * u64::from(ROWS),
+        x_stride: K + 4,
+        y_stride: ROWS + 2,
+        ..Batch::cols(4, 2 * (K + 4), 2 * (ROWS + 2))
+    };
+    let mut weights = Vec::new();
+    for row in 1..=bt.slots * ROWS {
+        for _ in 0..K / 32 {
+            weights.extend(0x3c00_u16.to_le_bytes()); // scale 1.0 in f16
+            weights.extend([row as u8; 32]);
+        }
+    }
+    let mut xs = vec![0f32; (bt.cols * bt.x_col) as usize];
+    let mut want = vec![0f32; (bt.cols * bt.y_col) as usize];
+    for c in 0..bt.cols {
+        for b in 0..bt.slots {
+            let value = (1 + c * bt.slots + b) as f32;
+            let x = (c * bt.x_col + b * bt.x_stride) as usize;
+            xs[x..x + K as usize].fill(value);
+            for row in 0..ROWS {
+                let y = (c * bt.y_col + b * bt.y_stride + row) as usize;
+                want[y] = value * K as f32 * (1 + b * ROWS + row) as f32;
+            }
+        }
+    }
+    let mut ar = g.arena(Heap::Bar, 1 << 20).unwrap();
+    let w = ar.alloc(weights.len() as u64).unwrap().addr;
+    let x = ar.alloc(as_bytes(&xs).len() as u64).unwrap().addr;
+    let y = ar.alloc(as_bytes(&want).len() as u64).unwrap().addr;
+    let base = ar.buffer.addr;
+    let mut st = Staging::new(&g, 1 << 20).unwrap();
+    st.upload(&g, &ar.buffer, w - base, &weights).unwrap();
+    st.upload(&g, &ar.buffer, x - base, as_bytes(&xs)).unwrap();
+    st.flush(&g).unwrap();
+    let mut out = vec![0; as_bytes(&want).len()];
+    let mut rec = g.record(false).unwrap();
+    rec.fill(&ar.buffer, y - base, out.len() as u64, 0);
+    rec.barrier();
+    mv.record_batch(&mut rec, ty, w, K.into(), ROWS, x, y, &bt);
+    rec.barrier_host();
+    g.run(&rec.finish().unwrap()).unwrap();
+    g.download(&ar.buffer, y - base, &mut out).unwrap();
+    assert_eq!(out, as_bytes(&want));
+    st.destroy(&g);
+    mv.destroy(&g);
+    g.free(ar.buffer);
+}
+
+/// Multi-column mat-vec (TODO 6.3): for one tensor of every type, 2–4 columns at once must equal
 /// single-column calls bit for bit; then span-timed chains of 1..4 columns on large shapes (cold).
 /// `cargo test -p engine --release --test matvec mv_cols -- --ignored --nocapture`
 #[test]
@@ -273,29 +335,43 @@ fn mv_cols() {
                 y1 + 4 * (c * 16384) as u64,
             );
         }
-        let mut rec = g.record(false).unwrap();
-        mv.record_batch(
-            &mut rec,
-            t.ty,
-            t.addr,
-            k,
-            rows,
-            x,
-            y4,
-            &Batch::cols(4, k32, 16384),
-        );
-        rec.barrier_host();
-        g.run(&rec.finish().unwrap()).unwrap();
-        let (a, b) = (read(y1, 4 * 16384), read(y4, 4 * 16384));
-        let same = (0..4).all(|c| {
-            let o = c * 16384 * 4;
-            a[o..o + rows as usize * 4] == b[o..o + rows as usize * 4]
-        });
-        println!(
-            "{name:<30} {} K {k} rows {rows}: 4 columns bit-identical to 1-column calls: {same}",
-            t.ty
-        );
-        assert!(same, "{name}");
+        let a = read(y1, 4 * 16384);
+        for cols in 2..=4 {
+            let mut rec = g.record(false).unwrap();
+            rec.fill(&ar.buffer, y4 - base, 4 * 16384 * 4, 0x7fc0_0000);
+            rec.barrier();
+            mv.record_batch(
+                &mut rec,
+                t.ty,
+                t.addr,
+                k,
+                rows,
+                x,
+                y4,
+                &Batch::cols(cols, k32, 16384),
+            );
+            rec.barrier_host();
+            g.run(&rec.finish().unwrap()).unwrap();
+            let b = read(y4, 4 * 16384);
+            for c in 0..cols as usize {
+                let start = c * 16384 * 4;
+                let end = start + rows as usize * 4;
+                if let Some(row) = a[start..end]
+                    .chunks_exact(4)
+                    .zip(b[start..end].chunks_exact(4))
+                    .position(|(one, many)| one != many)
+                {
+                    panic!(
+                        "{name} {} K {k}, {cols} columns: column {c}, row {row} differs from a single call",
+                        t.ty
+                    );
+                }
+            }
+            println!(
+                "{name:<30} {} K {k} rows {rows}: {cols} columns bit-identical to 1-column calls",
+                t.ty
+            );
+        }
     }
     // The rows-walking dense kernels (TODO K2: `mvd_q5_k`, `mvd_q8_0`): 2, 3 and 4 columns at once must
     // equal their own 1-column calls bit for bit. Against the skeleton only

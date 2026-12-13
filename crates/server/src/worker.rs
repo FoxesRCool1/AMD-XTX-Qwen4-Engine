@@ -171,3 +171,15 @@ pub struct Job {
     /// When the HTTP layer put the job into the channel ([`GenStats::queue_s`]).
     pub queued: std::time::Instant,
 }
+
+/// Requests to the GPU worker, handled in channel order.
+pub enum Command {
+    /// Generate for one chat request.
+    Gen(Job),
+    /// Free the card without stopping the process; the next chat reloads lazily.
+    Unload {
+        done: tokio::sync::oneshot::Sender<()>,
+        // Keep the command bounded even if the client disconnects before the worker gets to it.
+        _slot: Arc<tokio::sync::OwnedSemaphorePermit>,
+    },
+}

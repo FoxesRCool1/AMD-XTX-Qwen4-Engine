@@ -316,6 +316,7 @@ fn main() {
         "kv": if opt.kv_q8 { "q8_0" } else { "f16" },
         "seqs": opt.seqs,
         "host_expert_layers": opt.host_expert_layers,
+        "ctx": ctx_class,
         "seq_ctx": opt.ctx,
         "kv_hot": opt.hot,
         "spec_depth": opt.depth.drafts(),

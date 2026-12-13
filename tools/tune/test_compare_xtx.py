@@ -16,10 +16,10 @@ class ProjectorMode(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
 
-    def fixture(self, name, projector=True, images=0, rate=300):
+    def fixture(self, name, projector=True, images=0, rate=300, **engine):
         prompts = ["copy", "long", "reason"]
         seeds = list(range(1, 6))
-        meta = {"n_ctx": 262144, "engine": {"mmproj": projector}}
+        meta = {"n_ctx": 262144, "engine": {"mmproj": projector, **engine}}
         run = {
             "runner": "bench-endpoint",
             "warmup": True,
@@ -60,6 +60,14 @@ class ProjectorMode(unittest.TestCase):
         path = self.root / name
         path.write_text("\n".join(map(json.dumps, [env, *rows, end])))
         return path
+
+    def test_context_metadata_across_server_versions(self):
+        old = self.fixture("old", False, seq_ctx=262144)
+        new = self.fixture("new", False, ctx=262144, seq_ctx=262144)
+        gate["matched"](*gate["read"](old), *gate["read"](new))
+        for field in ("ctx", "seq_ctx"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                gate["read"](self.fixture("wrong", False, **{field: 131072}))
 
     def test_require_matched_projectors_and_text(self):
         text = self.fixture("text", False)

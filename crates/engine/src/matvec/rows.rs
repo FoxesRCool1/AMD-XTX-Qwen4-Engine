@@ -47,7 +47,8 @@ pub struct Shapes {
     pub wave: u32,
     /// Wave size of `mvd_q5_k` (`MVD_WAVE`) and `mvd_q8_0` (`MVD8_WAVE`) where it is not [`Shapes::wave`].
     pub mvd_wave: [Option<u32>; 2],
-    /// `MV_WAVE4` (TODO Z4): wave size of every mat-vec in a 4-column window (routed: 32 slots), over
+    /// `MV_WAVE4` (TODO Z4): wave size in a 4-column window (routed: 32 slots), except for the
+    /// unrolled skeleton, which uses the single-column pipeline. Overrides
     /// [`Shapes::wave`] and [`Shapes::mvd_wave`]. Default 64 since Z4 (the same bits: `mv_cols`,
     /// `window_vs_steps`; a 4-column window −75 … −126 µs, suffix rounds ≈ 1 % shorter); `MV_WAVE4=32` = the
     /// form before. At 3 columns wave64 costs ≈ 200 µs (Z1), so the other widths keep their wave size.
@@ -320,4 +321,61 @@ pub struct DenseRows {
 /// [`Shapes::dense_rows_kernel`] of the process's shapes ([`Shapes::from_env`]).
 pub fn dense_rows_kernel(ty: GgmlType, k: u64, rows: u32) -> Option<DenseRows> {
     Shapes::from_env().dense_rows_kernel(ty, k, rows)
+}
+
+/// Shader specialization and dispatch depth for a skeleton mat-vec.
+pub(super) struct Columns {
+    pub unroll: bool,
+    pub ncol: u32,
+    pub wave: u32,
+    pub groups_z: u32,
+}
+
+/// Issue #13: unrolling changes the addition tree, so keep it identical at every width.
+/// Give each column its own workgroup in Z and reuse the step pipeline, including its
+/// wave size. Grid Y remains available for indexed batches.
+pub(super) fn skeleton_columns(
+    ty: GgmlType,
+    units_per_lane: u32,
+    cols: u32,
+    step_wave: u32,
+    window_wave: u32,
+) -> Columns {
+    // Four units at a time helps simple decoders with many units per lane.
+    let unroll =
+        units_per_lane >= 8 && matches!(ty, GgmlType::F32 | GgmlType::BF16 | GgmlType::Q8_0);
+    if unroll {
+        Columns {
+            unroll,
+            ncol: 1,
+            wave: step_wave,
+            groups_z: cols,
+        }
+    } else {
+        Columns {
+            unroll,
+            ncol: cols,
+            wave: window_wave,
+            groups_z: 1,
+        }
+    }
+}
+
+#[test]
+fn unrolled_windows_use_the_step_pipeline() {
+    for ty in [GgmlType::F32, GgmlType::BF16, GgmlType::Q8_0] {
+        for cols in 1..=16 {
+            for units in [8, 16] {
+                let c = skeleton_columns(ty, units, cols, 32, 64);
+                assert!(c.unroll);
+                assert_eq!((c.ncol, c.wave, c.groups_z), (1, 32, cols));
+            }
+            let c = skeleton_columns(ty, 4, cols, 32, 64);
+            assert!(!c.unroll);
+            assert_eq!((c.ncol, c.wave, c.groups_z), (cols, 64, 1));
+        }
+    }
+    let c = skeleton_columns(GgmlType::Q6_K, 16, 4, 32, 64);
+    assert!(!c.unroll);
+    assert_eq!((c.ncol, c.wave, c.groups_z), (4, 64, 1));
 }
