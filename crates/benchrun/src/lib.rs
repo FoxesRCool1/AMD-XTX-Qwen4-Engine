@@ -9,6 +9,7 @@
 //! VRAM / GTT, and the run's own settings (`run`: context, KV format, sampling, seeds, speculation).
 
 pub mod affinity;
+mod ngram;
 
 use serde_json::{Map, Value, json};
 use std::io::Write as _;
@@ -199,8 +200,12 @@ pub fn sha256_file(p: &Path) -> Option<String> {
     Some(h)
 }
 
-fn model(path: &Path) -> Value {
-    let shards: Vec<Value> = gguf::shard_paths(path)
+fn model(path: &Path, selected: Option<&gguf::Model>) -> Value {
+    let paths = match selected {
+        Some(m) => m.files.iter().map(|file| file.path.clone()).collect(),
+        None => gguf::shard_paths(path),
+    };
+    let shards: Vec<Value> = paths
         .iter()
         .map(|s| {
             json!({
@@ -210,9 +215,13 @@ fn model(path: &Path) -> Value {
             })
         })
         .collect();
-    let tpl = gguf::Model::open(path)
-        .ok()
-        .and_then(|m| m.kv_str("tokenizer.chat_template").ok().map(String::from));
+    let base = selected
+        .is_none()
+        .then(|| gguf::Model::open(path).ok())
+        .flatten();
+    let tpl = selected
+        .or(base.as_ref())
+        .and_then(|m| m.kv_str("tokenizer.chat_template").ok());
     json!({
         "path": path.to_string_lossy(),
         "shards": shards,
@@ -222,12 +231,16 @@ fn model(path: &Path) -> Value {
 
 /// The environment block. `run` holds the runner's own settings.
 pub fn env_block(model_path: &Path, run: Value) -> Value {
+    environment(model(model_path, None), run)
+}
+
+fn environment(weights: Value, run: Value) -> Value {
     json!({
         "type": "env",
         "time": cmd("date", &["-Iseconds"]),
         "argv": std::env::args().collect::<Vec<_>>(),
         "git": git(),
-        "model": model(model_path),
+        "model": weights,
         "system": system(),
         "gpu": gpu_now(),
         "run": run,
@@ -245,6 +258,22 @@ pub struct Jsonl {
 impl Jsonl {
     /// Creates `path` (and its directory) and writes the environment block as its first line.
     pub fn create(path: impl AsRef<Path>, model_path: &Path, run: Value) -> std::io::Result<Jsonl> {
+        Self::start(path, env_block(model_path, run))
+    }
+
+    /// Validate the endpoint before creating or truncating its results file.
+    pub fn endpoint(
+        path: impl AsRef<Path>,
+        model_path: &Path,
+        table: Option<&Path>,
+        run: Value,
+    ) -> std::io::Result<Jsonl> {
+        let server = &run["server"]["entry"]["meta"]["engine"]["ngram"];
+        let weights = ngram::manifest(model_path, table, server).map_err(std::io::Error::other)?;
+        Self::start(path, environment(weights, run))
+    }
+
+    fn start(path: impl AsRef<Path>, env: Value) -> std::io::Result<Jsonl> {
         let path = path.as_ref().to_path_buf();
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
@@ -255,7 +284,7 @@ impl Jsonl {
             t0: Instant::now(),
             rows: 0,
         };
-        j.line(env_block(model_path, run))?;
+        j.line(env)?;
         Ok(j)
     }
 

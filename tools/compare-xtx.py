@@ -57,6 +57,20 @@ def read(path, power="high", digest=None, *, with_mmproj=False):
     )
     meta = run["server"]["entry"]["meta"]
     config = dict(meta["engine"])
+    # Only the original two verified shards are comparable to the stock runs.
+    if "ngram" in config:
+        table = config.pop("ngram")
+        require(
+            table["source"] == "bundled"
+            and table["format"] == "IQ4_NL"
+            and table["bytes"] == 11520258048
+            and table["row_bytes"] == 72
+            and table["offset"] == 192
+            and table["mapped_bytes"] == 11520258240
+            and table.get("primary_sha256", SHARDS[0]) == SHARDS[0]
+            and table.get("file_sha256", SHARDS[1]) == SHARDS[1],
+            "expected the bundled UD-IQ4_XS n-gram table",
+        )
     for key in ("binary", "binary_mtime"):
         config.pop(key, None)
     # Older servers did not report these single-sequence defaults.

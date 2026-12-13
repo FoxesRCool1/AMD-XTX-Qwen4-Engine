@@ -11,6 +11,7 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
+mod gather;
 mod pair;
 pub use pair::Duo;
 mod round;
@@ -55,6 +56,10 @@ pub struct Gen<'a> {
     pos: usize,
     last_ck: usize,
     ahead: Option<(usize, usize, Vec<f32>)>,
+    /// Alternate two prompt buffers. Release both before the first decode round.
+    spare: Vec<f32>,
+    /// Shared by quiet steps, plain steps and draft verification in this generation.
+    window_ple: Vec<f32>,
     /// Rounds: every token with a known id; `seq[pos0]` is the next one the trunk decodes.
     seq: Vec<u32>,
     pos0: usize,
@@ -64,14 +69,6 @@ pub struct Gen<'a> {
     cut: bool,
     t_gen: Instant,
     tl: Timeline,
-}
-
-/// The PLE rows of the prompt tokens `pos .. pos + n`.
-fn gather(w: &model::Weights, prompt: &[u32], pos: usize, n: usize) -> Vec<f32> {
-    (pos..pos + n)
-        .into_par_iter()
-        .flat_map_iter(|i| ple_for(w, &prompt[..i], prompt[i]))
-        .collect()
 }
 
 fn lap(t: &mut Instant) -> f64 {
@@ -142,6 +139,8 @@ impl<'a> Gen<'a> {
             pos: start,
             last_ck: start,
             ahead: None,
+            spare: Vec::new(),
+            window_ple: Vec::new(),
             seq: Vec::new(),
             pos0: np - 1,
             eog: false,
@@ -184,8 +183,13 @@ impl<'a> Gen<'a> {
         self.cfg.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
-    fn ple(&self, seq: &[u32], cur: u32) -> Vec<f32> {
-        ple_for(self.w, seq, cur)
+    fn prompt_chunk(&self, pos: usize, cap: usize) -> usize {
+        let to_header = self
+            .hdrs
+            .iter()
+            .find(|&&h| h > pos)
+            .map_or(usize::MAX, |&h| h - pos);
+        self.ch.at(pos).min(to_header).min(cap.max(64))
     }
 
     /// Where the decoder's sequence stands for this generation: (length, the token at that position
@@ -232,6 +236,8 @@ impl<'a> Gen<'a> {
 
     /// The prompt is in: its end checkpoint, the suffix index, the sequence for the rounds.
     fn prompt_done(&mut self, dec: &mut Decoder) -> Result<()> {
+        self.spare = Vec::new();
+        self.ahead = None;
         let (np, prompt) = (self.np, self.prompt);
         // The next request's history will differ from this sequence somewhere after the prompt: keep the
         // state of this point (unless the request resumed exactly here from a checkpoint).
@@ -281,28 +287,35 @@ impl<'a> Gen<'a> {
         // Prefill chunks first (TODO 7.1), of any size (7.7). A chunk with MTP cells needs the hidden
         // row of the position before it: after a window (a resumed sequence) one quiet step comes first.
         let left = np - 1 - pos;
-        let to_hdr = (self.hdrs.iter())
-            .find(|&&h| h > pos)
-            .map_or(usize::MAX, |&h| h - pos);
-        let chunk = self.ch.at(pos).min(to_hdr).min(cap.max(64));
+        let chunk = self.prompt_chunk(pos, cap);
         let fits = cfg.prefill && dec.prefill_fits(pos as u32, chunk as u32);
         let (rows, want_chunk) = self.plan.chunk(pos, chunk, fits, self.ch.min(pos, chunk));
         if want_chunk && (!spec || dec.prefill_ready(pos as u32)) {
             let ples = match self.ahead.take() {
                 Some((p, n, v)) if p == pos && n == chunk => v,
-                _ => gather(self.w, prompt, pos, chunk),
+                stale => gather::prompt(
+                    self.w,
+                    prompt,
+                    pos,
+                    chunk,
+                    stale.map(|(_, _, v)| v).unwrap_or_default(),
+                ),
             };
-            let next = (pos + chunk, self.ch.at(pos + chunk).min(cap.max(64)));
+            let next = (pos + chunk, self.prompt_chunk(pos + chunk, cap));
             let w = self.w;
+            let spare = std::mem::take(&mut self.spare);
             let (r, v) = std::thread::scope(|s| {
-                let h =
-                    (next.1 >= chunk_min()).then(|| s.spawn(|| gather(w, prompt, next.0, next.1)));
+                let h = (next.1 >= chunk_min())
+                    .then(|| s.spawn(move || gather::prompt(w, prompt, next.0, next.1, spare)));
                 let r =
                     dec.prefill_cells(&prompt[pos..pos + chunk], pos as u32, &ples, spec, &rows);
                 (r, h.map(|h| h.join().unwrap()))
             });
             r?;
-            self.ahead = v.map(|v| (next.0, next.1, v));
+            if let Some(v) = v {
+                self.spare = ples;
+                self.ahead = Some((next.0, next.1, v));
+            }
             self.pos += chunk;
             let pos = self.pos;
             if self.plan.due(cfg.ckpt_every, pos, self.last_ck, np)
@@ -316,19 +329,19 @@ impl<'a> Gen<'a> {
                 dec.draft(prompt[pos], pos as u32, 0)?;
             }
             if cfg.prompt_window && !want_chunk && left > MAX_COLS {
-                let mut ples = Vec::with_capacity(MAX_COLS * 2048);
-                for i in pos..pos + MAX_COLS {
-                    ples.extend(self.ple(&prompt[..i], prompt[i]));
-                }
-                dec.window_quiet(&prompt[pos..pos + MAX_COLS], pos as u32, &ples)?;
+                let ids = &prompt[pos..pos + MAX_COLS];
+                gather::window(self.w, &prompt[..pos], ids, &mut self.window_ple);
+                dec.window_quiet(ids, pos as u32, &self.window_ple)?;
                 dec.accept(MAX_COLS as u32);
                 self.pos += MAX_COLS;
             } else {
-                dec.step_quiet(
-                    prompt[pos],
-                    pos as u32,
-                    &self.ple(&prompt[..pos], prompt[pos]),
-                )?;
+                gather::window(
+                    self.w,
+                    &prompt[..pos],
+                    &prompt[pos..=pos],
+                    &mut self.window_ple,
+                );
+                dec.step_quiet(prompt[pos], pos as u32, &self.window_ple)?;
                 self.pos += 1;
             }
             let pos = self.pos;

@@ -85,6 +85,33 @@ impl Model {
         })
     }
 
+    /// Replace an entire single-tensor data shard in an already opened model.
+    /// Read exactly the supplied file, even if its name looks like part of another
+    /// split. Its own split metadata describes its original packaging.
+    pub fn replace_tensor_file(&mut self, name: &str, path: &Path) -> Result<()> {
+        let Some(&index) = self.index.get(name) else {
+            return bad(format!("missing tensor {name}"));
+        };
+        let old = &self.tensors[index];
+        let shard = old.shard;
+        if shard == 0 || self.files[shard].tensors.len() != 1 {
+            return bad(format!("{name} must occupy a separate data shard"));
+        }
+        let file = GgufFile::open(path, shard)?;
+        let [new] = file.tensors.as_slice() else {
+            return bad(format!("expected exactly one tensor ({name})"));
+        };
+        if new.name != name || new.dims != old.dims {
+            return bad(format!(
+                "expected {name} {:?}, got {} {:?}",
+                old.dims, new.name, new.dims
+            ));
+        }
+        self.tensors[index] = new.clone();
+        self.files[shard] = file;
+        Ok(())
+    }
+
     /// Metadata of the first shard (the one that carries the model metadata).
     pub fn kv(&self, key: &str) -> Option<&Value> {
         self.files[0].kv.get(key)
@@ -136,26 +163,41 @@ impl Model {
         let f = &self.files[t.shard];
         f.lanes[lane % f.lanes.len()].read_exact_at(dst, f.data_offset + t.offset + off)
     }
-    /// Reads a tensor's bytes into the page cache on a detached thread (plain sequential reads of the
-    /// file; `MADV_WILLNEED` is capped at the device's read-ahead size and loaded 0.2 of 10.7 GiB). The
-    /// tensor's mmapped rows then cost no disk read on first touch.
+    /// Warm the page cache using sequential reads. On Linux, also install the
+    /// page table entries for each completed range. This avoids thousands of
+    /// first-touch faults when the process cannot lock the table in RAM.
     pub fn prefetch(&self, t: &TensorInfo) {
         use std::os::unix::fs::FileExt;
         let f = &self.files[t.shard];
-        let (path, mut off, end) = (
-            f.path.clone(),
-            f.data_offset + t.offset,
-            f.data_offset + t.offset + t.n_bytes(),
-        );
+        // Keep reading the selected file even if its directory entry is replaced.
+        let Ok(file) = f.lanes[0].try_clone() else {
+            return;
+        };
+        let mut off = f.data_offset + t.offset;
+        let end = off + t.n_bytes();
+        let mapping = Arc::downgrade(&f.mmap);
         std::thread::spawn(move || {
-            let Ok(file) = File::open(&path) else { return };
             let mut buf = vec![0u8; 4 << 20];
+            #[cfg(target_os = "linux")]
+            let mut populate = true;
             while off < end {
+                // A failed load or a replaced shard must not keep warming a stale file.
+                let Some(_map) = mapping.upgrade() else {
+                    return;
+                };
                 let n = buf.len().min((end - off) as usize);
-                match file.read_at(&mut buf[..n], off) {
-                    Ok(k) if k > 0 => off += k as u64,
-                    _ => return,
+                if file.read_exact_at(&mut buf[..n], off).is_err() {
+                    return;
                 }
+                // Only advise bytes we just read, never the entire file in one
+                // call. Older kernels and restricted hosts can reject the advice.
+                #[cfg(target_os = "linux")]
+                if populate {
+                    populate = _map
+                        .advise_range(memmap2::Advice::PopulateRead, off as usize, n)
+                        .is_ok();
+                }
+                off += n as u64;
             }
         });
     }

@@ -82,18 +82,20 @@ fn pair_round(
     let wall = pr.end(dec, Side::Draft, a.timeline());
     a.drafted(&mut ra, wall, us(tm));
     b.drafted(&mut rb, wall, 0.0);
-    let ca = a.round_window(&mut ra, &d[0], ha);
+    let mut ca = a.round_window(&mut ra, &d[0], ha);
     let cb = b.round_window(&mut rb, &d[1], hb);
     let na = ca.toks.len();
-    let ples = [ca.ples, cb.ples].concat();
+    ca.ples.extend_from_slice(&cb.ples);
     let params = [ca.params, cb.params].concat();
     let pr = Probe::start(dec);
     let (outs, tm) = dec.pair_window(
         (&ca.toks, ra.pos0 as u32),
         (&cb.toks, rb.pos0 as u32),
-        &ples,
+        &ca.ples,
         &params,
     )?;
+    a.window_ple = ca.ples;
+    b.window_ple = cb.ples;
     let trunk_s = pr.end(dec, Side::Trunk, a.timeline());
     let samples: Vec<u32> = outs.iter().map(|o| o.token).collect();
     a.round_end(dec, ra, &samples[..na], (0, false), trunk_s, us(tm), ha)?;

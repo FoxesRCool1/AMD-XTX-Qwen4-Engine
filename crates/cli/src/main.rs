@@ -4,15 +4,15 @@ use std::io::Read;
 const USAGE: &str = "\
 amd-engine: look at the model file (no GPU involved)
 
-  amd-engine [--model FILE] quant-check               compare tensor layout to UD-IQ4_XS
-  amd-engine [--model FILE] info                      the model's configuration
+  amd-engine [--model FILE] [--ngram FILE] quant-check   check the model and host table
+  amd-engine [--model FILE] [--ngram FILE] info          the model's configuration
   amd-engine [--model FILE] tokenize [--special] TEXT token ids of TEXT (TEXT - reads stdin)
   amd-engine [--model FILE] render < request.json     an OpenAI chat request as the rendered prompt
-                                                      and its token ids
+                                                          and its token ids
   amd-engine --help | --version
 
---model FILE  first shard of the model. Default: AMD_ENGINE_MODEL, else that file in ./models/,
-              ~/.local/share/amd-engine/ or ~/Downloads/
+--model FILE      first shard of the model. Defaults to AMD_ENGINE_MODEL or the standard locations.
+--ngram FILE      host table for info or quant-check (IQ4_NL or BF16). Overrides AMD_ENGINE_NGRAM.
 ";
 
 fn fail(msg: &str) -> ! {
@@ -23,12 +23,24 @@ fn fail(msg: &str) -> ! {
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut model_arg = None;
-    if args.first().is_some_and(|a| a == "--model") {
-        if args.len() < 2 {
-            fail("--model needs a value");
+    let mut ngram_arg = None;
+    while matches!(
+        args.first().map(String::as_str),
+        Some("--model" | "--ngram")
+    ) {
+        let key = args.remove(0);
+        let slot = if key == "--model" {
+            &mut model_arg
+        } else {
+            &mut ngram_arg
+        };
+        if slot.is_some() {
+            fail(&format!("duplicate {key}"));
         }
-        model_arg = Some(std::path::PathBuf::from(args.remove(1)));
-        args.remove(0);
+        if args.first().is_none_or(|v| v.starts_with("--")) {
+            fail(&format!("{key} needs a value"));
+        }
+        *slot = Some(std::path::PathBuf::from(args.remove(0)));
     }
     match args.first().map(String::as_str) {
         Some("info" | "tokenize" | "render" | "quant-check") => {}
@@ -40,34 +52,53 @@ fn main() {
             std::process::exit(2)
         }
     }
+    let ngram = if matches!(args[0].as_str(), "info" | "quant-check") {
+        if args.len() != 1 {
+            fail("put --model and --ngram before the command");
+        }
+        model::ngram::resolve(ngram_arg).unwrap_or_else(|e| fail(&e.to_string()))
+    } else {
+        if ngram_arg.is_some() {
+            fail("--ngram applies to info or quant-check");
+        }
+        None
+    };
     let model_path = model_arg.unwrap_or_else(|| {
         model::gguf::locate::find_model().unwrap_or_else(|e| {
             eprintln!("amd-engine: {e}");
             std::process::exit(1)
         })
     });
-    if args[0] == "quant-check" {
+    let weights = if args[0] == "quant-check" {
         let m = model::gguf::Model::open(&model_path).unwrap_or_else(|e| fail(&e.to_string()));
-        model::Config::from_gguf(&m).unwrap_or_else(|e| fail(&e.to_string()));
         let mut count = 0;
         for diff in m.tensors().iter().filter_map(model::verify::mismatch) {
             println!("{diff}");
             count += 1;
         }
-        println!("{} tensors, {count} layout mismatches", m.tensors().len());
-        model::verify::check(&m).unwrap_or_else(|e| fail(&e.to_string()));
-        println!("UD-IQ4_XS layout matches. Weight contents and inference were not tested.");
-        return;
-    }
-    let w = model::Weights::open(&model_path).unwrap_or_else(|e| {
+        println!(
+            "base model: {} tensors, {count} layout mismatches",
+            m.tensors().len()
+        );
+        model::Weights::from_gguf(m, ngram.as_deref())
+    } else {
+        model::Weights::open_with_ngram(&model_path, ngram.as_deref())
+    };
+    let w = weights.unwrap_or_else(|e| {
         eprintln!("cannot open model {}: {e}", model_path.display());
         std::process::exit(1)
     });
     let model_path = model_path.display();
     match args.first().map(String::as_str) {
+        Some("quant-check") => {
+            println!("ngram    {}", w.ngram);
+            println!("UD-IQ4_XS layout matches. Weight contents and inference were not tested.");
+        }
         Some("info") => {
             let c = &w.cfg;
             println!("model    {model_path}");
+            println!("profile  {}", w.layout.name());
+            println!("ngram    {}", w.ngram);
             let census: Vec<String> = model::verify::census(&w.model)
                 .iter()
                 .map(|(ty, n)| format!("{n} {ty:?}"))

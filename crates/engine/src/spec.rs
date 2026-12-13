@@ -16,7 +16,6 @@ use crate::decode::{CKPT_SLOTS, Decoder, MAX_COLS, Parked};
 use crate::sample::N_VOCAB;
 use crate::sample::{Mt19937, SampleParams};
 use gpu::Result;
-use rayon::prelude::*;
 use std::time::Instant;
 
 mod chunks;
@@ -116,15 +115,6 @@ fn with_hist(mut p: SampleParams, rnd: f64, seq: &[u32], more: &[u32]) -> Sample
     }
     p.n_hist = n as u32;
     p
-}
-
-fn ple_for(w: &model::Weights, seq: &[u32], cur: u32) -> Vec<f32> {
-    let n = seq.len();
-    let prev = [
-        n.checked_sub(1).map(|i| seq[i]),
-        n.checked_sub(2).map(|i| seq[i]),
-    ];
-    model::ple::embedding(w, &model::ple::rows(&w.cfg, cur, prev))
 }
 
 fn common(a: &[u32], b: &[u32]) -> usize {

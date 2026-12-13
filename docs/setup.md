@@ -48,6 +48,39 @@ the first.
 The first shard includes the draft (MTP) block updated on 2026-12-07. A download from before (`513d029c…`) runs too, with fewer accepted drafts and
 so a lower decode speed. `amd-engine info` identifies the revision.
 
+## Choosing the host n-gram table
+
+The default UD-IQ4_XS pair includes an IQ4_NL per-layer embedding table (PLE).
+Use `--ngram FILE` to replace only this table. The other 911 tensors, tokenizer,
+MTP revision, GPU placement and cache settings still come from the selected model
+and serving profile. All supported devices use the same host reader.
+
+Keep both original shards. The loader verifies them before it accepts a replacement.
+The replacement must be one GGUF file with exactly one `per_layer_token_embd.weight`
+tensor of shape `[128, 160003584]`, in IQ4_NL or BF16. An explicit path may end
+in `.gguf_file`. A correctly packaged BF16 second shard also works directly.
+Q8_0 and Q5_1 **tables** remain unsupported. The `--kv` option controls a separate cache.
+
+Check the selection without using a GPU.
+
+```sh
+amd-engine --ngram /path/to/table.gguf quant-check
+amd-engine --ngram /path/to/table.gguf info
+amd-engine-server --ngram /path/to/table.gguf --print-config
+```
+
+The flag takes precedence over `AMD_ENGINE_NGRAM`. An invalid winning path
+is an error. Unset the variable and omit the flag to use the bundled table.
+Tokenization, prompt rendering, vision projectors and draft models ignore the
+variable. Restart the server to change tables.
+
+**BF16 is experimental.** Its payload occupies 38.15 GiB of host memory when
+resident, compared with 10.73 GiB for IQ4_NL. Allow additional room for the OS,
+host experts and caches. This cost falls outside `--host-cache-budget`. A larger
+table can cause paging, much longer warm-up and different answers. Choose a
+trusted file for this exact model. Layout checks cannot verify its contents or
+publisher. See [benchmark identity](benchmarks.md#n-gram-table-identity).
+
 ## Before the first run
 
 **Save your work.** One test (`spec_equals_plain`) reset the card several times when run

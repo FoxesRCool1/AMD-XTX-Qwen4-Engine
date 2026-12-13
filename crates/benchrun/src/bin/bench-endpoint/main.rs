@@ -36,6 +36,7 @@ bench-endpoint: the benchmark requests of bench/PROTOCOL.md against an OpenAI en
 
 --url      the server (amd-engine-server listens on port 8090 by default)
 --model    the model name sent in each request
+--ngram FILE  local copy of the server's replacement table. Overrides AMD_ENGINE_NGRAM.
 --prompts  names of files in bench/workloads/ (NAME.json or NAME.txt), or paths with a /;
            AMD_ENGINE_WORKLOADS names another directory to look in first
 --no-warmup  skip the warm-up request (novel.txt, 64 tokens) before the measured ones
@@ -135,7 +136,8 @@ fn main() {
     if a.iter().any(|x| x == "--help" || x == "-h") {
         return print!("{USAGE}");
     }
-    const VALUES: [&str; 12] = [
+    const VALUES: [&str; 13] = [
+        "--ngram",
         "--url",
         "--model",
         "--prompts",
@@ -151,8 +153,12 @@ fn main() {
     ];
     const FLAGS: [&str; 3] = ["--no-warmup", "--two-turn", "--warm"];
     let mut i = 0;
+    let mut table = None;
     while i < a.len() {
         if VALUES.contains(&a[i].as_str()) && i + 1 < a.len() {
+            if a[i] == "--ngram" && table.replace(a[i + 1].clone().into()).is_some() {
+                die("duplicate --ngram".into());
+            }
             i += 2;
         } else if FLAGS.contains(&a[i].as_str()) {
             i += 1;
@@ -165,6 +171,7 @@ fn main() {
             ));
         }
     }
+    let table = model::ngram::resolve(table).unwrap_or_else(|e| die(e.to_string()));
     let arg = |k: &str, d: &str| {
         a.iter()
             .position(|x| x == k)
@@ -303,8 +310,8 @@ fn main() {
         "gpu_before_warmup": gpu_before,
     });
     let model_path = default_model();
-    let mut j =
-        Jsonl::create(&out, &model_path, run).unwrap_or_else(|e| die(format!("{out}: {e}")));
+    let mut j = Jsonl::endpoint(&out, &model_path, table.as_deref(), run)
+        .unwrap_or_else(|e| die(format!("{out}: {e}")));
     match warmup_result {
         Some(Ok((_, s))) => eprintln!("warm-up: {s:.2} s"),
         Some(Err(error)) => {

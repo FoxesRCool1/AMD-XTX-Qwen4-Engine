@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod types;
 pub use types::GgmlType;
@@ -151,7 +152,8 @@ pub struct GgufFile {
     pub tensors: Vec<TensorInfo>,
     pub alignment: u64,
     pub data_offset: u64,
-    pub mmap: Mmap,
+    /// Also used by the background reader, one bounded range at a time.
+    pub mmap: Arc<Mmap>,
     /// Handles for [`Model::read_at`], one per lane: each keeps its own read-ahead state.
     lanes: Vec<File>,
 }
@@ -295,7 +297,7 @@ impl GgufFile {
             tensors,
             alignment,
             data_offset,
-            mmap,
+            mmap: Arc::new(mmap),
             lanes,
         };
         for t in &f.tensors {

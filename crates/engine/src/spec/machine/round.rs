@@ -157,13 +157,8 @@ impl<'a> Gen<'a> {
         // window [id_last, d_1..d_n]
         let mut toks = vec![r.id_last];
         toks.extend(&drafts);
-        // the PLE lookup reads the two predecessors only: carry those, not a copy of the whole prefix
-        let mut ctx_seq = self.seq[r.pos0.saturating_sub(2)..r.pos0].to_vec();
-        let mut ples = Vec::with_capacity(toks.len() * 2048);
-        for &tk in &toks {
-            ples.extend(self.ple(&ctx_seq, tk));
-            ctx_seq.push(tk);
-        }
+        let mut ples = std::mem::take(&mut self.window_ple);
+        gather::window(self.w, &self.seq[..r.pos0], &toks, &mut ples);
         let dp = lap(&mut t);
         self.st.ple_s += dp;
         self.tl.ple_s += dp;

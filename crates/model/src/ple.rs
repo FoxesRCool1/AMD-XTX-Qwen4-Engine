@@ -9,11 +9,24 @@
 
 use crate::{Config, Weights};
 
+mod gather;
+pub use gather::{WIDTH, prompt_into, window_into};
+
 pub const N_HEADS: usize = 16;
+const GROUP: usize = N_HEADS / 2;
 
 /// Row indices into `per_layer_token_embd` for one position. `prev[0]` = token at p-1, `prev[1]` = p-2;
 /// `None` = before the sequence start.
 pub fn rows(cfg: &Config, tok: u32, prev: [Option<u32>; 2]) -> [u64; N_HEADS] {
+    let mut out = [0; N_HEADS];
+    for (group, mixed) in mixes(cfg, tok, prev).into_iter().enumerate() {
+        out[group * GROUP..][..GROUP].copy_from_slice(&group_rows(cfg, group, mixed));
+    }
+    out
+}
+
+// Each mixed word fully determines its eight heads for a given model.
+fn mixes(cfg: &Config, tok: u32, prev: [Option<u32>; 2]) -> [u64; 2] {
     let eos = cfg.ple_eos as u64;
     let mut ctx = [tok as u64, 0, 0];
     let mut cut = false;
@@ -23,19 +36,15 @@ pub fn rows(cfg: &Config, tok: u32, prev: [Option<u32>; 2]) -> [u64; N_HEADS] {
         ctx[s] = if cut { eos } else { t.unwrap() as u64 };
     }
     let m = &cfg.ple_multipliers;
-    let mut out = [0u64; N_HEADS];
-    for n in 2..=3usize {
-        let mut mixed = ctx[0].wrapping_mul(m[0]);
-        for j in 1..n {
-            mixed ^= ctx[j].wrapping_mul(m[j]);
-        }
-        let base = (n - 2) * cfg.ple_heads_per_ngram;
-        for g in 0..cfg.ple_heads_per_ngram {
-            let h = base + g;
-            out[h] = mixed % cfg.ple_head_vocab[h] + cfg.ple_head_offsets[h];
-        }
-    }
-    out
+    let bigram = ctx[0].wrapping_mul(m[0]) ^ ctx[1].wrapping_mul(m[1]);
+    [bigram, bigram ^ ctx[2].wrapping_mul(m[2])]
+}
+
+fn group_rows(cfg: &Config, group: usize, mixed: u64) -> [u64; GROUP] {
+    std::array::from_fn(|i| {
+        let h = GROUP * group + i;
+        mixed % cfg.ple_head_vocab[h] + cfg.ple_head_offsets[h]
+    })
 }
 
 /// Row indices for every position of a token sequence that starts at the sequence start.
@@ -65,7 +74,7 @@ pub fn embedding(w: &Weights, rows: &[u64; N_HEADS]) -> Vec<f32> {
 mod tests {
     use super::*;
 
-    fn cfg() -> Config {
+    pub(super) fn cfg() -> Config {
         Config {
             n_embd: 2048,
             n_layer: 40,

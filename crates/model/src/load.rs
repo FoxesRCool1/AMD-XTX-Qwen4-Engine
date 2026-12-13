@@ -118,9 +118,21 @@ fn layer(m: &Model, cfg: &Config, il: usize) -> Result<Layer> {
 
 impl Weights {
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Weights> {
-        let model = Model::open(path)?;
+        Self::open_with_ngram(path, None)
+    }
+
+    pub fn open_with_ngram(
+        path: impl AsRef<std::path::Path>,
+        replacement: Option<&std::path::Path>,
+    ) -> Result<Weights> {
+        Self::from_gguf(Model::open(path)?, replacement)
+    }
+
+    /// Also used by quant-check after reporting individual layout differences.
+    pub fn from_gguf(mut model: Model, replacement: Option<&std::path::Path>) -> Result<Weights> {
         let cfg = Config::from_gguf(&model)?;
-        crate::verify::check(&model)?;
+        let layout = crate::verify::check(&model)?;
+        let ngram = ngram::select(&mut model, replacement)?;
         let layers = (0..cfg.n_layer)
             .map(|il| layer(&model, &cfg, il))
             .collect::<Result<Vec<_>>>()?;
@@ -142,8 +154,10 @@ impl Weights {
             head_up: get(&model, &format!("blk.{n}.nextn.hc_head_up.weight"))?,
         };
         Ok(Weights {
+            layout,
             token_embd: get(&model, "token_embd.weight")?,
-            ple_table: get(&model, "per_layer_token_embd.weight")?,
+            ple_table: get(&model, ngram::NAME)?,
+            ngram,
             out_hc_norm: get(&model, "output_hc_norm.weight")?,
             out_hc_down: get(&model, "output_hc_down.weight")?,
             out_hc_up: get(&model, "output_hc_up.weight")?,

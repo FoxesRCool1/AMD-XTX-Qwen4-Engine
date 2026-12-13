@@ -41,6 +41,9 @@ most often needed:
 | Flag | Meaning |
 | --- | --- |
 | `--model FILE` | the first shard, if it is not in one of the places the engine looks in |
+| `--ngram FILE` | Override the [host n-gram table](setup.md#choosing-the-host-n-gram-table). Takes priority over `AMD_ENGINE_NGRAM`. |
+| `--hash-weights` | Read the effective weights at startup to report SHA-256 values for benchmarks. Off by default. |
+| `--print-config` | preview the host table and settings without loading the GPU |
 | `--ctx 65536 \| 98304 \| 131072 \| 262144` | context size (default 131072). `16384` and `32768` also leave more VRAM to the desktop. |
 | `--kv q8 \| f16` | Defaults to F16 through 65,536 tokens and Q8 above that, before dividing the context between sequences. Pin the same format for comparisons. |
 | `--kv-hot N` | With `--ctx 262144`, set the number of GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to 261,120. Leave unset for the shared VRAM budget. |

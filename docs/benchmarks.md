@@ -109,6 +109,28 @@ the prompts (`long80k`, `long128k`, `long250k` and replayed Qwen Code requests f
 `tools/bench-b7.sh` and the other scripts in `tools/` are the development machine's own runs: they
 assume its `card1`, its services and a text console. Read them before running one.
 
+## N-gram table identity
+
+The server reports the table's source, format, row size, payload size, offset
+and mapping size in `--print-config` and `/v1/models` under `meta.engine.ngram`.
+The latter omits filesystem paths. Add `--hash-weights` on the **server** to
+record SHA-256 digests of the primary file, selected table file and table payload.
+This reads the files and warms the OS cache. Exclude these runs from cold-load
+measurements.
+
+For a replacement table, start the server with `--ngram FILE --hash-weights`.
+Pass `--ngram FILE` to `bench-endpoint` too, using the client's copy. Both
+commands accept `AMD_ENGINE_NGRAM`. The client checks the selected metadata and
+file digests before writing results. `model.shards[1]` identifies the effective
+file. A native BF16 second shard also requires server hashes. Clients without
+local model files can record the server's reported hashes without independently
+verifying them.
+
+Stock IQ4_NL benchmarks still work without server hashing. In that case the
+client can check the reported geometry and source, and records local digests.
+Older endpoints lack the descriptor and cannot attest to a replacement.
+Keep timing comparisons within a fixed table, GPU and inference configuration.
+
 ## Tests
 
 `./check.sh` runs the format check, clippy and `cargo test --workspace --release`. The tests that

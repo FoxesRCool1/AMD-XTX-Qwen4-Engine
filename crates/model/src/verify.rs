@@ -11,10 +11,28 @@ use gguf::{GgmlType, Model};
 /// `general.file_type` of the UD-IQ4_XS files (llama.cpp's `LLAMA_FTYPE_MOSTLY_IQ4_XS`).
 const FILE_TYPE: u64 = 30;
 
+/// Serving profiles are keyed by the verified layout, independent of the file's name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layout {
+    Qwen4UdIq4Xs,
+}
+
+impl Layout {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Qwen4UdIq4Xs => "Qwen4-35B-A3B UD-IQ4_XS",
+        }
+    }
+}
+
 /// How many tensors of each number format the two shards hold, most frequent first.
 pub fn census(m: &Model) -> Vec<(GgmlType, usize)> {
+    count_types(m.tensors().iter())
+}
+
+fn count_types<'a>(tensors: impl Iterator<Item = &'a gguf::TensorInfo>) -> Vec<(GgmlType, usize)> {
     let mut counts: Vec<(GgmlType, usize)> = Vec::new();
-    for t in m.tensors() {
+    for t in tensors {
         match counts.iter_mut().find(|(ty, _)| *ty == t.ty) {
             Some((_, n)) => *n += 1,
             None => counts.push((t.ty, 1)),
@@ -36,8 +54,8 @@ pub fn mtp_digest(m: &Model, n_layer: usize) -> Option<u64> {
     }))
 }
 
-/// [`census`] of the UD-IQ4_XS files (both revisions of the MTP block).
-const CENSUS: [(GgmlType, usize); 9] = [
+/// The 911 primary tensors, independent of the host table and MTP revision.
+const CENSUS: [(GgmlType, usize); 8] = [
     (GgmlType::F32, 335),
     (GgmlType::Q8_0, 302),
     (GgmlType::Q6_K, 81),
@@ -46,7 +64,6 @@ const CENSUS: [(GgmlType, usize); 9] = [
     (GgmlType::Q4_K, 40),
     (GgmlType::BF16, 24),
     (GgmlType::F16, 1),
-    (GgmlType::IQ4_NL, 1),
 ];
 
 /// Which MTP block the first shard carries.
@@ -86,7 +103,7 @@ fn spell(counts: &[(GgmlType, usize)]) -> String {
 
 /// Refuses a file whose quantisation is not UD-IQ4_XS: by `general.file_type`, and by the number
 /// format of every tensor, since the kernels are written for exactly these.
-pub fn check(m: &Model) -> Result<()> {
+pub fn check(m: &Model) -> Result<Layout> {
     let not_it = "not the Unsloth UD-IQ4_XS quantisation this engine runs";
     let ft = m.kv_u64("general.file_type")?;
     if ft != FILE_TYPE {
@@ -99,13 +116,16 @@ pub fn check(m: &Model) -> Result<()> {
     if let Some(reason) = m.tensors().iter().find_map(mismatch) {
         return Err(Error(format!("{not_it}: {reason}")));
     }
-    let have = census(m);
+    if m.tensor(crate::ngram::NAME).is_none() {
+        return Err(Error(format!("missing {}", crate::ngram::NAME)));
+    }
+    let have = count_types(m.tensors().iter().filter(|t| t.name != crate::ngram::NAME));
     if have != CENSUS {
         return Err(Error(format!(
-            "{not_it}: its tensors are {}, expected {}",
+            "{not_it}: its primary tensors are {}, expected {}",
             spell(&have),
             spell(&CENSUS)
         )));
     }
-    Ok(())
+    Ok(Layout::Qwen4UdIq4Xs)
 }

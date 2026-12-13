@@ -12,7 +12,6 @@ fn expected(name: &str) -> Option<(GgmlType, &'static [u64])> {
             "output_hc_norm.weight" => (F32, &[8192]),
             "output_hc_down.weight" => (Q8_0, &[8192, 256]),
             "output_hc_up.weight" => (Q8_0, &[256, 8192]),
-            "per_layer_token_embd.weight" => (IQ4_NL, &[128, 160003584]),
             _ => return None,
         });
     };
@@ -66,18 +65,19 @@ fn expected(name: &str) -> Option<(GgmlType, &'static [u64])> {
 
 /// Difference from the current kernel layout, with human-readable shard numbering.
 pub fn mismatch(t: &TensorInfo) -> Option<String> {
+    if t.name == crate::ngram::NAME {
+        return crate::ngram::mismatch(t);
+    }
     let Some((ty, dims)) = expected(&t.name) else {
         return Some(format!("unexpected tensor {:?}", t.name));
     };
-    let shard = usize::from(t.name == "per_layer_token_embd.weight");
-    (t.ty != ty || t.dims != dims || t.shard != shard).then(|| {
+    (t.ty != ty || t.dims != dims || t.shard != 0).then(|| {
         format!(
-            "{:?}: {} {:?} in shard {}, expected {ty} {dims:?} in shard {}",
+            "{:?}: {} {:?} in shard {}, expected {ty} {dims:?} in shard 1",
             t.name,
             t.ty,
             t.dims,
             t.shard + 1,
-            shard + 1
         )
     })
 }

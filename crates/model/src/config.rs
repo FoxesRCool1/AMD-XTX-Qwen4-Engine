@@ -187,7 +187,10 @@ impl Config {
                 .iter()
                 .zip(&self.ple_head_vocab)
                 .any(|(&start, &len)| {
-                    len == 0 || start.checked_add(len).is_none_or(|end| end > 160003584)
+                    len == 0
+                        || start
+                            .checked_add(len)
+                            .is_none_or(|end| end > crate::ngram::ROWS)
                 })
         {
             return Err(Error("unexpected PLE table geometry".into()));

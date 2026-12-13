@@ -20,6 +20,7 @@ impl<'a> Gen<'a> {
         let c = self.round_window(&mut r, &d, hooks);
         let pr = Probe::start(dec);
         let (outs, tm) = dec.window(&c.toks, r.pos0 as u32, &c.ples, &c.params)?;
+        self.window_ple = c.ples;
         let trunk_s = pr.end(dec, Side::Trunk, &mut self.tl);
         let samples: Vec<u32> = outs.iter().map(|o| o.token).collect();
         self.round_end(dec, r, &samples, (0, false), trunk_s, us(tm), hooks)
@@ -36,7 +37,7 @@ impl<'a> Gen<'a> {
             self.drafted(&mut r, wall, tm.map_or(0.0, |t| t.total_us));
         }
         let mut t = Instant::now();
-        let e = self.ple(&self.seq[..pos0], id_last);
+        gather::window(self.w, &self.seq[..pos0], &[id_last], &mut self.window_ple);
         let d = lap(&mut t);
         self.st.ple_s += d;
         self.tl.ple_s += d;
@@ -44,7 +45,7 @@ impl<'a> Gen<'a> {
         let p = with_hist(cfg.params, rnd, &self.seq, &[]);
         self.tl.params_s += lap(&mut t);
         let pr = Probe::start(dec);
-        let (o, tm) = dec.step(id_last, pos0 as u32, &e, &p)?;
+        let (o, tm) = dec.step(id_last, pos0 as u32, &self.window_ple, &p)?;
         let trunk_s = pr.end(dec, Side::Trunk, &mut self.tl);
         self.st.trunk_s += trunk_s;
         t = Instant::now();

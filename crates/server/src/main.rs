@@ -18,6 +18,7 @@
 //! loads the weights after a VRAM budget check unless `--preload` was requested.
 
 mod args;
+mod ngram;
 
 use server::api::{App, router};
 use server::engine_worker::{self, Options};
@@ -43,12 +44,11 @@ fn main() {
     }
     args::check_prefill_chunk().unwrap_or_else(|e| die(e));
     let arg = |k: &str| {
-        a.iter().position(|x| x == k).map(|i| {
-            a.get(i + 1)
-                .cloned()
-                .unwrap_or_else(|| die(format!("{k} needs a value")))
-        })
+        args::options(&a)
+            .find(|(key, _)| *key == k)
+            .and_then(|(_, v)| v.map(str::to_owned))
     };
+    let flag = |k: &str| args::options(&a).any(|(key, _)| key == k);
     let parsed = |k: &str, d: &str| arg(k).unwrap_or_else(|| d.to_string());
     let mut opt = Options::serving();
     if let Some(d) = arg("--device") {
@@ -110,7 +110,7 @@ fn main() {
     // margins: two gate depth 2 (default 0.5,1), three gate depth 3 (TODO S2); a count that does not
     // match the depth is ignored
     let mut margins = if n == 2 { opt.depth.margins() } else { None };
-    if a.iter().any(|x| x == "--no-margins") {
+    if flag("--no-margins") {
         margins = None;
     } else if let Some(m) = arg("--margins") {
         let v: Vec<f32> = m.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -121,7 +121,7 @@ fn main() {
     }
     opt.depth = engine::spec::Depth::from_parts(n, margins.as_deref());
     // `auto` (the default since TODO C4) needs the marker ids: resolved once the model file is open
-    let suffix_arg = if a.iter().any(|x| x == "--no-suffix") {
+    let suffix_arg = if flag("--no-suffix") {
         None
     } else {
         Some(arg("--suffix").unwrap_or_else(|| "auto".into()))
@@ -165,7 +165,7 @@ fn main() {
     let resident = engine::decode::resident_host_bytes(opt.ctx, opt.hot, opt.kv_q8, opt.seqs);
     opt.host_cache_budget = arg("--host-cache-budget")
         .map(|gib| args::host_cache_budget(&gib, resident).unwrap_or_else(|e| die(e)));
-    opt.preload = a.iter().any(|x| x == "--preload");
+    opt.preload = flag("--preload");
     opt.round_log = arg("--round-log").map(std::path::PathBuf::from);
     let format = parsed("--prefill", "f16");
     engine::decode::set_prefill_format(
@@ -181,7 +181,7 @@ fn main() {
             .unwrap_or_else(|| die(format!("{flag}: a number from 8 to 4096")))
     };
     let (image_min, image_max) = (tokens("--image-min-tokens"), tokens("--image-max-tokens"));
-    let image_strict_max = a.iter().any(|x| x == "--image-strict-max");
+    let image_strict_max = flag("--image-strict-max");
     if image_min > image_max {
         die("--image-min-tokens is above --image-max-tokens".into());
     }
@@ -219,22 +219,7 @@ fn main() {
         parsed("--port", "8090")
     );
 
-    let path = arg("--model").map_or_else(
-        || model::gguf::locate::find_model().unwrap_or_else(|e| die(e)),
-        std::path::PathBuf::from,
-    );
-    let w = Arc::new(
-        model::Weights::open(&path)
-            .unwrap_or_else(|e| die(format!("cannot open {}: {e}", path.display()))),
-    );
-    let mtp = model::verify::mtp_revision(&w.model, w.cfg.n_layer);
-    if mtp != model::verify::MtpRevision::Update20261207 {
-        eprintln!(
-            "amd-engine-server: the MTP block of {} is the {}; the measured speeds need the update of 2026-12-07 (fewer drafts are accepted otherwise)",
-            path.display(),
-            mtp.name()
-        );
-    }
+    let (w, mtp) = ngram::load(arg("--model"), arg("--ngram")).unwrap_or_else(|e| die(e));
     if suffix_arg.as_deref() == Some("auto") {
         let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap_or_else(|e| die(e));
         let id = |s: &str| {
@@ -248,7 +233,7 @@ fn main() {
             id("</tool_call>"),
         ]));
     }
-    if a.iter().any(|x| x == "--no-call-margins") {
+    if flag("--no-call-margins") {
         if let Some(p) = opt.suffix.as_mut() {
             p.call_depth = None;
         }
@@ -294,7 +279,7 @@ fn main() {
             .filter(|&n| n > 0)
             .unwrap_or_else(|| die("--reasoning-budget: a number of tokens".into()))
     });
-    app.no_tools_note = a.iter().any(|x| x == "--no-tools-note");
+    app.no_tools_note = flag("--no-tools-note");
     if let Some(v) = &opt.vision {
         let m = model::gguf::Model::open(&v.mmproj)
             .unwrap_or_else(|e| die(format!("cannot open {}: {e}", v.mmproj.display())));
@@ -321,6 +306,7 @@ fn main() {
     }
     let exe = std::env::current_exe().ok();
     app.config = serde_json::json!({
+        "ngram": ngram::metadata(&w, flag("--hash-weights")),
         "mmproj": opt.vision.as_ref().map(|_| true),
         "image_tokens": opt.vision.as_ref().map(|_| [image_min, image_max, image_cap]),
         "image_strict_max": opt.vision.as_ref().map(|_| image_strict_max),
@@ -354,6 +340,10 @@ fn main() {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs()),
     });
+    if flag("--print-config") {
+        println!("{}", serde_json::to_string_pretty(&app.config).unwrap());
+        return;
+    }
     let eog = app.eog.clone();
     opt.turn_start = app.tok.token_id("<|im_start|>");
     opt.system_role = match app.tok.encode("system", false)[..] {

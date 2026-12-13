@@ -12,6 +12,7 @@ use gguf::{GgmlType, Model, TensorInfo};
 
 pub use gguf;
 
+pub mod ngram;
 pub mod ple;
 
 mod config;
@@ -198,9 +199,11 @@ pub struct Mtp {
 
 pub struct Weights {
     pub model: Model,
+    pub layout: verify::Layout,
     pub cfg: Config,
     pub token_embd: View,
-    pub ple_table: View, // 160003584 × 128 IQ4_NL (shard 2)
+    pub ple_table: View, // Selected host table in shard 2.
+    pub ngram: ngram::Table,
     pub out_hc_norm: View,
     pub out_hc_down: View,
     pub out_hc_up: View,
