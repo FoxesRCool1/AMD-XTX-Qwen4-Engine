@@ -52,17 +52,26 @@ pub(super) async fn messages(
     Json(from_chat(&v)).into_response()
 }
 
-pub(super) async fn count_tokens(State(app): State<Arc<App>>, body: Bytes) -> Response {
-    let counted = parse(&body)
-        .and_then(|r| to_chat(&r))
-        .and_then(|r| prepare(&app, &r).map(|p| p.ids.len()));
+pub(super) async fn count_tokens(
+    State(app): State<Arc<App>>,
+    Extension(slot): Extension<Admission>,
+    body: Bytes,
+) -> Response {
+    let counted = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        parse(&body)
+            .and_then(|r| to_chat(&r))
+            .and_then(|r| prepare(&app, &r).map(|p| p.ids.len()))
+    })
+    .await
+    .unwrap_or_else(|e| Err(Failure::Internal(e.to_string()).into()));
     match counted {
         Ok(n) => Json(json!({"input_tokens": n})).into_response(),
         Err(e) => error(e.status, &e.msg),
     }
 }
 
-fn error(status: StatusCode, msg: &str) -> Response {
+pub(super) fn error(status: StatusCode, msg: &str) -> Response {
     let kind = if status.is_client_error() {
         "invalid_request_error"
     } else {

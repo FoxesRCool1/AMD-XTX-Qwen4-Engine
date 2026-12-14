@@ -45,6 +45,7 @@ layout(push_constant, scalar) uniform P {
 } p;
 shared float red[NCOL * 8];
 shared float pw[NCOL * RPG * 8];
+#include "ordered_sum.glsl"
 void main() {
     uint t = gl_LocalInvocationIndex, wave = t >> 5, s = t >> 6;
     bool comb = uint64_t(p.outv) != 0ul;
@@ -99,7 +100,7 @@ void main() {
         }
         [[unroll]] for (uint col = 0u; col < NCOL; col++) {
             float a = d * sm[col];
-            for (uint o = 16u; o > 0u; o >>= 1u) a += subgroupShuffleXor(a, o);
+            for (uint o = 16u; o > 0u; o >>= 1u) a = ordered_sum(a, subgroupShuffleXor(a, o));
             v[i][col] = a;
         }
     }

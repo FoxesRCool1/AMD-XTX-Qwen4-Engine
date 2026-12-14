@@ -21,6 +21,7 @@ layout(push_constant, scalar) uniform P {
     uint stride;    // blocks between the columns' score arrays
 } p;
 shared float qs[512];
+#include "ordered_sum.glsl"
 void main() {
     uint col = gl_WorkGroupID.y;   // verify window: column col at position pos + col, iq [col][512]
     uint pos = p.step.v[0] + col;
@@ -46,7 +47,7 @@ void main() {
         [[unroll]] for (uint hh = 0u; hh < 4u; hh++) {
             uint qo = hh * 128u + 4u * l;
             float d = subgroupAdd(dot(kv, vec4(qs[qo], qs[qo + 1u], qs[qo + 2u], qs[qo + 3u])));
-            s += max(d, 0.0);
+            s = ordered_sum(s, max(d, 0.0));
         }
         s *= p.scale;
         if (l == 0u) p.score.v[col * p.stride + b] = s > 0.0 ? s : 0.0;

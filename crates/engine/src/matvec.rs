@@ -343,6 +343,10 @@ impl MatVec {
             wave,
             groups_z,
         } = rows::skeleton_columns(ty, units / lpr, bt.cols, self.shapes.wave, sh.wave);
+        assert!(
+            !unroll || ncol == 1,
+            "unrolled products use a single-column pipeline"
+        );
         // fewer lanes at many columns, each standing in for lanes of the form above (same bits)
         let mut vlpr = 0;
         if let Some(n) = sh.narrow(ty, k, rows, bt.cols).filter(|_| bt.slots == 1) {

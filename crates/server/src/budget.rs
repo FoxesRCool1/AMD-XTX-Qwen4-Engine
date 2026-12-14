@@ -33,6 +33,8 @@ pub struct Budget {
     pub n: usize,
     /// The id of the `</think>` token.
     pub end_id: u32,
+    /// A tool call also ends reasoning when the response parser accepts tools.
+    pub tool_id: Option<u32>,
     /// The tokens that end the block: "\n</think>\n\n".
     pub forced: Vec<u32>,
 }
@@ -87,7 +89,9 @@ impl Track {
             return Step::Think { keep: toks.len() };
         }
         let room = self.b.n - self.n;
-        if let Some(i) = toks.iter().position(|&t| t == self.b.end_id)
+        if let Some(i) = toks
+            .iter()
+            .position(|&t| t == self.b.end_id || Some(t) == self.b.tool_id)
             && i < room
         {
             self.n += i + 1;

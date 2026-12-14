@@ -291,6 +291,7 @@ impl<'a> Gen<'a> {
         let fits = cfg.prefill && dec.prefill_fits(pos as u32, chunk as u32);
         let (rows, want_chunk) = self.plan.chunk(pos, chunk, fits, self.ch.min(pos, chunk));
         if want_chunk && (!spec || dec.prefill_ready(pos as u32)) {
+            self.ch.served(pos, chunk);
             let ples = match self.ahead.take() {
                 Some((p, n, v)) if p == pos && n == chunk => v,
                 stale => gather::prompt(

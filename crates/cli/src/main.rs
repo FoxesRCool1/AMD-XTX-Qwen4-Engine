@@ -45,7 +45,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("info" | "tokenize" | "render" | "quant-check") => {}
         Some("--help" | "-h") => return print!("{USAGE}"),
-        Some("--version") => return println!("amd-engine {}", env!("CARGO_PKG_VERSION")),
+        Some("--version") => return println!("amd-engine {}", env!("ENGINE_VERSION")),
         Some(other) => fail(&format!("unknown command {other:?}; --help lists them")),
         None => {
             eprint!("{USAGE}");
@@ -85,7 +85,7 @@ fn main() {
         model::Weights::open_with_ngram(&model_path, ngram.as_deref())
     };
     let w = weights.unwrap_or_else(|e| {
-        eprintln!("cannot open model {}: {e}", model_path.display());
+        eprintln!("cannot open model: {e}");
         std::process::exit(1)
     });
     let model_path = model_path.display();

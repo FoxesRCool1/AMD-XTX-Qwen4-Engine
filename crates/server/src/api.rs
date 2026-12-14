@@ -48,10 +48,14 @@ use prompt_tokens::PromptTokens;
 mod anthropic;
 mod chat;
 mod effort;
+mod health;
+use health::{health, unload};
 mod json_mode;
 use chat::*;
 mod report;
+mod tokenize;
 use report::*;
+use tokenize::{apply_template, detokenize, tokenize};
 
 /// The name the server answers with unless `--alias` gives another (any requested name is accepted).
 pub const MODEL_ID: &str = "amd-engine";
@@ -86,6 +90,7 @@ pub struct App {
     /// `--reasoning-budget`: the thinking budget of a request that sends no `thinking_budget_tokens`
     /// (`None`: unlimited). Never more than three quarters of `max_tokens`, so an answer has room.
     pub reasoning_budget: Option<usize>,
+    pub unload_timeout: Option<std::time::Duration>,
     /// `--no-tools-note`: a request without tools and without a system message gets one that says
     /// it has no tools.
     pub no_tools_note: bool,
@@ -99,6 +104,9 @@ pub struct App {
     jobs: Sender<Command>,
     /// The model sits in VRAM.
     pub loaded: Arc<AtomicBool>,
+    pub chunk: Arc<std::sync::atomic::AtomicU32>,
+    /// Permanent failure, independent of lazy loading and idle unload.
+    pub stopped: Arc<AtomicBool>,
     /// A streaming request waits this long for the engine's first event (so a refused load is an HTTP
     /// status) before it answers 200 and reports everything inside the stream.
     pub stream_wait: Duration,
@@ -150,6 +158,7 @@ impl App {
             vision: None,
             ctx,
             reasoning_budget: None,
+            unload_timeout: None,
             no_tools_note: false,
             eog,
             model_id: MODEL_ID.into(),
@@ -157,6 +166,8 @@ impl App {
             hidden,
             jobs,
             loaded,
+            chunk: Default::default(),
+            stopped: Arc::default(),
             stream_wait: Duration::from_secs(3),
             metrics: Metrics::default(),
             config: json!({}),
@@ -185,7 +196,16 @@ async fn admit(
     next: axum::middleware::Next,
 ) -> Response {
     let Ok(slot) = slots.try_acquire_owned() else {
-        return ApiError::from(Failure::Unavailable("request queue full".into())).into_response();
+        let mut r = if request.uri().path().starts_with("/v1/messages") {
+            anthropic::error(StatusCode::SERVICE_UNAVAILABLE, "request queue full")
+        } else {
+            ApiError::from(Failure::Unavailable("request queue full".into())).into_response()
+        };
+        r.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static("1"),
+        );
+        return r;
     };
     let slot = Arc::new(slot);
     request.extensions_mut().insert(slot.clone());
@@ -203,11 +223,19 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/tokenize", post(tokenize))
         .route("/detokenize", post(detokenize))
         .route("/apply-template", post(apply_template))
-        .route("/unload", post(unload))
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::new(tokio::sync::Semaphore::new(MAX_PENDING)),
             admit,
         ))
+        // An unload can wait behind a long generation. Give it its own
+        // bounded queue so it cannot consume a generation slot.
+        .route(
+            "/unload",
+            post(unload).layer(axum::middleware::from_fn_with_state(
+                Arc::new(tokio::sync::Semaphore::new(1)),
+                admit,
+            )),
+        )
         .route("/slots", get(slots))
         .route("/v1/models", get(models))
         .route("/models", get(models))
@@ -277,8 +305,13 @@ fn parse(body: &Bytes) -> Result<Value, ApiError> {
 async fn models(State(app): State<Arc<App>>) -> Json<Value> {
     // Listing models must not commit a lazy server to a chunk before it sees the GPU.
     let mut config = app.config.clone();
+    let active = app
+        .loaded
+        .load(Ordering::Acquire)
+        .then(|| app.chunk.load(Ordering::Relaxed))
+        .filter(|n| *n > 0);
     if config.get("prefill_chunk_tokens").is_some()
-        && let Some(n) = engine::decode::Decoder::prefill_chunk()
+        && let Some(n) = active.or_else(engine::decode::Decoder::prefill_chunk)
     {
         config["prefill_chunk_tokens"] = json!(n);
         config["prefill_scratch_bytes"] =
@@ -307,79 +340,4 @@ async fn slots(State(app): State<Arc<App>>) -> Json<Value> {
         "id_task": m.requests.load(Ordering::Relaxed),
         "next_token": [{"n_decoded": m.live_tokens.load(Ordering::Relaxed)}],
     }]))
-}
-
-/// Always 200 once the server listens: the model is loaded by the first request.
-async fn health(State(app): State<Arc<App>>) -> Json<Value> {
-    Json(json!({
-        "status": "ok",
-        "loaded": app.loaded.load(Ordering::Relaxed),
-        "pending": app.metrics.pending.load(Ordering::Relaxed),
-    }))
-}
-
-/// Wait for the worker to finish earlier requests and release the model. The next chat reloads it.
-async fn unload(
-    State(app): State<Arc<App>>,
-    Extension(slot): Extension<Admission>,
-) -> Result<Json<Value>, ApiError> {
-    let (done, released) = tokio::sync::oneshot::channel();
-    app.jobs
-        .send(Command::Unload { done, _slot: slot })
-        .map_err(|_| Failure::Unavailable("the engine thread is gone".into()))?;
-    released
-        .await
-        .map_err(|_| Failure::Unavailable("the engine did not confirm unload".into()))?;
-    Ok(Json(json!({"ok": true})))
-}
-
-async fn tokenize(State(app): State<Arc<App>>, body: Bytes) -> Result<Json<Value>, ApiError> {
-    let req = parse(&body)?;
-    let text = req
-        .get("content")
-        .and_then(Value::as_str)
-        .ok_or_else(|| ApiError::bad("\"content\" must be a string"))?;
-    let special = req.get("parse_special").and_then(Value::as_bool) != Some(false);
-    let ids = app.tok.encode(text, special);
-    if req.get("with_pieces").and_then(Value::as_bool) == Some(true) {
-        let v: Vec<Value> = ids
-            .iter()
-            .map(|&id| {
-                let b = app.tok.token_bytes(id);
-                match String::from_utf8(b) {
-                    Ok(s) => json!({"id": id, "piece": s}),
-                    Err(e) => json!({"id": id, "piece": e.into_bytes()}),
-                }
-            })
-            .collect();
-        return Ok(Json(json!({"tokens": v})));
-    }
-    Ok(Json(json!({"tokens": ids})))
-}
-
-async fn detokenize(State(app): State<Arc<App>>, body: Bytes) -> Result<Json<Value>, ApiError> {
-    let req = parse(&body)?;
-    let n = app.tok.tokens.len() as u64;
-    let ids = req
-        .get("tokens")
-        .and_then(Value::as_array)
-        .and_then(|a| {
-            a.iter()
-                .map(|t| t.as_u64().filter(|&t| t < n).map(|t| t as u32))
-                .collect::<Option<Vec<u32>>>()
-        })
-        .ok_or_else(|| ApiError::bad("\"tokens\" must be an array of token ids"))?;
-    Ok(Json(
-        json!({"content": String::from_utf8_lossy(&app.tok.decode(&ids))}),
-    ))
-}
-
-async fn apply_template(State(app): State<Arc<App>>, body: Bytes) -> Result<Json<Value>, ApiError> {
-    let req = parse(&body)?;
-    let (prompt, image_tokens) = render_prompt(&app, &req)?;
-    let mut result = json!({"prompt": prompt});
-    if image_tokens > 0 {
-        result["image_tokens"] = json!(image_tokens);
-    }
-    Ok(Json(result))
 }

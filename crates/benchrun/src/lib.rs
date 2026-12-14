@@ -105,6 +105,23 @@ fn per_cpu(file: &str) -> Value {
     }
 }
 
+fn package(name: &str) -> Option<String> {
+    if let Some(version) =
+        cmd("pacman", &["-Q", name]).and_then(|s| s.split_whitespace().nth(1).map(String::from))
+    {
+        return Some(version);
+    }
+    let (deb, rpm) = match name {
+        "mesa" => ("libgl1-mesa-dri", "mesa-dri-drivers"),
+        "vulkan-radeon" => ("mesa-vulkan-drivers", "mesa-vulkan-drivers"),
+        "linux-firmware-amdgpu" => ("firmware-amd-graphics", "amd-gpu-firmware"),
+        "linux-firmware" => (name, name),
+        _ => return None,
+    };
+    cmd("dpkg-query", &["-W", "-f=${Version}", deb])
+        .or_else(|| cmd("rpm", &["-q", "--qf", "%{VERSION}-%{RELEASE}", rpm]))
+}
+
 fn system() -> Value {
     let mut pk = Map::new();
     for p in [
@@ -114,13 +131,10 @@ fn system() -> Value {
         "linux-firmware",
         "linux-firmware-amdgpu",
     ] {
-        let v =
-            cmd("pacman", &["-Q", p]).and_then(|s| s.split_whitespace().nth(1).map(String::from));
-        pk.insert(p.into(), json!(v));
+        pk.insert(p.into(), json!(package(p)));
     }
     let card = card();
     json!({
-        "host": read("/proc/sys/kernel/hostname"),
         "kernel": read("/proc/sys/kernel/osrelease"),
         "packages": pk,
         "vbios": card.as_ref().and_then(|d| read(d.join("vbios_version"))),
@@ -144,8 +158,6 @@ fn git() -> Value {
     json!({
         "commit": commit,
         "dirty": dirty.as_ref().map(|s| !s.is_empty()),
-        // `cmd` trims the output, so the first line may have lost its leading status blank
-        "dirty_files": dirty.map(|s| s.lines().map(|l| l.trim_start().split_once(' ').map_or(l, |x| x.1).trim().to_string()).collect::<Vec<_>>()),
     })
 }
 
@@ -223,7 +235,6 @@ fn model(path: &Path, selected: Option<&gguf::Model>) -> Value {
         .or(base.as_ref())
         .and_then(|m| m.kv_str("tokenizer.chat_template").ok());
     json!({
-        "path": path.to_string_lossy(),
         "shards": shards,
         "chat_template_sha256": tpl.and_then(|t| sha256_stdin(t.as_bytes())),
     })
@@ -238,7 +249,6 @@ fn environment(weights: Value, run: Value) -> Value {
     json!({
         "type": "env",
         "time": cmd("date", &["-Iseconds"]),
-        "argv": std::env::args().collect::<Vec<_>>(),
         "git": git(),
         "model": weights,
         "system": system(),

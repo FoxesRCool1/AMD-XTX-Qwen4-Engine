@@ -3,6 +3,9 @@
 //! [`crate::engine_worker::run`] takes jobs in order. With two resident sequences,
 //! compatible jobs can run together. Tests use a scripted worker on the same channel.
 
+pub(crate) mod pixels;
+pub use pixels::ImagePixels;
+
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -49,7 +52,7 @@ impl Sampling {
 pub struct ImageInput {
     pub at: usize,
     pub id: u64,
-    pub px: vision::prep::Pixels,
+    pub px: ImagePixels,
 }
 
 pub struct GenRequest {

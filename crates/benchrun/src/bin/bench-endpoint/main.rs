@@ -19,6 +19,7 @@
 //! The closing line summarizes prefill, committed decode, and the server's round latency.
 
 mod acc;
+mod share;
 mod two_turn;
 
 use acc::Acc;
@@ -86,7 +87,7 @@ fn server_meta(url: &str, model: &str) -> Value {
                 })
                 .or(data.first());
             if let Some(m) = hit {
-                return json!({"models_url": u, "entry": m});
+                return share::server(m);
             }
         }
     }
@@ -116,8 +117,8 @@ fn workload(name: &str) -> Workload {
             Value::String(text)
         };
         return Workload {
-            name: name.to_string(),
-            path: std::fs::canonicalize(&path).unwrap_or(path),
+            name: share::name(name).to_owned(),
+            path,
             body,
         };
     }
@@ -285,14 +286,12 @@ fn main() {
     let run = json!({
         "runner": "bench-endpoint",
         "label": a.iter().position(|x| x == "--label").map(|i| a[i + 1].clone()),
-        "url": url,
-        "model": model,
+        "model": share::name(&model),
         "server": server_meta(&url, &model),
-        "prompts": prompts,
+        "prompts": works.iter().map(|w| &w.name).collect::<Vec<_>>(),
         "expected_prompt_tokens": expected,
         "workloads": works.iter().map(|w| json!({
             "name": w.name,
-            "path": w.path,
             "kind": if w.body.is_string() { "prompt" } else { "request" },
             "bytes": std::fs::metadata(&w.path).map(|m| m.len()).ok(),
             "sha256": benchrun::sha256_file(&w.path),
@@ -303,7 +302,7 @@ fn main() {
         "two_turn": two.as_ref().map(|o| json!({
             "n1": o.n1,
             "tool_result_bytes": o.tool_result.len(),
-            "followup": o.followup,
+            "followup_bytes": o.followup.len(),
         })),
         "warmup": warmup.then_some("novel.txt, 64 tokens, seed 1"),
         // the block's own `gpu` is read after the warm-up, i.e. with the engine loaded
@@ -315,7 +314,7 @@ fn main() {
     match warmup_result {
         Some(Ok((_, s))) => eprintln!("warm-up: {s:.2} s"),
         Some(Err(error)) => {
-            j.end(json!({"error": error, "stage": "warmup"})).unwrap();
+            j.end(json!({"error": true, "stage": "warmup"})).unwrap();
             die(format!("warm-up failed: {error}"));
         }
         None => {}
@@ -335,7 +334,7 @@ fn main() {
                 Ok(acc) => summary.extend(acc.iter().map(Acc::summary)),
                 Err(e) => {
                     let e = format!("{name}: {e}");
-                    j.end(json!({"error": e, "stage": "two-turn"})).unwrap();
+                    j.end(json!({"error": true, "stage": "two-turn"})).unwrap();
                     die(e);
                 }
             }
@@ -346,9 +345,9 @@ fn main() {
             let (v, wall) = match post(&body(w, n, seed, reuse)) {
                 Ok(r) => r,
                 Err(e) => {
-                    j.row(json!({"prompt": name, "seed": seed, "error": e, "gpu": gpu_now()}))
+                    j.row(json!({"prompt": name, "seed": seed, "error": true, "gpu": gpu_now()}))
                         .unwrap();
-                    j.end(json!({"error": e, "stage": "request"})).unwrap();
+                    j.end(json!({"error": true, "stage": "request"})).unwrap();
                     die(format!("{name} seed {seed}: {e}"));
                 }
             };

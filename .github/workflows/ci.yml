@@ -45,6 +45,12 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Compile optional kernels and wait modes
+        run: cargo check --workspace --all-targets --locked --features engine/xtx-sparse,gpu/blocking-wait,engine/causal-prefill,engine/independent-prefill,engine/kernel-tuning
+      - name: Test quality comparisons and tuning tools
+        run: |
+          cargo test --release --locked -p engine --example q91b
+          python3 -m unittest discover -s tools/tune
       - name: tests
         run: cargo test --workspace --release --locked
       - name: Multi-agent release checks (model-free)

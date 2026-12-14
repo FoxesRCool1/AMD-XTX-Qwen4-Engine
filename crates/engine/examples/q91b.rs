@@ -7,6 +7,12 @@
 //!
 //!   cargo run -p engine --release --example q91b -- [--worst N] [--pairs a:b,c:d]
 //!
+//!   cargo run -p engine --release --example q91b -- --gate eq8
+//!
+//! `--gate LABEL` requires all seven complete sets and the tokenizer. It checks
+//! 9.1b against the frozen CPU and Vulkan references and reports the historical
+//! CPU comparison alongside it. Set Q91B_ROOT to relocate the corpus.
+//!
 //! Per set and pair "a vs b": mean and worst KL(a ‖ b), top-1 agreement, the largest top-2 margin of a at a
 //! position where the two disagree, and the mean NLL of the true next token under both with the paired
 //! difference b − a ± its standard error. `--worst N` lists the N positions of the largest KL of the first
@@ -18,6 +24,15 @@ use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+
+#[path = "q91b/gate.rs"]
+mod gate;
+
+pub fn root() -> PathBuf {
+    std::env::var_os("Q91B_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../refs/q91b"))
+}
 
 struct Sys {
     f: std::fs::File,
@@ -36,6 +51,16 @@ fn open(dir: &Path) -> Option<Sys> {
     let mut h = [0u8; 48];
     f.read_exact_at(&mut h, 0).ok()?;
     assert_eq!(&h[..4], b"TDMP");
+    assert_eq!(
+        u32::from_le_bytes(h[8..12].try_into().unwrap()),
+        0,
+        "expected F32 logits"
+    );
+    assert_eq!(
+        u32::from_le_bytes(h[12..16].try_into().unwrap()),
+        4,
+        "expected 4-byte logits"
+    );
     let ne = |i: usize| i64::from_le_bytes(h[16 + 8 * i..24 + 8 * i].try_into().unwrap()) as usize;
     Some(Sys {
         f,
@@ -47,7 +72,9 @@ fn open(dir: &Path) -> Option<Sys> {
 
 impl Sys {
     fn covers(&self, first: usize, count: usize) -> bool {
-        self.from <= first && first + count <= self.from + self.count
+        first
+            .checked_sub(self.from)
+            .is_some_and(|offset| offset <= self.count && count <= self.count - offset)
     }
     fn logits(&self, pos: usize) -> Vec<f32> {
         let mut b = vec![0u8; self.vocab * 4];
@@ -62,6 +89,7 @@ impl Sys {
 
 /// log-probabilities, argmax, top-2 margin in logits
 fn stats(l: &[f32]) -> (Vec<f64>, usize, f64) {
+    assert!(l.iter().all(|v| v.is_finite()), "non-finite logits");
     let m = l.iter().cloned().fold(f32::MIN, f32::max) as f64;
     let z: f64 = l.iter().map(|&v| (v as f64 - m).exp()).sum::<f64>().ln() + m;
     let lp: Vec<f64> = l.iter().map(|&v| v as f64 - z).collect();
@@ -105,24 +133,13 @@ impl Agg {
             .collect();
         let flips = self.rows.iter().filter(|(_, r)| !r.same).count();
         let worst = self.rows.iter().map(|(_, r)| r.kl).fold(0f64, f64::max);
-        let d = self
-            .rows
-            .iter()
-            .map(|(_, r)| r.nll_b - r.nll_a)
-            .sum::<f64>()
-            / n;
-        let var = self
-            .rows
-            .iter()
-            .map(|(_, r)| (r.nll_b - r.nll_a - d).powi(2))
-            .sum::<f64>()
-            / (n - 1.0);
+        let (d, se) = self.nll_shift();
         format!(
             "{:5} | {flips:4} ({:4.2} %) | {} | {worst:5.2} | {d:+.4} ± {:.4}",
             self.rows.len(),
             100.0 * flips as f64 / n,
             bins.join(" | "),
-            (var / n).sqrt()
+            se
         )
     }
     fn line(&self) -> String {
@@ -142,32 +159,47 @@ impl Agg {
             .map(|(_, r)| r.margin)
             .fold(0f64, f64::max);
         let (na, nb) = (mean(&|r| r.nll_a), mean(&|r| r.nll_b));
-        let d = nb - na;
-        let var = self
-            .rows
-            .iter()
-            .map(|(_, r)| (r.nll_b - r.nll_a - d).powi(2))
-            .sum::<f64>()
-            / (n - 1.0);
+        let (d, se) = self.nll_shift();
         format!(
             "{:5} | {kl:.2e} | {wk:5.2} @{wp:<5} | {:5.1} % | {flip:5.2} | {na:.4} | {nb:.4} | {d:+.4} ± {:.4}",
             self.rows.len(),
             100.0 * same as f64 / n,
-            (var / n).sqrt()
+            se
         )
     }
 }
 
+#[cfg(not(test))]
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    compare(&std::env::args().skip(1).collect::<Vec<_>>());
+}
+
+pub fn compare(a: &[String]) {
     let arg = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
     let worst: usize = arg("--worst").map_or(0, |v| v.parse().unwrap());
     let flips = a.iter().any(|x| x == "--flips");
     let mut per_set: Vec<(String, String, Agg)> = Vec::new();
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../refs/q91b");
+    let root = root();
+    let gate = arg("--gate");
+    if let Some(label) = &gate {
+        assert!(
+            label.starts_with('e')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+            "expected an engine label"
+        );
+        assert!(
+            arg("--pairs").is_none() && arg("--at").is_none(),
+            "--gate uses all reference pairs and sets"
+        );
+    }
     let default_pairs =
         "lcpu:lvk,lvk:eq8,lvk:ef16,lcpu:eq8,ef16:eq8,oracle:lcpu,oracle:lvk,oracle:eq8,oracle:ef16";
-    let pairs: Vec<(String, String)> = arg("--pairs")
+    let pairs: Vec<(String, String)> = gate
+        .as_ref()
+        .map(|label| format!("lcpu:lvk,lvk:{label},lcpu:{label}"))
+        .or_else(|| arg("--pairs"))
         .unwrap_or_else(|| default_pairs.into())
         .split(',')
         .map(|p| {
@@ -184,8 +216,19 @@ fn main() {
             format!("{:?}", String::from_utf8_lossy(&t.decode(ids)))
         })
     };
-    let sets: Vec<(String, String, usize, usize)> = std::fs::read_to_string(root.join("sets.txt"))
-        .expect("refs/q91b/sets.txt")
+    let manifest = std::fs::read_to_string(root.join("sets.txt")).expect("refs/q91b/sets.txt");
+    if gate.is_some() {
+        assert!(
+            tok.is_some(),
+            "9.1b requires the model tokenizer to select assistant turns"
+        );
+        assert_eq!(
+            manifest.lines().collect::<Vec<_>>(),
+            gate::SETS,
+            "incomplete or changed 9.1b manifest"
+        );
+    }
+    let sets: Vec<(String, String, usize, usize)> = manifest
         .lines()
         .map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
@@ -303,8 +346,15 @@ fn main() {
         let mut listed = false;
         for (pa, pb) in &pairs {
             let (Some(sa), Some(sb)) = (sys(pa), sys(pb)) else {
+                assert!(gate.is_none(), "missing {name} logits for {pa} vs {pb}");
                 continue;
             };
+            if gate.is_some() {
+                for sys in [&sa, &sb] {
+                    assert_eq!(sys.vocab, 248320, "wrong vocabulary for {name}");
+                    assert!(sys.covers(*first, *count), "incomplete {name} logits");
+                }
+            }
             // the range both hold (the oracle is computed for a part of a set only)
             let end = (first + count)
                 .min(sa.from + sa.count)
@@ -422,6 +472,14 @@ fn main() {
         if let Some(o) = other.get(key) {
             println!("ALL (other turns) | {key} | {}", o.line());
         }
+    }
+    if let Some(label) = gate {
+        let key = format!("lvk vs {label}");
+        gate::check(
+            &label,
+            &per_set,
+            all.get(&key).expect("missing engine logits"),
+        );
     }
     if flips {
         for key in &order {

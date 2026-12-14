@@ -97,8 +97,17 @@ def read(path, power="high", digest=None, *, with_mmproj=False):
     # The first R9700 server used these fixed limits before they became options.
     config.setdefault("park", 3)
     config.setdefault("park_budget_bytes", 4 << 30)
+    # Before host-cache accounting, the budget was unlimited. Single-sequence
+    # tiered KV has two planes in each of ten attention layers plus the draft.
+    config.setdefault("host_cache_budget_bytes", None)
+    if not config.get("kv_hot") or config["kv_hot"] >= meta["n_ctx"]:
+        if meta["n_ctx"] <= 131072 or config.get("kv_hot") == meta["n_ctx"]:
+            config.setdefault("resident_host_kv_bytes", 0)
+    elif config.get("kv") in ("q8_0", "f16"):
+        cell = 544 if config["kv"] == "q8_0" else 1024
+        config.setdefault("resident_host_kv_bytes", 2 * 11 * meta["n_ctx"] * cell)
     signature = {
-        "system": env["system"],
+        "system": {k: v for k, v in env["system"].items() if k != "host"},
         "workloads": workloads,
         "context": meta["n_ctx"],
         "engine": config,

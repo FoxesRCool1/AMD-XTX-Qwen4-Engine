@@ -60,6 +60,8 @@ float ud[NCOL];
 
 void unit_dots(uint64_t ra, uint u);
 
+#include "ordered_sum.glsl"
+
 void main() {
     uint lane = gl_LocalInvocationIndex % LPR;
     uint row = gl_WorkGroupID.x * (WG / LPR) + gl_LocalInvocationIndex / LPR;
@@ -81,7 +83,7 @@ void main() {
         }
         [[unroll]] for (uint h = NV / 2u; h > 0u; h >>= 1u)
             [[unroll]] for (uint j = 0u; j < h; j++)
-                [[unroll]] for (uint c = 0u; c < NCOL; c++) av[j][c] += av[j + h][c];
+                [[unroll]] for (uint c = 0u; c < NCOL; c++) av[j][c] = ordered_sum(av[j][c], av[j + h][c]);
         [[unroll]] for (uint c = 0u; c < NCOL; c++) acc[c] = av[0][c];
     } else if (row < p.rows) {
         uint64_t ra = p.w + uint64_t(e) * p.w_stride + uint64_t(row) * uint64_t(p.row_bytes);
@@ -106,7 +108,7 @@ void main() {
     }
     [[unroll]] for (uint c = 0u; c < NCOL; c++) {
         float a = acc[c];
-        for (uint o = LPR / 2u; o > 0u; o >>= 1u) a += subgroupShuffleXor(a, o);
+        for (uint o = LPR / 2u; o > 0u; o >>= 1u) a = ordered_sum(a, subgroupShuffleXor(a, o));
         if (lane == 0u && row < p.rows) F32Buf(p.y).v[(col0 + c) * p.y_col + b * p.y_stride + row] = a;
     }
 }

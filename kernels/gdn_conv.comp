@@ -16,6 +16,7 @@ layout(push_constant, scalar) uniform P {
     uint pad;
 } p;
 shared float part[4];
+#include "ordered_sum.glsl"
 void main() {
     uint c = gl_GlobalInvocationID.x;
     float h0 = p.win.v[c], h1 = p.win.v[8192u + c], h2 = p.win.v[16384u + c], x = p.qkv.v[c];
@@ -32,7 +33,7 @@ void main() {
         float ss = subgroupAdd(u * u);
         if (subgroupElect()) part[gl_SubgroupID] = ss;
         barrier();
-        float tot = part[0] + part[1] + part[2] + part[3];
+        float tot = ordered_sum(part[0], part[1], part[2], part[3]);
         u *= 1.0 / sqrt(tot / 128.0 + p.eps / 128.0) / sqrt(128.0);
     }
     p.outv.v[c] = u;

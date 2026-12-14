@@ -5,6 +5,30 @@ what changes for someone who uses the engine.
 
 ## Unreleased
 
+- Added `POST /unload`, pending counts and per-sequence context reporting with contributions
+  from [Lele7663 in PR #12](https://github.com/Maggus407/AMD-Engine/pull/12).
+  Unloads have a separate queue and an optional `--unload-timeout`. A stopped worker
+  reports HTTP 503 on `/health`. Busy queues send `Retry-After`.
+- Added BF16 n-gram support following [arjeousski's PR #11](https://github.com/Maggus407/AMD-Engine/pull/11).
+  Select a replacement with `--ngram` or `AMD_ENGINE_NGRAM`. Inspect the selection
+  with `--print-config` and request digests with `--hash-weights`.
+- The RX 7900 XTX selects 2,048-token F16 prefill when memory permits, checking
+  on every load. Added shared BAR and available RAM checks. Host cache allocation
+  failures can decline a park or checkpoint without stopping the worker.
+  Eviction takes replay length and recency into account.
+- Unrolled matrix products use the single-column pipeline for speculative decoding
+  ([issue #13](https://github.com/Maggus407/AMD-Engine/issues/13)). Use `bash tools/check-spec.sh`
+  to check parity locally. Startup checks subgroup support and logs driver and compiler
+  details. Both binaries include the source commit in `--version`.
+- The server recognizes delimiters by token ID, accepts `medium` reasoning effort
+  and starts required tool calls immediately. The draft shortlist accepts zero
+  or at least 4,096 entries. Duplicate options and missing values produce errors.
+- The image limit applies per turn. Added `--image-strict-max` and `image_tokens`
+  reporting. Model discovery checks the checkout's `models/` directory even when
+  launched elsewhere. Errors identify the failing shard.
+- Endpoint benchmarks omit the hostname, command line, URL and absolute input
+  paths. The comparison tool understands older host-cache metadata.
+
 - Added experimental `--seqs 2` for two resident conversations and overlapping
   text generation. The default remains one. At `--ctx 262144` each conversation
   keeps the full context. Smaller contexts are split between the two.
@@ -30,7 +54,7 @@ what changes for someone who uses the engine.
 - Added `--park` and `--park-budget` to configure how many conversations the server keeps
   in host memory and how much memory they share. Defaults remain 3 conversations and 4 GiB.
   Thanks to [@matthewlenz](https://github.com/matthewlenz) for the implementation and
-  multi-agent benchmarks in [PR #9](https://github.com/Maggus407/AMD-XTX-Qwen4-Engine/pull/9).
+  multi-agent benchmarks in [PR #9](https://github.com/Maggus407/AMD-Engine/pull/9).
 
 - Added a [resumable kernel tuner](tools/tune/README.md) and a trace reader for cold
   prefill. The experimental `engine/xtx-sparse` feature stays off by default. In

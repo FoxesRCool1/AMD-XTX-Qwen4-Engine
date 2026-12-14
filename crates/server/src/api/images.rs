@@ -8,7 +8,7 @@
 //! `nx · ny` cells (`research/01` §13.3).
 
 use super::*;
-use crate::worker::ImageInput;
+use crate::worker::{ImageInput, ImagePixels, pixels};
 use image::ImageDecoder;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::LazyLock;
@@ -29,9 +29,6 @@ pub struct VisionApi {
     /// (1000 × 620 at 1024 / 1024 gives 41 × 26 = 1066; a long strip far more), as in llama.cpp.
     pub cap: u32,
 }
-
-/// Largest decoded image taken, in pixels (a 16 K × 6 K scan; the tower sees at most 4 M of them).
-const MAX_PIXELS: u64 = 100_000_000;
 
 fn base64(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
@@ -68,7 +65,38 @@ fn content_id(px: &prep::Pixels) -> u64 {
     h.finish()
 }
 
-fn load(v: &VisionApi, part: &Value, remaining: u32) -> Result<(prep::Pixels, u64), ApiError> {
+struct Budget {
+    turn: u32,
+    context: usize,
+    ready: u32,
+}
+
+impl Budget {
+    // Check both limits before allocating the resized pixels.
+    fn reserve(&mut self, cells: u32) -> Result<bool, ApiError> {
+        self.turn = self.turn.checked_sub(cells).ok_or_else(|| {
+            ApiError::bad(format!(
+                "images exceed {MAX_IMAGE_CELLS} embeddings per turn"
+            ))
+        })?;
+        self.context = self
+            .context
+            .checked_sub(cells as usize)
+            .ok_or_else(|| ApiError {
+                status: StatusCode::BAD_REQUEST,
+                kind: "exceed_context_size_error",
+                msg: "images exceed the model context".into(),
+            })?;
+        if let Some(left) = self.ready.checked_sub(cells) {
+            self.ready = left;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+}
+
+fn load(v: &VisionApi, part: &Value, budget: &mut Budget) -> Result<(ImagePixels, u64), ApiError> {
     let url = part
         .get("image_url")
         .and_then(|u| u.as_str().or_else(|| u.get("url").and_then(Value::as_str)))
@@ -89,25 +117,8 @@ fn load(v: &VisionApi, part: &Value, remaining: u32) -> Result<(prep::Pixels, u6
         None => url,
     };
     let bytes = base64(data).ok_or_else(|| ApiError::bad("the image is not valid base64"))?;
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
-        .map_err(|e| ApiError::bad(format!("cannot read the image: {e}")))?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_PIXELS * 4);
-    reader.limits(limits);
-    let decoder = reader
-        .into_decoder()
-        .map_err(|e| ApiError::bad(format!("cannot decode the image: {e}")))?;
+    let decoder = pixels::decoder(&bytes).map_err(ApiError::bad)?;
     let (w, h) = decoder.dimensions();
-    if w == 0
-        || h == 0
-        || w as u64 * h as u64 > MAX_PIXELS
-        || decoder.total_bytes() > MAX_PIXELS * 4
-    {
-        return Err(ApiError::bad(format!(
-            "an image of {w} x {h} pixels is not accepted"
-        )));
-    }
     // Bound the resize and the accumulated inputs before decoding or allocating pixels.
     let align = v.cfg.align() as u32;
     let (wo, ho) = if v.strict_max {
@@ -128,17 +139,20 @@ fn load(v: &VisionApi, part: &Value, remaining: u32) -> Result<(prep::Pixels, u6
             nx, ny, cells, v.cap
         )));
     }
-    if cells > u64::from(remaining) {
-        return Err(ApiError::bad(format!(
-            "images exceed {MAX_IMAGE_CELLS} embeddings per request"
-        )));
-    }
-    let rgb = image::DynamicImage::from_decoder(decoder)
-        .map_err(|e| ApiError::bad(format!("cannot decode the image: {e}")))?
-        .into_rgb8();
-    let px = prep::preprocess_to(&v.cfg, rgb.as_raw(), w, h, wo, ho);
+    let ready = budget.reserve(cells as u32)?;
+    let grid = vision::Grid { nx, ny };
+    let px = pixels::preprocess(&v.cfg, decoder, grid).map_err(ApiError::bad)?;
     let id = content_id(&px);
-    Ok((px, id))
+    let input = if ready {
+        ImagePixels::Ready(px)
+    } else {
+        ImagePixels::Encoded {
+            grid,
+            cfg: v.cfg.clone(),
+            bytes,
+        }
+    };
+    Ok((input, id))
 }
 
 /// Checks the content parts of `msgs` and returns the images in the order the template renders them
@@ -146,9 +160,14 @@ fn load(v: &VisionApi, part: &Value, remaining: u32) -> Result<(prep::Pixels, u6
 pub(super) fn collect(
     vision: Option<&VisionApi>,
     msgs: &[Value],
-) -> Result<Vec<(prep::Pixels, u64)>, ApiError> {
+    context: usize,
+) -> Result<Vec<(ImagePixels, u64)>, ApiError> {
     let mut images = Vec::new();
-    let mut remaining = MAX_IMAGE_CELLS;
+    let mut budget = Budget {
+        turn: MAX_IMAGE_CELLS,
+        context,
+        ready: MAX_IMAGE_CELLS,
+    };
     for m in msgs {
         for p in m
             .get("content")
@@ -159,9 +178,7 @@ pub(super) fn collect(
             match (p.get("type").and_then(Value::as_str), vision) {
                 (Some("text"), _) => {}
                 (Some("image_url"), Some(v)) => {
-                    let image = load(v, p, remaining)?;
-                    remaining -= image.0.grid.tokens();
-                    images.push(image);
+                    images.push(load(v, p, &mut budget)?);
                 }
                 (Some("image_url"), None) => {
                     return Err(ApiError::bad(
@@ -175,6 +192,11 @@ pub(super) fn collect(
                     )));
                 }
             }
+        }
+        // An assistant reply separates input turns. Adjacent messages and
+        // tool results in the same turn share a single allowance.
+        if m["role"] == "assistant" {
+            budget.turn = MAX_IMAGE_CELLS;
         }
     }
     Ok(images)
@@ -255,7 +277,7 @@ impl Shield {
 /// of the images, in order; a pad typed as text stays one token.
 pub(super) fn expand(
     ids: Vec<u32>,
-    images: Vec<(prep::Pixels, u64)>,
+    images: Vec<(ImagePixels, u64)>,
     template: &[bool],
 ) -> Result<(Vec<u32>, Vec<ImageInput>), ApiError> {
     let pads = ids.iter().filter(|&&t| t == IMAGE_PAD).count();
@@ -269,7 +291,7 @@ pub(super) fn expand(
     }
     let extra: usize = images
         .iter()
-        .map(|(px, _)| px.grid.tokens() as usize - 1)
+        .map(|(px, _)| px.grid().tokens() as usize - 1)
         .sum();
     let mut out = Vec::with_capacity(ids.len() + extra);
     let mut inputs = Vec::with_capacity(images.len());
@@ -278,7 +300,7 @@ pub(super) fn expand(
     for t in ids {
         if t == IMAGE_PAD && *template.next().unwrap() {
             let (px, id) = images.next().unwrap();
-            let n = px.grid.tokens() as usize;
+            let n = px.grid().tokens() as usize;
             inputs.push(ImageInput {
                 at: out.len(),
                 id,
@@ -295,6 +317,7 @@ pub(super) fn expand(
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod turns;
 
     #[test]
     fn base64_decodes() {

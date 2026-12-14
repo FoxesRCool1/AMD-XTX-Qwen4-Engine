@@ -32,6 +32,50 @@ pub enum Error {
     DeviceLost(String),
 }
 
+impl Error {
+    /// Only call on errors returned while allocating an optional host cache
+    /// buffer, before recording a copy. Queue and device failures remain fatal.
+    pub fn host_cache_allocation(self, need: u64) -> Self {
+        match self {
+            Self::Vk {
+                call: "vkCreateBuffer" | "vkAllocateMemory" | "vkBindBufferMemory" | "vkMapMemory",
+                result:
+                    vk::Result::ERROR_OUT_OF_HOST_MEMORY
+                    | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+                    | vk::Result::ERROR_MEMORY_MAP_FAILED,
+            } => Self::OutOfBudget {
+                heap: Heap::Host,
+                need,
+                free: 0,
+            },
+            other => other,
+        }
+    }
+}
+
+#[test]
+fn host_allocation_refusal_excludes_device_and_transfer_errors() {
+    let oom = vk::Result::ERROR_OUT_OF_HOST_MEMORY;
+    for call in ["vkAllocateMemory", "vkBindBufferMemory", "vkMapMemory"] {
+        assert!(matches!(
+            vk_error(call, oom).host_cache_allocation(123),
+            Error::OutOfBudget {
+                heap: Heap::Host,
+                need: 123,
+                ..
+            }
+        ));
+    }
+    assert!(matches!(
+        vk_error("vkQueueSubmit", oom).host_cache_allocation(1),
+        Error::Vk { .. }
+    ));
+    assert!(matches!(
+        Error::DeviceLost("lost".into()).host_cache_allocation(1),
+        Error::DeviceLost(_)
+    ));
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

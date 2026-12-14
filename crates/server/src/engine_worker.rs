@@ -39,6 +39,15 @@ impl Drop for Unload<'_> {
     }
 }
 
+/// Covers unexpected thread exit, including a panic outside a loaded session.
+struct WorkerLifetime(Arc<AtomicBool>);
+
+impl Drop for WorkerLifetime {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 /// Serves `rx` until every sender is gone. `eog` = the end-of-generation tokens, `special` = the
 /// control tokens for the draft shortlist, `loaded` mirrors whether the model sits in VRAM.
 pub fn run(
@@ -48,13 +57,27 @@ pub fn run(
     special: Vec<u32>,
     opt: Options,
     loaded: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
 ) {
+    run_loop(&rx, opt.preload, stopped, |next| {
+        let _unload = Unload(&loaded);
+        serve(&rx, next, &w, &eog, &special, &opt, &loaded)
+    });
+}
+
+fn run_loop(
+    rx: &Receiver<Command>,
+    preload: bool,
+    stopped: Arc<AtomicBool>,
+    mut serve: impl FnMut(&mut Option<Command>) -> Result<(), Failure>,
+) {
+    let lifetime = WorkerLifetime(stopped);
     let mut broken: Option<String> = None;
-    let attempt = |mut next| {
-        let result = {
-            let _unload = Unload(&loaded);
-            serve(&rx, &mut next, &w, &eog, &special, &opt, &loaded)
-        };
+    let mut attempt = |mut next| {
+        let result = serve(&mut next);
+        if matches!(result, Err(Failure::Internal(_))) {
+            lifetime.0.store(true, Ordering::Release);
+        }
         // Even a preloaded worker can hold a queued job behind a running
         // generation when that generation fails. Preserve the actual error.
         match (next, &result) {
@@ -67,7 +90,7 @@ pub fn run(
         }
         result
     };
-    if opt.preload {
+    if preload {
         // serves until the senders are gone or the card is freed (`idle`); later loads are lazy
         match attempt(None) {
             Ok(()) => {}
@@ -83,7 +106,9 @@ pub fn run(
         let job = match cmd {
             // the card is already free — an unload landed between sessions
             Command::Unload { done, .. } => {
-                let _ = done.send(());
+                if broken.is_none() {
+                    let _ = done.send(());
+                }
                 continue;
             }
             Command::Gen(job) => job,
@@ -151,9 +176,8 @@ fn serve(
             .set_shortlist(&ids, spec::SHORTLIST_RING)
             .map_err(failure);
     }
+    let _chunk = result.is_ok().then(|| dec.select_server_chunk());
     if result.is_ok() {
-        // Account for the shortlist before checking the remaining device budget.
-        dec.select_server_chunk();
         result = dec.prefill_alloc().map_err(failure);
     }
     // the tower's scratch is the prefill scratch: after it exists
@@ -174,7 +198,8 @@ fn serve(
     // costs 0.4–1.0 ms per token (TODO L7). On its own thread: a cold table is 11.5 GB of reads.
     let mut pin = None;
     if result.is_ok() {
-        loaded.store(true, Ordering::Relaxed);
+        opt.chunk.store(engine::decode::pf_max(), Ordering::Relaxed);
+        loaded.store(true, Ordering::Release);
         eprintln!("engine: model loaded in {load_s:.2} s");
         if !waited {
             // loaded at start (`preload`): no request's `load_ms`
@@ -187,6 +212,13 @@ fn serve(
         let w = w.clone();
         pin = Some(std::thread::spawn(move || {
             let t = Instant::now();
+            let bytes = w.model.files[w.ple_table.t.shard].mmap.len() as u64;
+            if gpu::available_ram().is_some_and(|free| free < bytes.saturating_add(1 << 30)) {
+                eprintln!(
+                    "engine: n-gram table not locked (insufficient available RAM for the shard and 1 GiB reserve)"
+                );
+                return false;
+            }
             let r = w.model.lock(&w.ple_table.t);
             match &r {
                 Ok(()) => eprintln!(
@@ -225,4 +257,41 @@ fn serve(
         let _ = w.model.unlock(&w.ple_table.t);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn only_a_fatal_load_stops_the_worker() {
+        for fatal in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            let stopped = Arc::new(AtomicBool::new(false));
+            let flag = stopped.clone();
+            let worker = std::thread::spawn(move || {
+                run_loop(&rx, true, flag, |_| {
+                    Err(if fatal {
+                        Failure::Internal("device lost".into())
+                    } else {
+                        Failure::Unavailable("insufficient free VRAM".into())
+                    })
+                });
+            });
+            // An unload synchronizes with the preload attempt while the worker is still alive.
+            let (done, released) = tokio::sync::oneshot::channel();
+            let permits = Arc::new(tokio::sync::Semaphore::new(1));
+            tx.send(Command::Unload {
+                done,
+                _slot: Arc::new(permits.try_acquire_owned().unwrap()),
+            })
+            .unwrap();
+            assert_eq!(released.blocking_recv().is_err(), fatal);
+            assert_eq!(stopped.load(Ordering::Acquire), fatal);
+            drop(tx);
+            worker.join().unwrap();
+            assert!(stopped.load(Ordering::Acquire));
+        }
+    }
 }

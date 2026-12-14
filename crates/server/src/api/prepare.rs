@@ -1,6 +1,7 @@
 //! From the request JSON to the prompt and the sampling parameters.
 
 use super::*;
+mod choice;
 
 /// A chat request as the engine gets it.
 pub struct Prepared {
@@ -72,8 +73,11 @@ fn prepare_with(
             ));
         }
     }
-    let images = images::collect(app.vision.as_ref(), msgs)?;
-    let image_tokens = images.iter().map(|(px, _)| px.grid.tokens() as usize).sum();
+    let images = images::collect(app.vision.as_ref(), msgs, app.ctx)?;
+    let image_tokens = images
+        .iter()
+        .map(|(px, _)| px.grid().tokens() as usize)
+        .sum();
     let effort = effort::from_request(req)?;
     let choice = req.get("tool_choice");
     let tools = match choice.and_then(Value::as_str) {
@@ -85,7 +89,18 @@ fn prepare_with(
     };
     let msgs = &*with_note(msgs, app.no_tools_note && tools.is_none());
     let cont = continuation(req, msgs)?;
-    let continuing = cont.is_some();
+    let call_seed = choice::seed(choice, tools.as_ref())?;
+    // Force the opening delimiter at the generation boundary, before any free text.
+    let effort = if call_seed.is_some() {
+        if cont.is_some() {
+            return Err(ApiError::bad(
+                "forced tool calls cannot continue a partial message",
+            ));
+        }
+        Some(template::Effort::Off)
+    } else {
+        effort
+    };
     // `<|image_pad|>` typed as text is rendered under a stand-in (`images::Shield`)
     let shield = images::Shield::of(msgs, tools.as_ref());
     let shielded: Option<(Vec<Value>, Option<Value>)> = shield.as_ref().map(|sh| {
@@ -143,42 +158,9 @@ fn prepare_with(
             (p, part == Part::Reasoning, on, open)
         }
     };
-    // Seed a required call with its name if known. With thinking enabled the model
-    // must emit reasoning first and decide whether to call a tool.
-    let forced = match choice {
-        Some(Value::String(s)) if s == "required" => Some(None),
-        Some(Value::Object(_)) => choice
-            .and_then(|c| c.pointer("/function/name"))
-            .and_then(Value::as_str)
-            .map(Some),
-        _ => None,
-    };
-    let mut call_seed = None;
-    if let (Some(name), Some(tools), false, false) = (forced, tools.as_ref(), thinking, continuing)
-    {
-        let names: Vec<&str> = tools
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
-            .collect();
-        let name = match name {
-            Some(n) if !names.contains(&n) => {
-                return Err(ApiError::bad(format!(
-                    "\"tool_choice\" names \"{n}\", which is not in \"tools\""
-                )));
-            }
-            Some(n) => Some(n),
-            None if names.len() == 1 => Some(names[0]),
-            None => None,
-        };
-        let seed = match name {
-            Some(n) => format!("\n<function={n}>\n"),
-            None => "\n<function=".to_string(),
-        };
+    if let Some(seed) = &call_seed {
         prompt.push_str("<tool_call>");
-        prompt.push_str(&seed);
-        call_seed = Some(seed);
+        prompt.push_str(seed);
     }
     let pads = images::Shield::lift(shield.as_ref(), &mut prompt);
     let ids = encode(&prompt);

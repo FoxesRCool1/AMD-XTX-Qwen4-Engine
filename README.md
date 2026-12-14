@@ -5,7 +5,10 @@ The Rust server uses Vulkan on Linux and supports OpenAI and Anthropic chat APIs
 
 ## Performance
 
-RX 7900 XTX · 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
+RX 7900 XTX · F16 prefill with 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
+
+The server selects 2,048 tokens on this card when F16 prefill fits in memory.
+Otherwise it uses 1,024 unless you set `PF_MAX_TOK`.
 
 | Text prompt | Cold prefill | First token | Default decode | Sparse decode¹ |
 | --- | ---: | ---: | ---: | ---: |

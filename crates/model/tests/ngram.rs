@@ -102,7 +102,7 @@ fn generic_opens_are_isolated_from_the_table_environment() {
     let dir = Folder::new("isolation");
     let table = dir.0.join("table.gguf");
     let projector = dir.0.join("mmproj.gguf");
-    fixture(&table, STANDALONE, &[NAME], GgmlType::BF16, ROWS);
+    fixture(&table, STANDALONE, &[NAME], GgmlType::BF16, 1);
     fixture(&projector, [0, 1, 1], &["projector"], GgmlType::F32, 1);
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args([

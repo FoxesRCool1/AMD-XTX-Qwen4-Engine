@@ -143,7 +143,10 @@ impl Decoder<'_> {
 
     pub(super) fn cache_buffer(&mut self, size: u64) -> Result<Buffer> {
         self.host_cache.check(size)?;
-        let b = self.gpu.buffer(Heap::Host, size)?;
+        let b = self
+            .gpu
+            .buffer(Heap::Host, size)
+            .map_err(|e| e.host_cache_allocation(size))?;
         self.host_cache.total_bytes += b.size;
         self.host_cache.peak_bytes = self.host_cache.peak_bytes.max(self.host_cache.total_bytes);
         Ok(b)

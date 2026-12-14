@@ -1,5 +1,6 @@
 [package]
 name = "cli"
+build = "../build-version.rs"
 description = "Developer CLI: inspect the model, tokenize, render chat requests"
 edition.workspace = true
 version.workspace = true

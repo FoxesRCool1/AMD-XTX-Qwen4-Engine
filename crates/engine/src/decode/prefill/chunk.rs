@@ -1,4 +1,4 @@
-//! Choose the serving chunk once, after the decoder and draft shortlist are resident.
+//! Choose the serving chunk on each load, after the decoder and draft shortlist are resident.
 
 use super::*;
 
@@ -14,30 +14,26 @@ fn server_chunk(name: &str, format: PrefillFormat, fits: impl FnOnce() -> bool) 
 }
 
 impl Decoder<'_> {
-    /// An explicit setting is known at startup. Automatic selection waits for the first load.
+    /// Only explicit overrides are known before loading a model.
     pub fn prefill_chunk() -> Option<u32> {
-        format::CHUNK
-            .get()
-            .copied()
-            .or_else(format::configured_chunk)
+        format::configured_chunk()
     }
 
-    /// Call before allocating prefill. Keep the process-wide layout across idle unloads.
-    pub fn select_server_chunk(&self) {
-        format::CHUNK.get_or_init(|| {
-            format::configured_chunk().unwrap_or_else(|| {
-                server_chunk(&self.gpu.name, prefill_format(), || {
-                    let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
-                    let fits = fits_large(self.gpu, bytes).unwrap_or(false);
-                    if !fits {
-                        eprintln!(
-                            "engine: insufficient prefill budget for 2048 tokens, using 1024"
-                        );
-                    }
-                    fits
-                })
+    /// Keep this scope alive from scratch allocation through decoder teardown.
+    #[must_use]
+    pub fn select_server_chunk(&self) -> impl Drop + use<> {
+        assert!(self.pf.is_none());
+        let n = format::configured_chunk().unwrap_or_else(|| {
+            server_chunk(&self.gpu.name, prefill_format(), || {
+                let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
+                let fits = fits_large(self.gpu, bytes).unwrap_or(false);
+                if !fits {
+                    eprintln!("engine: insufficient prefill budget for 2048 tokens, using 1024");
+                }
+                fits
             })
         });
+        format::Load::start(n)
     }
 }
 

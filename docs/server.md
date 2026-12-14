@@ -12,8 +12,15 @@ trust domains.
 The model reasons before it answers: the reasoning comes in `reasoning_content` and counts against
 `max_tokens`, so a small limit can end the reply before any `content` (`finish_reason: "length"`).
 `"chat_template_kwargs": {"enable_thinking": false}` in the request skips the reasoning, and
-`"reasoning_effort"` (`low`, `high`, `xhigh`), top level or inside `chat_template_kwargs`, sets how
-much of it there is.
+`"reasoning_effort"` sets the level. The server accepts `low`, `medium`, `high` and
+`xhigh`. It maps `medium` to the template's `high` level for top-level requests,
+`chat_template_kwargs.reasoning_effort` and `reasoning.effort`.
+
+With `tool_choice: "required"` or a named function, the server starts the call immediately,
+even when the request enables thinking. Use `"auto"` for reasoning before a possible call.
+An unknown function, a forced call without tools or a forced call combined with
+`continue_final_message` returns HTTP 400. Once a tool call starts, its arguments are
+outside the thinking budget.
 
 `"response_format": {"type": "json_object"}` (or `json_schema`) does not constrain the model, but the
 answer is cut down to the JSON itself, streamed or not: no code fence, nothing after it.
@@ -34,15 +41,22 @@ starting another workload. If the worker is unavailable, the request returns HTT
 `GET /health` includes `loaded` and `pending`. The latter counts queued and
 running generation requests. A server that is preloading can report both
 `loaded: false` and `pending: 0` until the model is ready.
+Lazy loading, idle unload and a temporary shortage of VRAM leave health at HTTP 200.
+After a fatal engine error or worker exit, both `/health` and `/` return HTTP 503
+with `"status":"stopped"`. Check the logs before restarting. The server checks
+the Vulkan loader and device selection before listening. `--print-config` skips this check.
 
 The default is one generation at a time. Experimental `--seqs 2` lets two cached text
 requests run together. Image requests and requests with `"cache_prompt": false` run
 alone. See [sizing the multi-agent cache](#sizing-the-multi-agent-cache) before
 enabling the second slot.
 
-The server admits eight concurrent POST requests across routes, including queued jobs
-and open chat streams. When full it returns HTTP 503. Each request may contain at most
-16,384 image embeddings in total.
+The server admits eight concurrent POST requests including queued jobs
+and open chat streams. Unload has one separate slot. A full queue returns HTTP 503
+with `Retry-After: 1`. If the unload client disconnects or times out while queued,
+the worker skips the abandoned command. Teardown already in progress finishes. Each turn allows up to
+16,384 image embeddings. Messages between assistant replies share that limit.
+Images from earlier turns still count toward the context and the request body limit of 64 MiB.
 
 ## Server options
 
@@ -68,7 +82,9 @@ most often needed:
 | `--park N` | keep up to N conversations in host memory alongside the resident conversations (0–64, default 3). Set to 0 to disable parking. |
 | `--park-budget GIB` | shared budget for parked token IDs, checkpoints and packed caches (1–1024 GiB, default 4). Tiered host planes are separate. |
 | `--host-cache-budget GIB` | optional limit on host KV and checkpoint buffers (1–1024 GiB), including resident and parked planes, packed caches, spares and temporary overlap. The Vulkan heap reserve still applies. |
-| `--idle-unload SECONDS` | free the card after this long without a request |
+| `--idle-unload SECONDS` | free the card after this long without a request. Zero disables idle unload. |
+| `--unload-timeout SECONDS` | Return HTTP 504 after this wait. Zero or omitted waits indefinitely. |
+| `--reasoning-budget N` | Default thinking limit. Zero ends thinking immediately and -1 disables the default. |
 | `--alias NAME` | the model name in responses (default `amd-engine`), for clients that expect a particular one |
 | `--temp`, `--top-p`, `--top-k`, `--presence-penalty` | sampling defaults for requests that leave the field out (otherwise the model card's values) |
 | `PF_MAX_TOK` (environment) | override the automatic prefill chunk size with a multiple of 64 from 64 to 2,048 in the standard build |
@@ -97,7 +113,7 @@ surrounding vision tags and any `<|image_pad|>` written as text.
 
 In `GET /v1/models`, `meta.engine.image_tokens` lists the minimum target,
 maximum target and tower capacity. `meta.engine.image_strict_max` shows whether
-the upper target is enforced. The tower capacity and the per-request limit of
+the upper target is enforced. The tower capacity and the per-turn limit of
 16,384 image cells apply in both modes.
 
 ### Comparing context sizes
@@ -126,8 +142,8 @@ it checks the device and BAR heaps and keeps the 256 MiB device reserve.
 It uses **1,024** when space is tight, on other cards or with split or dense prefill.
 An explicit `PF_MAX_TOK` takes precedence. The allocation checks still apply.
 
-The selection lasts for the process lifetime, including idle unloads. Restart the
-server to reassess the budget. Before the first load, `/v1/models` reports
+The server reassesses the budget on each load, including after an idle unload.
+While unloaded, `/v1/models` reports
 `prefill_chunk_tokens` and `prefill_scratch_bytes` as `null` for automatic selection.
 After loading, check both fields under `data[0].meta.engine`. To reproduce the
 older 1,024-token runs, use `PF_MAX_TOK=1024 target/release/amd-engine-server`.
@@ -138,6 +154,14 @@ Each request has its own token allowance. A child can fill its context even if t
 parent is near its limit. The parent still needs room for the child's result when
 you send that result back. At the limit the server returns HTTP 400. With one
 position left it allows one output token.
+
+When space runs out, the server weighs the tokens a replay would cost against
+how recently it used each conversation. A long main conversation can outlast short
+branches. On a full shelf the server skips parking an old prompt when it detects
+a history edit that retained recent text. This is a heuristic because the API has
+no conversation identifier. A complete replacement may look like a new conversation.
+Short histories on the tiered cache reserve space in groups of 1,024 tokens so
+the next turn can reuse the previous allocation. Both budgets include this padding.
 
 If `cache_events` shows evictions with `reason: "shelf_budget"` and you have
 RAM to spare, try `--park-budget 16`. Raise `--park` for `"shelf_count"` evictions.

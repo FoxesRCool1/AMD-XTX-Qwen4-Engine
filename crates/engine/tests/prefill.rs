@@ -1066,7 +1066,9 @@ fn vs_llama() {
 #[ignore = "needs the GPU"]
 fn vs_llama_dump() {
     use std::io::Write;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../refs/q91b");
+    let root = std::env::var_os("Q91B_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../refs/q91b"));
     let only: Option<Vec<String>> = std::env::var("Q91B_SETS")
         .ok()
         .map(|v| v.split(',').map(str::to_string).collect());
@@ -1086,6 +1088,16 @@ fn vs_llama_dump() {
             })
             .filter(|s| only.as_ref().is_none_or(|o| o.contains(&s.0)))
             .collect();
+    assert!(!sets.is_empty(), "no 9.1b sets selected");
+    let sys = std::env::var("Q91B_ENGINE_LABEL")
+        .unwrap_or_else(|_| if kv_q8() { "eq8" } else { "ef16" }.into());
+    assert!(!sys.is_empty() && sys.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    println!(
+        "{sys}: KV_Q8={}, prefill={}, chunk={}",
+        kv_q8() as u8,
+        engine::decode::prefill_format().name(),
+        engine::decode::pf_max()
+    );
     let mut c = setup(1);
     let vocab = c.w.cfg.vocab;
     let g = Gpu::new().unwrap();
@@ -1099,9 +1111,6 @@ fn vs_llama_dump() {
         false,
     )
     .unwrap();
-    let sys = std::env::var("Q91B_ENGINE_LABEL")
-        .unwrap_or_else(|_| if kv_q8() { "eq8" } else { "ef16" }.into());
-    assert!(!sys.is_empty() && sys.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
     let greedy = SampleParams::greedy();
     for (name, corpus, first, count, prefill) in sets {
         c.ids = std::fs::read_to_string(root.join(format!("{corpus}.tok")))
@@ -1110,7 +1119,10 @@ fn vs_llama_dump() {
             .split(',')
             .map(|t| t.parse().unwrap())
             .collect();
-        assert!(first + count < c.ids.len() + 1 && first + count <= c.ids.len());
+        assert!(
+            first + count < c.ids.len(),
+            "missing next-token target for {name}"
+        );
         let t0 = std::time::Instant::now();
         dec.reset().unwrap();
         let mut pos = 0;

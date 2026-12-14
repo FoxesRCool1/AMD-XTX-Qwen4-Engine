@@ -153,13 +153,15 @@ fn switches(d: &mut Decoder, len: u32) {
 
 // Exercise the split between an unchanged prefix and a dirty suffix,
 // including a draft write made while taking the end checkpoint.
-fn partial_rewrite(d: &mut Decoder) {
+fn partial_rewrite(d: &mut Decoder, grow: u32) {
     let len = 4096;
-    seed(d, len, 100);
-    let p = d.park(len).unwrap();
+    let old = len - grow;
+    seed(d, old, 100);
+    let p = d.park(old).unwrap();
+    let first = p.kv[0].addr;
     d.unpark(p).unwrap();
-    d.restore(len).unwrap();
-    let cut = len - 3;
+    d.restore(old).unwrap();
+    let cut = old - 3;
     let cell = AttnCache::cell_bytes(true);
     let c = d.cache_layout();
     let mut p = d
@@ -169,11 +171,17 @@ fn partial_rewrite(d: &mut Decoder) {
             let last = dec.caches.last().unwrap();
             dec.gpu.once(|r| {
                 for offset in [c.k(), c.v()] {
-                    r.fill(last, offset + u64::from(cut) * cell, 3 * cell, 999);
+                    r.fill(
+                        last,
+                        offset + u64::from(cut) * cell,
+                        u64::from(len - cut) * cell,
+                        999,
+                    );
                 }
             })
         })
         .unwrap();
+    assert_eq!(p.kv[0].addr, first);
     let i = p.kv.len() - 1;
     // SAFETY: the park has completed and the test owns the payload.
     let kv = unsafe { p.kv[i].bytes_mut() };
@@ -250,7 +258,8 @@ fn park_switch() {
         }
         switches(&mut d, len);
     }
-    partial_rewrite(&mut d);
+    partial_rewrite(&mut d, 0);
+    partial_rewrite(&mut d, 128);
     println!("CACHE peak_mib={}", d.host_cache_memory().peak_bytes >> 20);
     d.destroy();
     dw.free(&g);

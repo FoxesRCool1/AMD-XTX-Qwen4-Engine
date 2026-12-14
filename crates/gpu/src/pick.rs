@@ -95,6 +95,12 @@ unsafe fn list(instance: &ash::Instance) -> Result<Vec<(vk::PhysicalDevice, Devi
 
 /// The physical devices of this machine. Opens the Vulkan loader and asks it; no device is created.
 pub fn devices() -> Result<Vec<DeviceInfo>> {
+    with_instance(|instance| unsafe {
+        list(instance).map(|l| l.into_iter().map(|(_, i)| i).collect())
+    })
+}
+
+fn with_instance<T>(inspect: impl FnOnce(&ash::Instance) -> Result<T>) -> Result<T> {
     unsafe {
         let entry = ash::Entry::load().map_err(|e| Error::Loader(e.to_string()))?;
         let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
@@ -104,7 +110,7 @@ pub fn devices() -> Result<Vec<DeviceInfo>> {
                 None,
             )
             .ctx("vkCreateInstance")?;
-        let found = list(&instance).map(|l| l.into_iter().map(|(_, i)| i).collect());
+        let found = inspect(&instance);
         instance.destroy_instance(None);
         found
     }
@@ -114,8 +120,9 @@ pub fn devices() -> Result<Vec<DeviceInfo>> {
 /// part of the name (case ignored).
 fn find(all: &[DeviceInfo], selector: &str) -> Option<usize> {
     match selector.parse::<usize>() {
-        Ok(i) => (i < all.len()).then_some(i),
-        Err(_) => {
+        Ok(i) if i < all.len() => Some(i),
+        Ok(_) if selector.len() < 4 => None,
+        _ => {
             let want = selector.to_lowercase();
             // "7900 XT" is also a substring of "7900 XTX". Prefer a complete
             // model name when both cards exist, retaining partial matching.
@@ -142,19 +149,16 @@ fn found(all: &[DeviceInfo]) -> String {
     format!("found {}", names.join("; "))
 }
 
-/// The device to open. Without a selector ([`select_device`], `AMD_ENGINE_DEVICE`): the RDNA3 chip
-/// with the largest device-local heap. With one: that device, whatever it is; anything but an RDNA3
-/// chip on RADV is announced as unverified.
-///
-/// # Safety
-/// `instance` must be a live instance.
-pub(crate) unsafe fn choose(instance: &ash::Instance) -> Result<vk::PhysicalDevice> {
-    let all = unsafe { list(instance)? };
-    let infos: Vec<DeviceInfo> = all.iter().map(|(_, i)| i.clone()).collect();
-    let pick = match selector() {
-        Some(s) => find(&infos, &s).ok_or_else(|| {
-            Error::NoDevice(format!("no device matches {s:?}: {}", found(&infos)))
-        })?,
+/// Validate the same selector as Gpu::new without creating a logical device or allocating VRAM.
+pub fn validate_device() -> Result<()> {
+    with_instance(|instance| unsafe { choose(instance).map(|_| ()) })
+}
+
+fn resolve(infos: &[DeviceInfo], selector: Option<&str>) -> Result<usize> {
+    match selector {
+        Some(s) => find(infos, s).ok_or_else(|| {
+            Error::NoDevice(format!("no device matches {s:?}: {}", found(infos)))
+        }),
         None => infos
             .iter()
             .filter(|d| d.rdna3)
@@ -164,17 +168,58 @@ pub(crate) unsafe fn choose(instance: &ash::Instance) -> Result<vk::PhysicalDevi
                 Error::NoDevice(format!(
                     "no RDNA3 Radeon card on the RADV driver (RX 7900 / 7800 / 7700 / 7600 series): {}; \
                      --device or AMD_ENGINE_DEVICE opens another one, unverified",
-                    found(&infos)
+                    found(infos)
                 ))
-            })?,
-    };
+            }),
+    }
+}
+
+/// The device to open. Without a selector ([`select_device`], `AMD_ENGINE_DEVICE`): the RDNA3 chip
+/// with the largest device-local heap. With one: that device, whatever it is; anything but an RDNA3
+/// chip on RADV is announced as unverified.
+///
+/// # Safety
+/// `instance` must be a live instance.
+pub(crate) unsafe fn choose(instance: &ash::Instance) -> Result<vk::PhysicalDevice> {
+    let all = unsafe { list(instance)? };
+    let infos: Vec<DeviceInfo> = all.iter().map(|(_, i)| i.clone()).collect();
+    let pick = resolve(&infos, selector().as_deref())?;
     if !infos[pick].rdna3 {
         eprintln!(
             "amd-engine: opening {}: not an RDNA3 card on RADV, unverified",
             infos[pick].name
         );
     }
-    Ok(all[pick].0)
+    let device = all[pick].0;
+    let mut sizes = vk::PhysicalDeviceSubgroupSizeControlProperties::default();
+    let mut groups = vk::PhysicalDeviceSubgroupProperties::default();
+    let mut features = vk::PhysicalDeviceVulkan13Features::default();
+    unsafe {
+        instance.get_physical_device_properties2(
+            device,
+            &mut vk::PhysicalDeviceProperties2::default()
+                .push_next(&mut sizes)
+                .push_next(&mut groups),
+        );
+        instance.get_physical_device_features2(
+            device,
+            &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut features),
+        );
+    }
+    let compute = vk::ShaderStageFlags::COMPUTE;
+    if sizes.min_subgroup_size > 32
+        || sizes.max_subgroup_size < 64
+        || !sizes.required_subgroup_size_stages.contains(compute)
+        || !groups.supported_stages.contains(compute)
+        || features.subgroup_size_control == 0
+        || features.compute_full_subgroups == 0
+    {
+        return Err(Error::Missing(format!(
+            "{} needs compute support for full 32- and 64-lane subgroups (reported {} to {})",
+            infos[pick].name, sizes.min_subgroup_size, sizes.max_subgroup_size
+        )));
+    }
+    Ok(device)
 }
 
 /// The error for a required extension the device does not have.
@@ -206,12 +251,19 @@ mod tests {
         assert_eq!(find(&all, "1"), Some(1));
         assert_eq!(find(&all, "4"), None);
         assert_eq!(find(&all, "7900 xt"), Some(2));
+        assert_eq!(find(&all, "7900"), Some(0));
+        assert_eq!(find(&[d(0, "Radeon AI PRO R9700", false)], "9700"), Some(0));
         assert_eq!(find(&all, "7900 xtx"), Some(0));
         assert_eq!(find(&all, "7800 xt"), Some(3));
         assert_eq!(find(&all, "navi3"), Some(0));
         assert_eq!(find(&all, "navi31"), Some(0));
         assert_eq!(find(&all, "LLVMpipe"), Some(1));
         assert_eq!(find(&all, "arc"), None);
+        assert_eq!(resolve(&all, Some("7900 xt")).unwrap(), 2);
+        assert!(resolve(&all, Some("4")).is_err());
+        assert!(resolve(&all, Some("missing")).is_err());
+        assert!(resolve(&[], None).is_err());
+        assert!(resolve(&all[1..2], None).is_err());
         assert!(found(&all).contains("1: llvmpipe"));
         assert!(found(&all).contains("not RDNA3"));
     }

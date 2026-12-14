@@ -28,6 +28,7 @@ pub(super) struct Chunks {
     np: usize,
     pf: usize,
     ctx: usize,
+    half_end: Option<usize>,
 }
 
 impl Chunks {
@@ -36,6 +37,7 @@ impl Chunks {
             np,
             pf: pf_max() as usize,
             ctx,
+            half_end: None,
         }
     }
 
@@ -48,7 +50,21 @@ impl Chunks {
     /// — but a cut chunk whatever its size: it ends where the next one must start.
     pub(super) fn min(&self, pos: usize, n: usize) -> usize {
         let whole = (self.np - 1).saturating_sub(pos).min(self.pf);
-        if n < whole { 1 } else { chunk_min() }
+        if n < whole || self.half_end == Some(pos) {
+            1
+        } else {
+            chunk_min()
+        }
+    }
+
+    /// On a small scratch allocation, a short tail following the first half
+    /// of a logical 2048 chunk must still use prefill arithmetic.
+    pub(super) fn served(&mut self, pos: usize, n: usize) {
+        self.half_end = if self.pf == 1024 && n == 1024 && self.half_end != Some(pos) {
+            Some(pos + n)
+        } else {
+            None
+        };
     }
 
     /// How far chunks reach from `start` ([`end`]).
@@ -92,6 +108,22 @@ fn end(start: usize, np: usize, pf: usize, ctx: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_scratch_keeps_short_tail_on_prefill() {
+        for tail in 1..24 {
+            let mut ch = Chunks {
+                np: 1024 + tail + 1,
+                pf: 1024,
+                ctx: 65536,
+                half_end: None,
+            };
+            ch.served(0, 1024);
+            assert_eq!(ch.min(1024, tail), 1);
+            ch.served(1024, 1024);
+            assert_eq!(ch.min(2048, tail), chunk_min());
+        }
+    }
 
     /// Chunks near the context's end (a warm resume starts anywhere): every chunk taken fits, and
     /// only a rest inside the context's last 63 cells is left to windows and steps.

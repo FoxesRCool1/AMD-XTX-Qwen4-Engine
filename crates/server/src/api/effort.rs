@@ -6,27 +6,24 @@ use template::Effort;
 
 /// The request's level, `None` when it names none. In order: `chat_template_kwargs.enable_thinking:
 /// false` (llama-server's switch; Qwen Code sends it with its side queries) wins over an effort that a
-/// client's configuration adds to every request; then the top-level `reasoning_effort`, which takes
-/// only the template's levels; then the nested `chat_template_kwargs.reasoning_effort`
-/// (llama-server's form) and `reasoning.effort`, where "medium", which the template lacks, is high.
+/// client's configuration adds to every request, then the top-level `reasoning_effort`, then
+/// `chat_template_kwargs.reasoning_effort` and `reasoning.effort`. All map "medium" to high.
 pub(super) fn from_request(req: &Value) -> Result<Option<Effort>, ApiError> {
     if req.pointer("/chat_template_kwargs/enable_thinking") == Some(&Value::Bool(false)) {
         return Ok(Some(Effort::Off));
     }
-    let parse = |s: &str| Effort::parse(s).map_err(ApiError::bad);
-    match req.get("reasoning_effort") {
-        Some(Value::String(s)) => parse(s).map(Some),
-        Some(Value::Null) | None => {
-            let nested = req
-                .pointer("/chat_template_kwargs/reasoning_effort")
-                .or_else(|| req.pointer("/reasoning/effort"));
-            match nested.and_then(Value::as_str) {
-                Some("medium") => Ok(Some(Effort::High)),
-                Some(s) => parse(s).map(Some),
-                None => Ok(None),
-            }
-        }
-        Some(_) => Err(ApiError::bad("\"reasoning_effort\" must be a string")),
+    let level = match req.get("reasoning_effort") {
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(Value::Null) | None => req
+            .pointer("/chat_template_kwargs/reasoning_effort")
+            .or_else(|| req.pointer("/reasoning/effort"))
+            .and_then(Value::as_str),
+        Some(_) => return Err(ApiError::bad("\"reasoning_effort\" must be a string")),
+    };
+    match level {
+        Some("medium") => Ok(Some(Effort::High)),
+        Some(s) => Effort::parse(s).map(Some).map_err(ApiError::bad),
+        None => Ok(None),
     }
 }
 
@@ -52,6 +49,11 @@ mod tests {
     fn reads_every_form() {
         is(json!({"reasoning_effort": "low"}), "low");
         is(
+            json!({"reasoning_effort": "medium", "reasoning": {"effort":"low"}}),
+            "high",
+        );
+        is(json!({"reasoning": {"effort": "medium"}}), "high");
+        is(
             json!({"chat_template_kwargs": {"reasoning_effort": "low"}}),
             "low",
         );
@@ -72,7 +74,7 @@ mod tests {
 
     #[test]
     fn refuses_an_unknown_level() {
-        assert!(from_request(&json!({"reasoning_effort": "medium"})).is_err());
+        assert!(from_request(&json!({"reasoning_effort": "unknown"})).is_err());
         assert!(from_request(&json!({"reasoning_effort": 3})).is_err());
     }
 }

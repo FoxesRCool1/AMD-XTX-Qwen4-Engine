@@ -28,12 +28,14 @@ pub const READ_LANES: usize = 4;
 pub enum Error {
     Io(std::io::Error),
     Format(String),
+    File(PathBuf, Box<Error>),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(e) => write!(f, "io: {e}"),
             Error::Format(s) => write!(f, "gguf: {s}"),
+            Error::File(path, e) => write!(f, "cannot open {}: {e}", path.display()),
         }
     }
 }
@@ -222,7 +224,12 @@ impl<'a> Reader<'a> {
 
 impl GgufFile {
     pub fn open(path: impl AsRef<Path>, shard: usize) -> Result<GgufFile> {
-        let path = path.as_ref().to_path_buf();
+        let path = path.as_ref();
+        Self::read(path.to_path_buf(), shard)
+            .map_err(|e| Error::File(path.to_path_buf(), Box::new(e)))
+    }
+
+    fn read(path: PathBuf, shard: usize) -> Result<GgufFile> {
         let file = File::open(&path)?;
         // SAFETY: the model files are read-only inputs that are not modified while mapped.
         let mmap = unsafe { Mmap::map(&file)? };
@@ -232,7 +239,7 @@ impl GgufFile {
         }
         let mut r = Reader { b: &mmap, p: 0 };
         if r.take(4)? != b"GGUF" {
-            return bad(format!("{}: not a GGUF file", path.display()));
+            return bad("not a GGUF file");
         }
         let version = r.u32()?;
         if version != 3 {

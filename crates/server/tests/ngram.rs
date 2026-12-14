@@ -93,6 +93,11 @@ fn selected_table_is_reported_without_disclosing_paths_or_changing_profile() {
     symlink(&shard_paths(&first)[1], &table).unwrap();
     let stock = config(&mut dir.server());
     assert_eq!(stock["ngram"]["source"], "bundled");
+    assert_eq!(stock["kv"], "q8_0");
+    assert_eq!(stock["prefill_format"], "f16");
+    let large = config(dir.server().args(["--ctx", "262144", "--device", "absent"]));
+    assert_eq!(large["kv"], "q8_0");
+    assert_eq!(large["prefill_format"], "f16");
     let mut selected = config(dir.server().env("AMD_ENGINE_NGRAM", &table));
     assert_eq!(selected["ngram"]["source"], "replacement");
     assert!(!selected["ngram"].to_string().contains("secret-table"));

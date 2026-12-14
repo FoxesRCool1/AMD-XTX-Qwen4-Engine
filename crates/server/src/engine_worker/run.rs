@@ -1,10 +1,7 @@
 //! One job on the engine thread: its generation (two of them when the thinking budget closes the
 //! think block), its stream, its statistics.
 
-use super::held::Held;
-use super::marks::header_marks;
-use super::request::gen_stats;
-use super::{Options, failure};
+use super::{Options, failure, held::Held, marks::header_marks, request::gen_stats};
 use crate::budget::Track;
 use crate::rounds::write_rounds;
 use crate::tower::{self, Rows, Tower};
@@ -77,6 +74,11 @@ pub(super) enum Start<'w> {
 }
 
 impl Start<'_> {
+    fn refused(sink: Box<dyn Sink>, reason: String) -> Self {
+        sink.finish(Err(Failure::Unavailable(reason)));
+        Self::Refused
+    }
+
     /// The job hasn't joined the running set yet, so answer it here before teardown.
     fn fatal(sink: Box<dyn Sink>, f: Failure) -> Self {
         sink.finish(Err(f.clone()));
@@ -142,13 +144,11 @@ impl<'w> Run<'w> {
             (_, true) => (Vec::new(), 0, 0.0),
             (Some(t), false) => match t.rows(shop.g, shop.dec, &req.images, req.cache_prompt) {
                 Ok(r) => r,
-                Err(e) => return Start::fatal(sink, Failure::Internal(e.to_string())),
+                Err(Failure::Unavailable(reason)) => return Start::refused(sink, reason),
+                Err(e) => return Start::fatal(sink, e),
             },
             (None, false) => {
-                sink.finish(Err(Failure::Unavailable(
-                    "the engine runs without a vision tower".into(),
-                )));
-                return Start::Refused;
+                return Start::refused(sink, "the engine runs without a vision tower".into());
             }
         };
         let params = SampleParams {

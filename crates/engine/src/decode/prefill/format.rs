@@ -1,4 +1,4 @@
-//! Chunk size and number format of the prefill, per process.
+//! Chunk size and number format of the prefill, per decoder thread.
 
 /// Hard limit on the configured prefill chunk size.
 pub const PF_MAX: u32 = if cfg!(feature = "kernel-tuning") {
@@ -7,8 +7,38 @@ pub const PF_MAX: u32 = if cfg!(feature = "kernel-tuning") {
     2048
 };
 
-// The layout, dispatches and prompt scheduler must agree for the entire process.
-pub(super) static CHUNK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+// A worker owns one decoder and its scratch for the lifetime of a load.
+// Other threads must never change the layout under a recorded dispatch.
+thread_local! {
+    static SERVING: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+static CONFIGURED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+
+pub(super) struct Load(std::marker::PhantomData<std::rc::Rc<()>>);
+impl Load {
+    pub(super) fn start(n: u32) -> Self {
+        assert!(
+            SERVING.get().is_none(),
+            "a server decoder is already active on this thread"
+        );
+        SERVING.set(Some(n));
+        Self(std::marker::PhantomData)
+    }
+}
+impl Drop for Load {
+    fn drop(&mut self) {
+        SERVING.set(None);
+    }
+}
+
+#[test]
+fn reload_can_shrink_and_grow() {
+    for n in [2048, 1024, 2048] {
+        let _load = Load::start(n);
+        assert_eq!(pf_max(), n);
+    }
+    assert_eq!(SERVING.get(), None);
+}
 
 pub(super) fn configured_chunk() -> Option<u32> {
     std::env::var("PF_MAX_TOK").ok().map(|v| {
@@ -23,7 +53,10 @@ pub(super) fn configured_chunk() -> Option<u32> {
 
 /// The server selects a chunk at load. Standalone library users keep the 1,024-token baseline.
 pub fn pf_max() -> u32 {
-    *CHUNK.get_or_init(|| configured_chunk().unwrap_or(1024))
+    SERVING
+        .get()
+        .or_else(|| *CONFIGURED.get_or_init(configured_chunk))
+        .unwrap_or(1024)
 }
 
 /// Number format of the prefill products (TODO F7).

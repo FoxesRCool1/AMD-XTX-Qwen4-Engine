@@ -29,8 +29,8 @@ layout(push_constant, scalar) uniform P {
 } p;
 void gate(F32Buf ba, uint col, uint j, out float beta, out float decay) {
     beta = 1.0 / (1.0 + exp(-ba.v[64u * col + j]));
-    float sx = ba.v[64u * col + 32u + j] + p.dt_bias.v[j];
-    float sp = sx > 20.0 ? sx : log(1.0 + exp(sx));
+    precise float sx = ba.v[64u * col + 32u + j] + p.dt_bias.v[j];
+    precise float sp = sx > 20.0 ? sx : log(1.0 + exp(sx));
     decay = exp(sp * p.a.v[j]);
 }
 void main() {

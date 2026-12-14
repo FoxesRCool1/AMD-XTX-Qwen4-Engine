@@ -86,12 +86,14 @@ impl Tower {
         dec: &mut Decoder,
         images: &[ImageInput],
         cache_prompt: bool,
-    ) -> gpu::Result<(Vec<Rows>, usize, f64)> {
+    ) -> Result<(Vec<Rows>, usize, f64), Failure> {
         let t = Instant::now();
         let (out, encoded) = cached_rows(&mut self.cache, images, cache_prompt, |im| {
-            dec.chunk_row_keep()?;
+            let px = im.px.get().map_err(Failure::Unavailable)?;
+            let fatal = |e: gpu::Error| Failure::Internal(e.to_string());
+            dec.chunk_row_keep().map_err(fatal)?;
             let work = dec.prefill_scratch().expect("prefill scratch");
-            Ok(self.vit.encode_in(g, &im.px, false, work)?.0)
+            Ok(self.vit.encode_in(g, &px, false, work).map_err(fatal)?.0)
         })?;
         Ok((out, encoded, t.elapsed().as_secs_f64()))
     }
@@ -105,8 +107,8 @@ fn cached_rows(
     shared: &mut Vec<(u64, Rows)>,
     images: &[ImageInput],
     cache_prompt: bool,
-    mut encode: impl FnMut(&ImageInput) -> gpu::Result<Vec<f32>>,
-) -> gpu::Result<(Vec<Rows>, usize)> {
+    mut encode: impl FnMut(&ImageInput) -> Result<Vec<f32>, Failure>,
+) -> Result<(Vec<Rows>, usize), Failure> {
     let mut out = Vec::with_capacity(images.len());
     let mut encoded = 0;
     // Cold requests neither consult nor populate the shared embedding cache.
@@ -137,7 +139,7 @@ pub fn cells<'a>(images: &'a [ImageInput], rows: &'a [Rows]) -> Vec<ImageCells<'
         .zip(rows)
         .map(|(im, r)| ImageCells {
             at: im.at,
-            grid: im.px.grid,
+            grid: im.px.grid(),
             id: im.id,
             rows: r,
         })
@@ -149,12 +151,12 @@ fn cold_request_keeps_image_embeddings_private() {
     let image = |id| ImageInput {
         at: 0,
         id,
-        px: vision::prep::Pixels {
+        px: crate::worker::ImagePixels::Ready(vision::prep::Pixels {
             w: 32,
             h: 32,
             grid: vision::Grid { nx: 1, ny: 1 },
             data: vec![],
-        },
+        }),
     };
     let mut shared = vec![(1, Arc::new(vec![42.]))];
     let (rows, encoded) = cached_rows(&mut shared, &[image(1), image(2), image(1)], false, |im| {

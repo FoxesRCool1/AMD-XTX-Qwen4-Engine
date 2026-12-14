@@ -1,14 +1,12 @@
 # Benchmark protocol (engine vs. llama.cpp baseline)
 
-Written 2026-12-04 from the baseline sweeps (`~/Tiel/bench-aggressive.sh`, `~/Tiel/bench_request.py`,
-`~/Tiel/sweeps/QWEN4-stage3-vk.rows`, results `~/Tiel/results-qwen4-20261204-134120.tsv`) so that engine numbers
-compare 1:1 with the baseline.
+Use the settings from the 2026-12-04 baseline sweep below to compare the two servers.
 
 ## What the baseline measured
 
 | Item | Value |
 |---|---|
-| Route | `qwen4-35b` in `~/.config/llm/llama-swap.yaml` (row P1 of `QWEN4-stage3-vk.rows`) |
+| Route | `qwen4-35b` served through llama-swap |
 | Server | llama.cpp a4e5552db, Vulkan0, `-fa on -c 131072 -np 1 -ctk q8_0 -ctv q8_0 -b 2048 -ub 512`, MTP `--spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-p-min 0 -ctkd q8_0 -ctvd q8_0 --spec-draft-n-ubatch 128`, `--load-mode mmap --lazy-mode on --moe-cache-mib 1024 -fitt 256` |
 | GPU clocks | `power_dpm_force_performance_level = high` (set by `amdgpu-perf-high.service`, which `llm up` starts and `llm down` stops) |
 | CPU | `energy_performance_preference = balance_performance` |
@@ -21,16 +19,14 @@ compare 1:1 with the baseline.
 ## Rules for engine numbers
 
 1. Card: VRAM holds only the desktop (check `/sys/class/drm/card1/device/mem_info_vram_used`); `llm down` first.
-2. Clocks pinned: `systemctl start amdgpu-perf-high.service` (the polkit rule `~/Tiel/50-amdgpu-perf.rules` allows it
-   without a password) and record `power_dpm_force_performance_level` with every result. Spike finding: at `auto`, Vulkan
+2. Clocks pinned: `systemctl start amdgpu-perf-high.service` and record `power_dpm_force_performance_level` with every result. Spike finding: at `auto`, Vulkan
    small-kernel decode is up to 40 % slower.
 3. Same context (131072), same KV precision class (q8_0 or a format that passes the KL gate), MTP depth as tuned.
 4. Same request shape as above, sent through the engine's OpenAI endpoint with `bench-endpoint` (since 2026-12-07,
    TODO B1: `cargo run -p benchrun --release --bin bench-endpoint -- --url URL --model amd-engine`; warm-up, prompts copy / long /
    reason, seeds 1–5, JSONL with the environment block; `--model qwen4-35b` for the baseline route; more workloads
    with `--prompts`: populated depth up to `long128k` and replayed Qwen Code requests, see `bench/workloads/README.md`,
-   TODO B3). Before that:
-   `BENCH_MODEL=amd-engine python3 ~/Tiel/bench_request.py PORT PROMPT 512 1.0 SEED`. The engine must report
+   TODO B3). The engine must report
    `timings.predicted_per_second`, `prompt_per_second`, `prompt_n`, `predicted_n`, `draft_n`, `draft_n_accepted`
    in the same JSON shape as llama-server.
 5. Warm-up request as above, then at least **5 reps per prompt** (seeds 1–5), report min / median / max and the
@@ -53,7 +49,7 @@ speed work compares against this run.
 
 Since 2026-12-07 (TODO M1) the run to compare against is `bench/results/B7-20261207-181856/`: build c119e61
 with Qwen's updated MTP block (shard 1 SHA-256 `9ac1d6d2…`). `B7-20261207-184119/` is the same build on the
-old block (`AMD_ENGINE_MODEL=~/Downloads/Qwen4-35B-A3B-mtp-20261204/…-00001-of-00002.gguf`), and
+old block (set `AMD_ENGINE_MODEL` to the 2026-12-04 first shard), and
 `B7-20261207-150000/` the original baseline on the old block. A run records its shard hashes in the
 environment line; check them before comparing.
 
@@ -108,8 +104,11 @@ requires zero cached tokens and the expected rendered count for each request in 
 
 For larger-chunk candidates, run the server with `PF_MAX_TOK=2048` and use the same `long` protocol
 and five seeds. The allocator checks the device budget at load. Compare against 1,024 on the same
-build to isolate chunk size from other changes. The default stays at 1,024. To test the candidate's
-MTP transition, run `prefill_mtp` with `PF_MTP_CHUNK=2048`, `PF_MTP_PROMPT=2176`, and `PF_MAX_TOK=2048`.
+build to isolate chunk size from other changes. The standalone library defaults to 1,024. The server
+selects 2,048 on an RX 7900 XTX with F16 prefill when the memory budget permits it, otherwise 1,024.
+Record the actual chunk from the server log and use the same setting for the
+[seven-set quality check](../tools/q91b/README.md). To test the MTP transition, run
+`prefill_mtp` with `PF_MTP_CHUNK=2048`, `PF_MTP_PROMPT=2176`, and `PF_MAX_TOK=2048`.
 `PF_MTP_BATCH=1` packs MTP inputs directly into GEMM tiles. This is the default above 1,024 tokens.
 Set it to `0` to use the original MTP input path for comparison.
 

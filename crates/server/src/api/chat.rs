@@ -27,6 +27,7 @@ impl Drop for ChatSink {
         // A dead worker drops its receiver (including queued jobs), and a
         // failed send returns the job. Neither path calls Sink::finish.
         if !self.finished {
+            self.app.stopped.store(true, Ordering::Release);
             self.app.metrics.complete(None, false);
         }
     }
@@ -123,6 +124,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
         s.commit();
     }
     // a streaming answer shows a tool call while it is written (a long `write_file`)
+    let tool_id = tools.as_ref().and_then(|_| app.tok.token_id("<tool_call>"));
     let mut text = TextStream::new(thinking, par.stops, tools).incremental(par.stream);
     if continues {
         text = text.continued();
@@ -151,6 +153,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
                 crate::budget::Budget {
                     n,
                     end_id,
+                    tool_id,
                     forced: app.tok.encode(&format!("\n{end}\n\n"), true),
                 }
             }),

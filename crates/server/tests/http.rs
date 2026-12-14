@@ -1,6 +1,8 @@
 //! The HTTP layer against a scripted worker (no GPU): request mapping, both answer shapes, stop
-//! strings, limits, errors, cancellation. Needs the model file for tokenizer and template; skipped
-//! without it.
+//! strings, limits, errors and cancellation. Transport tests use a byte vocabulary.
+//! Qwen template and vision tests also use the local model files when present.
+#[path = "http/fixture.rs"]
+mod fixture;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -89,9 +91,22 @@ fn rig_with(
     wait: Duration,
     vision: Option<server::api::VisionApi>,
 ) -> Option<Rig> {
-    let w = weights()?;
+    Some(scripted(&weights()?.model, ctx, reply, wait, vision))
+}
+
+fn transport(reply: &str) -> Rig {
+    scripted(fixture::model(), 4096, reply, Duration::from_secs(3), None)
+}
+
+fn scripted(
+    m: &model::gguf::Model,
+    ctx: usize,
+    reply: &str,
+    wait: Duration,
+    vision: Option<server::api::VisionApi>,
+) -> Rig {
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
-    let mut app = App::new(&w.model, ctx, tx, Arc::new(AtomicBool::new(false))).unwrap();
+    let mut app = App::new(m, ctx, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = wait;
     app.vision = vision;
     let app = Arc::new(app);
@@ -122,8 +137,12 @@ fn rig_with(
                 s.sampling.push(req.sampling);
                 s.cache_prompt.push(req.cache_prompt);
                 s.seeds.push(req.seed);
-                s.images
-                    .push(req.images.iter().map(|i| (i.at, i.px.grid, i.id)).collect());
+                s.images.push(
+                    req.images
+                        .iter()
+                        .map(|i| (i.at, i.px.grid(), i.id))
+                        .collect(),
+                );
                 let round = if s.round == 0 { 2 } else { s.round };
                 (
                     s.reply_ids
@@ -186,11 +205,11 @@ fn rig_with(
             }));
         }
     });
-    Some(Rig {
+    Rig {
         router: router(app.clone()),
         app,
         script,
-    })
+    }
 }
 
 async fn call(r: &Rig, method: &str, path: &str, body: Option<Value>) -> (StatusCode, String) {
@@ -506,9 +525,9 @@ async fn errors() {
     bad(json!({"messages": []})).await;
     bad(json!([1])).await;
     assert!(
-        bad(json!({"messages": user("hi"), "reasoning_effort": "medium"}))
+        bad(json!({"messages": user("hi"), "reasoning_effort": "unknown"}))
             .await
-            .contains("medium")
+            .contains("unknown")
     );
     bad(json!({"messages": user("hi"), "max_tokens": 0})).await;
     for key in ["max_tokens", "max_completion_tokens", "n_predict"] {
@@ -637,9 +656,7 @@ async fn small_routes() {
 
 #[tokio::test]
 async fn unload_route() {
-    let Some(r) = rig(4096, "ok") else {
-        return eprintln!("model absent, skipped");
-    };
+    let r = transport("ok");
     let (s, v) = call(&r, "POST", "/unload", None).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(
@@ -652,12 +669,30 @@ async fn unload_route() {
     assert_eq!(r.script.lock().unwrap().unloads, 1);
 }
 
+#[tokio::test]
+async fn stopped_engine_is_unavailable_even_when_unloaded() {
+    let r = transport("ok");
+    r.app.stopped.store(true, Ordering::Release);
+    for path in ["/health", "/"] {
+        let (s, body) = call(&r, "GET", path, None).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"status":"stopped", "loaded":false, "pending":0})
+        );
+    }
+    assert_eq!(
+        call(&r, "POST", "/unload", None).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(r.script.lock().unwrap().unloads, 0);
+}
+
 /// The HTTP success response must wait for the worker to release the model.
 #[tokio::test]
 async fn unload_waits_for_worker_and_reports_worker_loss() {
-    let Some(w) = weights() else { return };
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
-    let app = App::new(&w.model, 4096, tx, Arc::new(AtomicBool::new(true))).unwrap();
+    let app = App::new(fixture::model(), 4096, tx, Arc::new(AtomicBool::new(true))).unwrap();
     let service = router(Arc::new(app));
     let post = || {
         service
@@ -919,9 +954,20 @@ async fn qwen_code_requests() {
         assert_eq!(sc.max_tokens[0], 4096 - sc.prompts[0].len());
     }
 
+    // Both top-level and nested medium select the same template setting.
+    let (s, _) = chat(&r, json!({"messages": parts, "reasoning_effort": "medium"})).await;
+    assert_eq!(s, StatusCode::OK);
+    {
+        let sc = r.script.lock().unwrap();
+        let prompt = String::from_utf8(r.app.tok.decode(sc.prompts.last().unwrap())).unwrap();
+        assert!(
+            prompt.contains("Reasoning effort is set to high."),
+            "{prompt}"
+        );
+    }
     // with thinking the prompt is left alone, and the nested effort arrives in the template
     for (effort, text) in [("medium", "high"), ("low", "low")] {
-        let body = json!({"messages": parts, "tools": tools, "tool_choice": "required", "reasoning": {"effort": effort}});
+        let body = json!({"messages": parts, "tools": tools, "tool_choice": "auto", "reasoning": {"effort": effort}});
         let (s, _) = chat(&r, body).await;
         assert_eq!(s, StatusCode::OK);
         let sc = r.script.lock().unwrap();
@@ -932,7 +978,21 @@ async fn qwen_code_requests() {
             "{prompt}"
         );
     }
-    let body = json!({"messages": parts, "tools": tools, "reasoning_effort": "off",
+    for choice in [
+        json!("required"),
+        json!({"type":"function","function":{"name":"respond_in_schema"}}),
+    ] {
+        let body =
+            json!({"messages":parts,"tools":tools,"reasoning_effort":"high","tool_choice":choice});
+        assert_eq!(chat(&r, body).await.0, StatusCode::OK);
+        let sc = r.script.lock().unwrap();
+        let prompt = String::from_utf8(r.app.tok.decode(sc.prompts.last().unwrap())).unwrap();
+        assert!(
+            prompt.ends_with("<think></think><tool_call>\n<function=respond_in_schema>\n"),
+            "{prompt}"
+        );
+    }
+    let body = json!({"messages": parts, "tools": tools,
                       "tool_choice": {"type": "function", "function": {"name": "nope"}}});
     assert_eq!(chat(&r, body).await.0, StatusCode::BAD_REQUEST);
 }
@@ -1482,6 +1542,34 @@ fn image_part(uri: &str) -> Value {
 }
 
 #[tokio::test]
+async fn image_limit_resets_after_a_reply_and_preserves_history() {
+    let Some(r) = rig_vision(32768, "ok", (1024, 1024)) else {
+        return;
+    };
+    let image = image_part(&png_uri(32, 32, 1));
+    let full = json!({"role":"user", "content":vec![image.clone(); 16]});
+    let next = json!({"role":"user", "content":[image]});
+    let (s, v) = chat(&r, json!({"messages":[full, next]})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("per turn"));
+    let (s, v) = chat(
+        &r,
+        json!({"messages":[full, {"role":"assistant", "content":"ok"}, next]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["usage"]["prompt_tokens_details"]["image_tokens"],
+        17 * 1024
+    );
+    let script = r.script.lock().unwrap();
+    let images = &script.images[0];
+    assert_eq!(images.len(), 17);
+    assert!(images.windows(2).all(|pair| pair[0].0 + 1024 <= pair[1].0));
+    assert_eq!(images[0].2, images[16].2);
+}
+
+#[tokio::test]
 async fn image_rounding_and_strict_budget() {
     let one =
         |w, h| json!({"messages": [{"role": "user", "content": [image_part(&png_uri(w, h, 5))]}]});
@@ -1720,9 +1808,8 @@ async fn rejected_request_keeps_the_span_cache() {
 /// Holding the jobs without a worker makes queue saturation deterministic.
 #[tokio::test]
 async fn admission_survives_stream_headers_and_disconnect() {
-    let Some(w) = weights() else { return };
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
-    let mut app = App::new(&w.model, 4096, tx, Arc::new(AtomicBool::new(false))).unwrap();
+    let mut app = App::new(fixture::model(), 4096, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = Duration::ZERO;
     let service = router(Arc::new(app));
     let post = |path: &str| {
@@ -1739,11 +1826,17 @@ async fn admission_survives_stream_headers_and_disconnect() {
         assert_eq!(response.status(), StatusCode::OK);
         drop(response);
     }
-    for path in ["/v1/messages", "/chat/completions", "/tokenize", "/unload"] {
-        assert_eq!(
-            post(path).await.unwrap().status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
+    for path in ["/v1/messages", "/chat/completions", "/tokenize"] {
+        let r = post(path).await.unwrap();
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(r.headers()["retry-after"], "1");
+        if path == "/v1/messages" {
+            let b = r.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&b).unwrap()["type"],
+                "error"
+            );
+        }
     }
     let health = service
         .clone()
@@ -1769,9 +1862,8 @@ async fn admission_survives_stream_headers_and_disconnect() {
 /// Both a disconnected client and a client still reading SSE must stop counting as pending.
 #[tokio::test]
 async fn worker_loss_drains_pending_requests() {
-    let Some(w) = weights() else { return };
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
-    let mut app = App::new(&w.model, 4096, tx, Arc::new(AtomicBool::new(false))).unwrap();
+    let mut app = App::new(fixture::model(), 4096, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = Duration::ZERO;
     let app = Arc::new(app);
     let service = router(app.clone());
@@ -1816,6 +1908,11 @@ async fn worker_loss_drains_pending_requests() {
     );
     assert_eq!(app.metrics.pending.load(Ordering::Relaxed), 0);
     assert_eq!(app.metrics.failures.load(Ordering::Relaxed), 9);
+    let response = service
+        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 /// Filling one conversation must never spend another one's context allowance.
@@ -1939,4 +2036,62 @@ async fn literal_tags_in_generated_tokens() {
         assert_eq!(v["choices"][0]["message"]["content"], "ok");
         assert_eq!(v["choices"][0]["finish_reason"], "stop");
     }
+}
+
+#[tokio::test]
+async fn chat_without_weights() {
+    let r = transport("why</think>hello");
+    let (status, v) = chat(
+        &r,
+        json!({"messages":user("hi"),"reasoning_effort":"medium"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "hello");
+    let (status, b) = call(
+        &r,
+        "POST",
+        "/v1/chat/completions",
+        Some(json!({"messages":user("hi"),"stream":true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events(&b).last().unwrap(), "[DONE]");
+    for choice in [
+        json!("required"),
+        json!("typo"),
+        json!({"function":{"name":"missing"}}),
+    ] {
+        assert_eq!(
+            chat(&r, json!({"messages":user("hi"),"tool_choice":choice}))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+}
+
+#[tokio::test]
+async fn timed_out_unload_cancels_the_queued_command() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new(fixture::model(), 4096, tx, Arc::new(AtomicBool::new(true))).unwrap();
+    app.unload_timeout = Some(Duration::from_millis(5));
+    let service = router(Arc::new(app));
+    let post = || {
+        service
+            .clone()
+            .oneshot(Request::post("/unload").body(Body::empty()).unwrap())
+    };
+    assert_eq!(post().await.unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+    let queued = rx.try_recv().unwrap();
+    let Command::Unload { done, .. } = &queued else {
+        panic!()
+    };
+    assert!(done.is_closed());
+    assert_eq!(
+        post().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(queued);
+    assert_eq!(post().await.unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
 }

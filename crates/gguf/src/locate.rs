@@ -3,7 +3,8 @@
 //! them carries a path of the machine it was written on.
 //!
 //! Model: `AMD_ENGINE_MODEL` if set (and nothing else then), otherwise the first that exists of
-//! `./models/`, `$XDG_DATA_HOME/amd-engine/` (`~/.local/share/amd-engine/`) and `~/Downloads/`.
+//! `./models/`, the build checkout's `models/`, `$XDG_DATA_HOME/amd-engine/`
+//! (`~/.local/share/amd-engine/`) and `~/Downloads/`.
 //! Projector: `AMD_MMPROJ` if set, otherwise beside the model, then the same directories.
 //! DFlash2 drafter (optional): `AMD_DFLASH` if set, otherwise beside the model or in the same directories,
 //! directly or under `Qwen4-35B-A3B-dflash2-unsloth/`.
@@ -29,6 +30,15 @@ fn env_path(key: &str) -> Option<PathBuf> {
 fn data_dirs() -> Vec<PathBuf> {
     let home = env_path("HOME");
     let mut dirs = vec![PathBuf::from("models")];
+    // Cargo runs each test in its crate directory. Keep an explicit cwd-local
+    // model first, then try the same checkout fallback as the benchmark prompts.
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    if std::env::current_dir().as_deref().ok() != Some(checkout) {
+        dirs.push(checkout.join("models"));
+    }
     if let Some(share) =
         env_path("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")))
     {
@@ -193,6 +203,21 @@ pub fn prompt(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkout_models_are_visible_from_a_crate() {
+        let dirs = data_dirs();
+        assert_eq!(dirs[0], Path::new("models"));
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        assert!(
+            dirs.iter()
+                .any(|dir| std::path::absolute(dir).unwrap() == checkout.join("models"))
+        );
+    }
 
     #[test]
     fn tracked_prompts_are_found() {

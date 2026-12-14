@@ -20,8 +20,8 @@ layout(push_constant, scalar) uniform P {
 void main() {
     uint j = gl_WorkGroupID.y, h = j % 16u, lane = gl_SubgroupInvocationID;
     float beta = 1.0 / (1.0 + exp(-p.ba.v[j]));
-    float sx = p.ba.v[32u + j] + p.dt_bias.v[j];
-    float sp = sx > 20.0 ? sx : log(1.0 + exp(sx));
+    precise float sx = p.ba.v[32u + j] + p.dt_bias.v[j];
+    precise float sp = sx > 20.0 ? sx : log(1.0 + exp(sx));
     float decay = exp(sp * p.a.v[j]);
     vec4 q = p.qkv.v[h * 32u + lane];
     vec4 k = p.qkv.v[512u + h * 32u + lane];

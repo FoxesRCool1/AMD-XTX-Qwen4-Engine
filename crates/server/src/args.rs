@@ -14,7 +14,7 @@ amd-engine-server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an O
 
 Model and endpoint
   --model FILE         first shard of the model (…-00001-of-00002.gguf; the second lies beside it).
-                       Default: AMD_ENGINE_MODEL, else that file in ./models/,
+                       Default: AMD_ENGINE_MODEL, else ./models/, the checkout's models/,
                        ~/.local/share/amd-engine/ or ~/Downloads/
   --ngram FILE         replace the host table (IQ4_NL or experimental BF16). Requires both base shards.
   --hash-weights       compute SHA-256 of the selected weights at startup for benchmarks
@@ -47,7 +47,8 @@ Model and endpoint
                        planes, 1 to 1024 GiB. By default only heap headroom limits these buffers.
                        Model pages, token IDs and other process memory are separate.
   --preload            load the model into VRAM at start instead of with the first chat request
-  --idle-unload SEC    free the card after SEC seconds without a request
+  --idle-unload SEC    free the card after SEC seconds without a request (0 disables)
+  --unload-timeout SEC maximum wait for POST /unload (0 or omitted waits indefinitely)
   --alias NAME         the model name in responses (amd-engine)
 
 Sampling defaults, for requests that leave the field out (else the model card's values)
@@ -55,7 +56,7 @@ Sampling defaults, for requests that leave the field out (else the model card's 
 
 Requests (both off by default)
   --reasoning-budget N thinking budget of a request without \"thinking_budget_tokens\": N tokens, and at
-                       most three quarters of its max_tokens, so that an answer has room
+                       most three quarters of max_tokens. 0 closes thinking immediately, -1 disables the cap
   --no-tools-note      a request without tools and without a system message gets one that says it has
                        no tools (else the model now and then makes up tool calls as text)
 
@@ -88,7 +89,7 @@ The model is opened at start and loaded into VRAM by the first chat request (--p
 ";
 
 /// Options that take a value.
-const VALUES: [&str; 31] = [
+const VALUES: [&str; 32] = [
     "--ngram",
     "--park",
     "--park-budget",
@@ -107,6 +108,7 @@ const VALUES: [&str; 31] = [
     "--call-margins",
     "--shortlist",
     "--idle-unload",
+    "--unload-timeout",
     "--round-log",
     "--suffix",
     "--prefill",
@@ -162,18 +164,18 @@ pub enum Early {
 
 /// Checks that every argument is known and every option has its value.
 pub fn check(a: &[String]) -> Result<Early, String> {
-    let mut ngram = false;
+    let mut seen = std::collections::HashSet::new();
     for (k, value) in options(a) {
+        if !seen.insert(k) {
+            return Err(format!("duplicate {k}"));
+        }
         if k == "--help" || k == "-h" {
             return Ok(Early::Help);
         } else if k == "--version" {
             return Ok(Early::Version);
         } else if VALUES.contains(&k) {
-            if value.is_none() || (k == "--ngram" && value.is_some_and(|v| v.starts_with("--"))) {
+            if value.is_none_or(|v| v.starts_with("--") || v == "-h") {
                 return Err(format!("{k} needs a value"));
-            }
-            if k == "--ngram" && std::mem::replace(&mut ngram, true) {
-                return Err("duplicate --ngram".into());
             }
         } else if k == "--list-devices" {
             if options(a).any(|(key, _)| key == "--print-config") {
@@ -185,6 +187,36 @@ pub fn check(a: &[String]) -> Result<Early, String> {
         }
     }
     Ok(Early::Serve)
+}
+
+pub fn wait_seconds(
+    key: &str,
+    value: Option<String>,
+) -> Result<Option<std::time::Duration>, String> {
+    let n: u32 = value
+        .as_deref()
+        .unwrap_or("0")
+        .parse()
+        .map_err(|_| format!("{key}: seconds"))?;
+    Ok((n > 0).then(|| std::time::Duration::from_secs(u64::from(n))))
+}
+
+pub fn budget(value: Option<String>) -> Result<Option<usize>, String> {
+    match value.as_deref() {
+        None | Some("-1") => Ok(None),
+        Some(n) => n
+            .parse()
+            .map(Some)
+            .map_err(|_| "--reasoning-budget: -1 or a nonnegative token count".into()),
+    }
+}
+
+pub fn address(host: &str, port: &str) -> String {
+    if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        format!("[{ip}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 /// `PF_MAX_TOK` as the engine will read it, checked here so that a wrong value is a message at
@@ -289,6 +321,18 @@ mod tests {
 
     #[test]
     fn known_and_unknown() {
+        for bad in [
+            "--alias --preload",
+            "--port 1 --port 2",
+            "--preload --preload",
+        ] {
+            assert!(check(&args(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(address("::1", "8090"), "[::1]:8090");
+        assert_eq!(budget(Some("-1".into())), Ok(None));
+        assert_eq!(budget(Some("0".into())), Ok(Some(0)));
+        assert!(budget(Some("-2".into())).is_err());
+        assert_eq!(wait_seconds("--idle-unload", Some("0".into())), Ok(None));
         assert_eq!(check(&args("--ctx 65536 --no-suffix")), Ok(Early::Serve));
         assert_eq!(check(&args("--port 1 --help")), Ok(Early::Help));
         assert_eq!(check(&args("--version")), Ok(Early::Version));

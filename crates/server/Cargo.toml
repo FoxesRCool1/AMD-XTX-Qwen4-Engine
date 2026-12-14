@@ -1,5 +1,6 @@
 [package]
 name = "server"
+build = "../build-version.rs"
 description = "OpenAI-compatible HTTP server with one or two resident conversations"
 edition.workspace = true
 version.workspace = true

@@ -69,6 +69,17 @@ class ProjectorMode(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 gate["read"](self.fixture("wrong", False, **{field: 131072}))
 
+    def test_legacy_host_cache_metadata(self):
+        for hot, size in [(262144, 0), (131072, 2992 << 20)]:
+            config = dict(kv="q8_0", kv_hot=hot)
+            old = self.fixture("old", False, **config)
+            new = self.fixture("new", False, **config, host_cache_budget_bytes=None,
+                               resident_host_kv_bytes=size)
+            gate["matched"](*gate["read"](old), *gate["read"](new))
+            wrong = self.fixture("wrong", False, **config, resident_host_kv_bytes=size + 1)
+            with self.assertRaises(ValueError):
+                gate["matched"](*gate["read"](old), *gate["read"](wrong))
+
     def test_require_matched_projectors_and_text(self):
         text = self.fixture("text", False)
         tower = self.fixture("tower")

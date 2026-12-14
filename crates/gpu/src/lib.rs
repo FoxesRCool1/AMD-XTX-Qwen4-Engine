@@ -30,7 +30,7 @@ mod pick;
 pub use error::{Error, Result, lost};
 use error::{FAULT_EXT, VkCtx, check_lost, vk_error};
 pub use memory::*;
-pub use pick::{DeviceInfo, devices, select_device};
+pub use pick::{DeviceInfo, devices, select_device, validate_device};
 mod exec;
 mod staging;
 pub use staging::*;
@@ -164,10 +164,20 @@ impl Gpu {
                 )
                 .ctx("vkCreateInstance")?;
             let pdev = pick::choose(&instance)?;
-            let props = instance.get_physical_device_properties(pdev);
+            let mut driver = vk::PhysicalDeviceDriverProperties::default();
+            let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+            instance.get_physical_device_properties2(pdev, &mut properties);
+            let props = properties.properties;
             let name = CStr::from_ptr(props.device_name.as_ptr())
                 .to_string_lossy()
                 .into_owned();
+            eprintln!(
+                "amd-engine: {name}, {} {} (driver {:#x}), glslang {}",
+                CStr::from_ptr(driver.driver_name.as_ptr()).to_string_lossy(),
+                CStr::from_ptr(driver.driver_info.as_ptr()).to_string_lossy(),
+                props.driver_version,
+                env!("GLSLANG_VERSION"),
+            );
             let qf = instance.get_physical_device_queue_family_properties(pdev);
             let queue_family = qf
                 .iter()

@@ -6,8 +6,20 @@ fn budget(n: usize) -> Budget {
     Budget {
         n,
         end_id: END,
+        tool_id: None,
         forced: vec![1, END, 2],
     }
+}
+
+#[test]
+fn tool_call_takes_over_before_the_budget_expires() {
+    let mut t = Track::new(Budget {
+        tool_id: Some(10),
+        ..budget(2)
+    });
+    assert_eq!(t.step(&[6, 10, 7]), (3, false));
+    assert_eq!(t.step(&[7, 8]), (2, false));
+    assert!(!t.spent);
 }
 
 #[test]

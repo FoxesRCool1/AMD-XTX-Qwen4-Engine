@@ -268,6 +268,38 @@ fn mv_unrolled_slots() {
     g.run(&rec.finish().unwrap()).unwrap();
     g.download(&ar.buffer, y - base, &mut out).unwrap();
     assert_eq!(out, as_bytes(&want));
+    // Exercise rounding as well as addressing. Compare with the real single-column
+    // reduction on this driver, including both slots and the padding between them.
+    for (i, v) in xs.iter_mut().enumerate() {
+        *v = ((i * 137 % 1009) as f32 - 504.0) / 37.0;
+    }
+    st.upload(&g, &ar.buffer, x - base, as_bytes(&xs)).unwrap();
+    st.flush(&g).unwrap();
+    let mut read = |columns| {
+        let mut rec = g.record(false).unwrap();
+        rec.fill(&ar.buffer, y - base, out.len() as u64, 0);
+        rec.barrier();
+        for c in 0..bt.cols / columns {
+            mv.record_batch(
+                &mut rec,
+                ty,
+                w,
+                K.into(),
+                ROWS,
+                x + 4 * u64::from(c * bt.x_col),
+                y + 4 * u64::from(c * bt.y_col),
+                &Batch {
+                    cols: columns,
+                    ..bt
+                },
+            );
+        }
+        rec.barrier_host();
+        g.run(&rec.finish().unwrap()).unwrap();
+        g.download(&ar.buffer, y - base, &mut out).unwrap();
+        out.clone()
+    };
+    assert_eq!(read(bt.cols), read(1));
     st.destroy(&g);
     mv.destroy(&g);
     g.free(ar.buffer);

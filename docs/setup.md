@@ -41,7 +41,11 @@ Compare both hashes with the table. The image projector is optional.
 | `Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf` | 11,520,258,240 | `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` |
 | `Qwen4-35B-A3B-mmproj-BF16.gguf` (only for image input) | 902,822,144 | `db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e` |
 
-The engine searches `./models/`, `$XDG_DATA_HOME/amd-engine/` (usually `~/.local/share/amd-engine/`)
+For vision, download the optional [BF16 projector](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-BF16.gguf?download=true).
+Save it as `models/Qwen4-35B-A3B-mmproj-BF16.gguf` and pass that path to `--mmproj`.
+
+The engine searches `./models/`, the build checkout's `models/` directory,
+`$XDG_DATA_HOME/amd-engine/` (usually `~/.local/share/amd-engine/`)
 and `~/Downloads/`. Use `--model FILE` or `AMD_ENGINE_MODEL=FILE` to specify another path. The second shard is found beside
 the first.
 
@@ -103,7 +107,9 @@ alongside a desktop session. A reset closes your compositor and everything in it
    ```
 4. Optional: let the server lock its lookup table in RAM (`ulimit -l unlimited`, or
    `LimitMEMLOCK=infinity` in a systemd unit). Without it the server prints "n-gram table not
-   locked" and still works. The table takes about 11 GB of RAM while the model is loaded.
+   locked" and still works. The bundled table takes about 11 GB of RAM while the model is loaded.
+   The server skips locking when Linux reports less than the mapped shard size plus 1 GiB available.
+   A BF16 table needs about 38 GiB for the table alone.
 
    In a `systemctl --user` unit that line alone does nothing, because your user's own limit (often
    8 MB) caps it. Raise that too, then log in again:
@@ -118,6 +124,7 @@ alongside a desktop session. A reset closes your compositor and everything in it
 | Message | Meaning |
 | --- | --- |
 | `model not found (tried …)` | none of the listed paths holds the first shard: `--model FILE` |
+| `cannot open …-00002-of-00002.gguf` | Check the second shard's filename, byte count and hash against the download table. Keep it beside the first shard. |
 | `not the Unsloth UD-IQ4_XS quantisation …` | another quant of the model; only UD-IQ4_XS runs |
 | `architecture …, expected qwen4exp` / `unsupported model: …` | another model |
 | `no RDNA3 Radeon card on the RADV driver … found …` | the card is not an RX 7000 on Mesa's RADV; the message lists what the Vulkan loader offers |

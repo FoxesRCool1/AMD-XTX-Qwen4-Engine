@@ -195,8 +195,9 @@ the same machine.
 
 - Decode: 305 / 297 / 300 tok/s on three prompts, warm.
 - Prefill, cold, with 2,048-token chunks (`PF_MAX_TOK=2048`, as the Qwen Code route runs it): 5,240 tok/s
-  on a 1.3K prompt and 5,242 on 20K (medians of 20 seeds), 5,024–5,031 on 128K. The default 1,024-token
-  chunks are somewhat slower. With `--prefill split`, the more exact form, it was 2,500–2,750 (measured
+  on a 1.3K prompt and 5,242 on 20K (medians of 20 seeds), 5,024–5,031 on 128K. The RX 7900 XTX
+  uses 2,048 by default when F16 prefill fits, falling back to 1,024 otherwise. With
+  `--prefill split`, the more exact form, it was 2,500–2,750 (measured
   before the latest prefill kernels).
 
 ### Full context

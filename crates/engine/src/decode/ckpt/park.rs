@@ -16,6 +16,18 @@ impl<'g> Decoder<'g> {
         )
     }
 
+    // A tiered decoder retains one returned payload. Keep both plane offsets
+    // fixed as a conversation grows within a 1024-token allocation. Charge the
+    // whole allocation to both budgets but transfer only the live ranges.
+    fn capacity(&self, len: u32) -> (u64, u64) {
+        let n = if self.kv_hot < self.ctx && len <= self.kv_hot {
+            len.next_multiple_of(1024).min(self.kv_hot)
+        } else {
+            len
+        };
+        self.parked_cache_layout(n)
+    }
+
     /// Whether [`Decoder::park`] hands the host blocks over at this length instead of copying the
     /// cells: a tiered cache and a sequence longer than its ring (TODO T5).
     pub fn parks_handed(&self, len: u32) -> bool {
@@ -24,7 +36,7 @@ impl<'g> Decoder<'g> {
 
     /// Payload without checkpoints or handed-over planes.
     pub(crate) fn park_payload(&self, len: u32) -> u64 {
-        let (cells, pooled) = self.parked_cache_layout(len);
+        let (cells, pooled) = self.capacity(len);
         let cells = if self.parks_handed(len) { 0 } else { cells };
         (2 * cells + pooled) * self.caches.len() as u64
     }
@@ -69,7 +81,12 @@ impl<'g> Decoder<'g> {
         let fresh = handed && donor.is_none() && self.host_spare.is_empty();
         let n = self.caches.len();
         let (cells, pooled) = self.parked_cache_layout(len);
-        let size = if handed { pooled } else { 2 * cells + pooled };
+        let (stride, pool_capacity) = self.capacity(len);
+        let size = if handed {
+            pooled
+        } else {
+            2 * stride + pool_capacity
+        };
         let block = if fresh {
             AttnCache::host_bytes(self.ctx, self.kv_q8)
         } else {
@@ -77,7 +94,6 @@ impl<'g> Decoder<'g> {
         };
         let using_spare = handed && donor.is_none() && !fresh;
         // A returned payload can be reused without allocating another set.
-        // Exact sizes keep the shelf's byte accounting and V stride unchanged.
         if handed || self.packed_spare.first().is_some_and(|b| b.size != size) {
             self.release_packed();
         }
@@ -87,6 +103,7 @@ impl<'g> Decoder<'g> {
             self.packed_spare = kv;
             return Err(e);
         }
+        self.packed_prefix = self.packed_prefix.min(len);
         debug_assert!(
             self.packed_prefix == 0 || (kv.len() == n && self.packed_prefix <= len && !handed)
         );
@@ -121,16 +138,16 @@ impl<'g> Decoder<'g> {
                     }
                     if via_host {
                         r.copy(&self.hosts[i], c.hk(), dst, 0, cells);
-                        r.copy(&self.hosts[i], c.hv(), dst, cells, cells);
+                        r.copy(&self.hosts[i], c.hv(), dst, stride, cells);
                     } else if unchanged < len {
                         // The returned buffer already has the unchanged prefix
                         // at the same offsets. Refresh pooled keys in full,
                         // including the block straddling a partial rewrite.
                         let skip = u64::from(unchanged) * AttnCache::cell_bytes(self.kv_q8);
                         r.copy(src, c.k() + skip, dst, skip, cells - skip);
-                        r.copy(src, c.v() + skip, dst, cells + skip, cells - skip);
+                        r.copy(src, c.v() + skip, dst, stride + skip, cells - skip);
                     }
-                    r.copy(src, c.pooled(), dst, 2 * cells, pooled);
+                    r.copy(src, c.pooled(), dst, 2 * stride, pooled);
                 }
             })
         })();
@@ -221,7 +238,7 @@ impl<'g> Decoder<'g> {
     /// the cells directly instead of copying through a second host buffer.
     fn restore_packed(&mut self, p: &Parked, len: u32) -> Result<()> {
         let c = self.cache_layout();
-        let (stride, full_pooled) = self.parked_cache_layout(p.len);
+        let (stride, full_pooled) = self.capacity(p.len);
         let (cells, pooled) = self.parked_cache_layout(len);
         assert!(len <= self.kv_hot);
         assert_eq!(

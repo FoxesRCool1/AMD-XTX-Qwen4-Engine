@@ -21,6 +21,7 @@ layout(push_constant, scalar) uniform P {
     float scale;
     uint stride;    // blocks between the columns' score arrays
 } p;
+#include "ordered_sum.glsl"
 void main() {
     uint pos = p.step.v[0];
     uint nvmax = (pos + COLS) / 4u;   // nv of the last column
@@ -49,7 +50,7 @@ void main() {
                 float s = 0.0;
                 [[unroll]] for (uint hh = 0u; hh < 4u; hh++) {
                     float d = subgroupAdd(dot(kv, q[c * 4u + hh]));
-                    s += max(d, 0.0);
+                    s = ordered_sum(s, max(d, 0.0));
                 }
                 s *= p.scale;
                 if (l == 0u && b < (pos + c + 1u) / 4u) p.score.v[c * p.stride + b] = s > 0.0 ? s : 0.0;

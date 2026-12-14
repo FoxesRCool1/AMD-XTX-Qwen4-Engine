@@ -2,6 +2,15 @@
 use std::{env, fmt::Write, fs, path::PathBuf, process::Command};
 
 fn main() {
+    let compiler = Command::new("glslangValidator")
+        .arg("--version")
+        .output()
+        .expect("glslangValidator not found");
+    let version = String::from_utf8_lossy(&compiler.stdout);
+    println!(
+        "cargo:rustc-env=GLSLANG_VERSION={}",
+        version.lines().next().unwrap_or("unknown")
+    );
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../kernels");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed={}", root.display());

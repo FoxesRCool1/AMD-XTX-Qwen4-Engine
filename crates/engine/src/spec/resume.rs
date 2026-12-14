@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// Without conversation IDs only infer a rewrite when recent history survives
+/// beyond the first edit. Skip generic final template tokens. A shared system
+/// header alone, or a wholly replaced history, cannot distinguish two branches.
+fn rewritten(old: &[u32], prompt: &[u32], same: usize) -> bool {
+    const SPAN: usize = 128;
+    let Some(end) = old.len().checked_sub(32) else {
+        return false;
+    };
+    if end < same + SPAN {
+        return false;
+    }
+    let anchor = &old[end - SPAN..end];
+    if anchor.iter().all(|&t| t == anchor[0]) {
+        return false;
+    }
+    prompt[same..].windows(SPAN).any(|w| w == anchor)
+}
+
 /// Brings the decoder to the longest prefix of `prompt` whose state is still at hand — the live
 /// sequence, one of its checkpoints, or a parked sequence (which is brought back, or whose prefix
 /// is copied back when the request branches off it early) — and parks the live
@@ -64,7 +82,13 @@ pub(super) fn resume(
     let t_swap = Instant::now();
     let leaves = sess.fed > 0 && same + 1 < sess.np && sess.fed >= r_live + SWAP_MIN;
     let other = best.is_some() || fork.is_some();
-    if leaves || other {
+    let rewrite = leaves
+        && !other
+        && park > 0
+        && sess.shelf.len() >= park
+        && sess.spec == spec
+        && rewritten(&sess.seq[..sess.np.min(sess.fed)], prompt, same);
+    if other || (leaves && !rewrite) {
         let keep = best.map(|(_, used)| used);
         sess.park_current(dec, st, park, keep, stays, Some(r_live))?;
     }
@@ -137,10 +161,13 @@ pub(super) fn resume(
         }
         r_live
     };
-    // one sequence too many: the least recently used goes (after the restore above, which may read it)
+    // one sequence too many: use the same policy (after the restore above, which may read it)
     while sess.shelf.len() > park {
         let i = (0..sess.shelf.len())
-            .min_by_key(|&i| sess.shelf[i].used)
+            .min_by_key(|&i| {
+                let s = &sess.shelf[i];
+                shelf::retention(s.seq.len() as u32, s.used, sess.clock)
+            })
             .unwrap();
         sess.evict(dec, st, i, "shelf_count");
     }
@@ -186,4 +213,20 @@ pub(super) fn begin(
     }
     st.pre_short_s = t.elapsed().as_secs_f64();
     Ok(start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn full_shelf_preserves_other_conversations_on_history_rewrite() {
+        let live: Vec<_> = (0..8000).collect();
+        let mut next = live.clone();
+        next.drain(1200..3200);
+        next.extend(9000..9100);
+        assert!(rewritten(&live, &next, common(&live, &next)));
+        next[1200..].fill(42);
+        assert!(!rewritten(&live, &next, common(&live, &next)));
+        assert!(!rewritten(&live, &live[..5000], 5000));
+    }
 }

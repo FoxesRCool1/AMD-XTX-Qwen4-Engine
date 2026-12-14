@@ -3,6 +3,32 @@ use super::*;
 const B: u64 = Config::PARK_BUDGET;
 
 #[test]
+fn long_main_survives_four_short_branches() {
+    // At each switch park the departing live sequence. The fourth child
+    // displaces the first child, and returning to main needs no further eviction.
+    let mut shelf = Vec::new();
+    for used in 1..=4 {
+        for i in victims(&shelf, 3, B, 1 << 30, None, false, false)
+            .unwrap()
+            .into_iter()
+            .rev()
+        {
+            shelf.remove(i);
+        }
+        shelf.push(Entry {
+            tokens: if used == 1 { 60000 } else { 3000 },
+            ..e(1, used, false)
+        });
+    }
+    assert_eq!(shelf.iter().map(|e| e.used).collect::<Vec<_>>(), [1, 3, 4]);
+    assert_eq!(
+        victims(&shelf, 3, B, 1 << 30, Some(1), false, false),
+        Some(vec![])
+    );
+    assert!(retention(60000, 1, 100) < retention(3000, 100, 100));
+}
+
+#[test]
 fn custom_limits() {
     let shelf = [e(1, 1, false), e(1, 2, false), e(1, 3, false)];
     assert_eq!(
@@ -19,6 +45,7 @@ fn custom_limits() {
 fn e(gib: u64, used: u64, handed: bool) -> Entry {
     Entry {
         bytes: gib << 30,
+        tokens: 1000,
         used,
         handed,
     }

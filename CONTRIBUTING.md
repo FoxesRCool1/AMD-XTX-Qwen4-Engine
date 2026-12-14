@@ -8,7 +8,8 @@ cards are useful, especially when testing experimental host expert placement.
 Please include:
 
 - the output of `amd-engine-server --list-devices` and `amd-engine info`,
-- kernel and Mesa version, and the distribution,
+- the commit from `amd-engine-server --version`, kernel and distribution,
+- the GPU load line with the Vulkan driver, Mesa and build-time glslang versions,
 - the command and the complete message; for a failed load, the VRAM in use before it
   (`cat /sys/class/drm/card*/device/mem_info_vram_used`),
 - after a GPU reset or hang: the amdgpu lines of `journalctl -k`. Do not repeat the run to see whether
@@ -16,6 +17,21 @@ Please include:
 
 For a benchmark result, attach the `bench/results/endpoint-*.jsonl` the runner wrote: its first line
 records the commit, the model files' hashes, the driver and the card's state.
+Review the file before sharing. Check labels, workload names and metadata from other servers.
+Older files can also include the hostname, full command line and local paths.
+
+## Checking speculative decoding
+
+For [issue #13](https://github.com/Maggus407/AMD-Engine/issues/13), the published fix
+uses the same single-column pipeline for unrolled products at all window widths.
+The cause on the reporting machine remains unconfirmed.
+
+With both model shards installed and the full 24 GB card free of other models, run
+`bash tools/check-spec.sh` from the checkout. Use `AMD_ENGINE_MODEL` and
+`AMD_ENGINE_DEVICE` to select the first shard and card. The command checks matrix
+products and expert routing, then compares 2,400 tokens of verification windows
+against individual steps, including rejected drafts. Expect zero differences.
+Report the first failing check and the environment above. Stop after a GPU reset.
 
 ## Changes
 

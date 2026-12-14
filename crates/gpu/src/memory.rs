@@ -1,6 +1,8 @@
 //! Heaps as buffers and bump arenas.
 
 use super::*;
+mod limits;
+pub use limits::available_ram;
 
 impl Gpu {
     fn memory_type(&self, heap: Heap) -> Result<u32> {
@@ -35,22 +37,23 @@ impl Gpu {
         // 1,627–1,663 MiB of which 502 visible; the window's own budget was size − 503 MiB). Our
         // device-heap memory cannot be placed in the window, so that part is not competing for it: give
         // it back. Keeps [`DEVICE_KEEP`] and the whole of the others' invisible use.
-        if heap == Heap::Device
-            && let Ok(bi) = self.heap_index(Heap::Bar)
-            && bi as usize != hi
-        {
-            let others_visible = heaps[bi as usize]
-                .size
-                .saturating_sub(b.heap_budget[bi as usize]);
-            budget = (budget + others_visible).min(size);
-            // radv's budget rises with the process's own usage: once VRAM is full, new device memory
-            // lands in GTT and radv still reports the same "free" (L6 probe, 2026-12-07: free stayed at
-            // 0.82–0.99 GiB while 0.9 GiB went to GTT). The kernel's counters do not move with our
-            // usage: cap the budget at our usage plus the invisible VRAM nobody holds. At load both
-            // agree (21.92 GiB free each with the desktop at 1.75 GiB, 0.69 of it visible).
-            if let Some(free) = self.vram_invisible_free() {
-                budget = budget.min(b.heap_usage[hi] + free);
+        let shared = self.heap_index(Heap::Bar).ok() == self.heap_index(Heap::Device).ok();
+        if heap == Heap::Device || (heap == Heap::Bar && shared) {
+            if !shared && let Ok(bi) = self.heap_index(Heap::Bar) {
+                let others_visible = heaps[bi as usize]
+                    .size
+                    .saturating_sub(b.heap_budget[bi as usize]);
+                budget = budget.saturating_add(others_visible).min(size);
             }
+            // RADV can keep reporting free space after allocations spill into GTT.
+            // Cap both views of a shared heap by total unused physical VRAM.
+            if let Some(free) = self.kernel_free(shared) {
+                budget = budget.min(b.heap_usage[hi].saturating_add(free));
+            }
+        } else if heap == Heap::Host
+            && let Some(free) = available_ram()
+        {
+            budget = budget.min(b.heap_usage[hi].saturating_add(free));
         }
         Ok(HeapBudget {
             size,
@@ -62,6 +65,10 @@ impl Gpu {
     /// Unused VRAM outside the host-visible window, from the kernel's counters (`mem_info_vram_*`
     /// in sysfs); `None` if they cannot be read.
     pub fn vram_invisible_free(&self) -> Option<u64> {
+        self.kernel_free(false)
+    }
+
+    fn kernel_free(&self, shared: bool) -> Option<u64> {
         let dir = self.sysfs.as_ref()?;
         let rd = |f: &str| -> Option<u64> {
             std::fs::read_to_string(dir.join(f))
@@ -72,9 +79,15 @@ impl Gpu {
         };
         let total = rd("mem_info_vram_total")?;
         let used = rd("mem_info_vram_used")?;
-        let vis_total = rd("mem_info_vis_vram_total")?;
-        let vis_used = rd("mem_info_vis_vram_used")?;
-        Some((total - vis_total).saturating_sub(used.saturating_sub(vis_used)))
+        let visible = if shared {
+            None
+        } else {
+            Some((
+                rd("mem_info_vis_vram_total")?,
+                rd("mem_info_vis_vram_used")?,
+            ))
+        };
+        Some(limits::free(total, used, visible))
     }
 
     /// Fails with [`Error::OutOfBudget`] unless `need + reserve` bytes are free in `heap`.
@@ -121,7 +134,9 @@ impl Gpu {
             size > 0 && size <= ARENA_MAX,
             "buffer size {size} out of range"
         );
-        if heap == Heap::Device {
+        if heap == Heap::Device
+            || (heap == Heap::Bar && self.heap_index(heap)? == self.heap_index(Heap::Device)?)
+        {
             self.check_budget(heap, size, DEVICE_KEEP)?;
         }
         unsafe {
@@ -129,6 +144,7 @@ impl Gpu {
                 | vk::BufferUsageFlags::TRANSFER_SRC
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+            let mt = self.memory_type(heap)?;
             let buf = self
                 .device
                 .create_buffer(
@@ -137,7 +153,6 @@ impl Gpu {
                 )
                 .ctx("vkCreateBuffer")?;
             let req = self.device.get_buffer_memory_requirements(buf);
-            let mt = self.memory_type(heap)?;
             assert!(req.memory_type_bits & (1 << mt) != 0);
             let mut flags = vk::MemoryAllocateFlagsInfo::default()
                 .flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
@@ -156,15 +171,27 @@ impl Gpu {
                     return Err(vk_error("vkAllocateMemory", e));
                 }
             };
-            self.device
+            let mapped = self
+                .device
                 .bind_buffer_memory(buf, mem, 0)
-                .ctx("vkBindBufferMemory")?;
-            let ptr = if heap.mapped() {
-                self.device
-                    .map_memory(mem, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
-                    .ctx("vkMapMemory")? as *mut u8
-            } else {
-                std::ptr::null_mut()
+                .ctx("vkBindBufferMemory")
+                .and_then(|_| {
+                    if heap.mapped() {
+                        self.device
+                            .map_memory(mem, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
+                            .map(|p| p.cast::<u8>())
+                            .ctx("vkMapMemory")
+                    } else {
+                        Ok(std::ptr::null_mut())
+                    }
+                });
+            let ptr = match mapped {
+                Ok(p) => p,
+                Err(e) => {
+                    self.device.destroy_buffer(buf, None);
+                    self.device.free_memory(mem, None);
+                    return Err(e);
+                }
             };
             let addr = self
                 .device

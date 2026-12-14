@@ -60,6 +60,9 @@ pub(super) fn serve_jobs(
         let running = runs.iter().flatten().next();
         // Keep an unload at the head of the queue until all runs have drained.
         // Leave it in `next` for the worker to acknowledge after teardown.
+        if matches!(next.as_ref(), Some(Command::Unload { done, .. }) if done.is_closed()) {
+            next.take();
+        }
         let ready = match next.as_ref() {
             Some(Command::Unload { .. }) if active == 0 => return Ok(()),
             Some(Command::Gen(job)) => {

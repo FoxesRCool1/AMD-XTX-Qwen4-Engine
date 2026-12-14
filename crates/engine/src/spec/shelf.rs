@@ -157,6 +157,7 @@ impl Candidate {
         Self {
             entry: Entry {
                 bytes,
+                tokens: slots.last().copied().unwrap_or_default(),
                 used,
                 handed,
             },
@@ -261,13 +262,23 @@ fn plan(
 /// A parked sequence as [`victims`] sees it.
 #[derive(Clone, Copy)]
 pub(super) struct Entry {
+    tokens: u32,
     pub(super) bytes: u64,
     pub(super) used: u64,
     pub(super) handed: bool,
 }
 
+/// Approximate replay work saved per intervening switch. Age eventually outweighs
+/// length. A tie goes to the older entry, as it does for equally long conversations.
+pub(super) fn retention(tokens: u32, used: u64, now: u64) -> (u64, u64) {
+    (
+        (u64::from(tokens) << 16) / (now.saturating_sub(used) + 1),
+        used,
+    )
+}
+
 /// The shelf entries (ascending indices) that go so that a sequence of `bytes` (handed over:
-/// `handed`) can be parked within `limit` sequences and the byte budget — the least recently used
+/// `handed`) can be parked within `limit` sequences and the byte budget — the least valuable
 /// first, never the one used at `keep` — or `None` if no choice of them makes room. `stays`: the
 /// kept sequence remains on the shelf (otherwise it is about to leave and does not count).
 pub(super) fn victims(
@@ -279,6 +290,7 @@ pub(super) fn victims(
     stays: bool,
     handed: bool,
 ) -> Option<Vec<usize>> {
+    let now = shelf.iter().map(|s| s.used).max().unwrap_or(0);
     let kept = shelf.iter().position(|s| Some(s.used) == keep);
     // a kept sequence that comes back whole leaves the shelf: its bytes are not beside the new one
     // (TODO MA5: counted, two conversations of 47K + 54K tokens passed the budget and one was lost)
@@ -307,7 +319,7 @@ pub(super) fn victims(
         }
         let i = left
             .filter(|&i| Some(i) != kept)
-            .min_by_key(|&i| shelf[i].used)?;
+            .min_by_key(|&i| retention(shelf[i].tokens, shelf[i].used, now))?;
         gone.push(i);
     }
     gone.sort_unstable();
