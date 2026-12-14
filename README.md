@@ -26,17 +26,36 @@ Medians, except for one cold 250K request. Cold timings use the default build. D
 
 ## Download
 
-1. Clone the engine and create the model directory.
+1. Clone the engine.
 
    ```sh
    git clone https://github.com/Maggus407/AMD-Engine.git
    cd AMD-Engine
-   mkdir -p models
    ```
 
-2. Download **both** Unsloth `UD-IQ4_XS` files into `models/` and keep their original names.
+2. Download **both** Unsloth `UD-IQ4_XS` files. Keep them together with their original filenames.
+   You can leave them in `~/Downloads/` or create a `models/` directory in the checkout.
+   **Already have both files?** You can skip the download and keep them where they are.
 
    [Part 1 · 20.5 GB][part1] · [Part 2 · 11.5 GB][part2] · [Terminal download and SHA-256 checks](docs/setup.md#get-the-model)
+
+### Where the engine looks
+
+The server and CLI use the first matching **Part 1** file in this order and look for **Part 2** beside it.
+
+1. `./models/` in the directory where you run the command
+2. `models/` in the checkout used to build the binary
+3. `$XDG_DATA_HOME/amd-engine/` (usually `~/.local/share/amd-engine/`)
+4. `~/Downloads/`
+
+For any other folder, or to choose between multiple copies, set `AMD_ENGINE_MODEL` to the **Part 1 file**
+before running the quick start. Replace `/path/to` with your directory.
+
+```sh
+export AMD_ENGINE_MODEL="/path/to/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+```
+
+For one command, `--model FILE` takes priority over `AMD_ENGINE_MODEL`. Either setting skips the automatic search.
 
 ## Quick start
 
