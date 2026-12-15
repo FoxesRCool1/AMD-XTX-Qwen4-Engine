@@ -1,9 +1,28 @@
-//! A fresh materialization, no bind of the original project, no host home,
+//! A verified read-only materialization, no bind of the original project, no host home,
 //! sockets, credentials, network or GPUs. Never retry outside the sandbox.
 use super::*;
+mod staging;
+pub(crate) use staging::Staging;
 use std::fs;
 use tokio::{io::AsyncReadExt, process::Command};
 use workspace::{Objects, Tree, fingerprint};
+
+// Mirror the host loader paths. /lib64 may be distinct from /lib,
+// a symlink into /usr, or absent on a 32-bit host.
+pub(crate) const SYSTEM: &[&str] = &[
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--ro-bind",
+    "/lib",
+    "/lib",
+    "--ro-bind-try",
+    "/lib64",
+    "/lib64",
+];
 
 pub fn argv(check: &str) -> Result<&'static [&'static str]> {
     Ok(match check {
@@ -13,17 +32,16 @@ pub fn argv(check: &str) -> Result<&'static [&'static str]> {
         _ => bail!("unknown check"),
     })
 }
-struct Guard(PathBuf, Option<i32>);
+struct Guard(Option<i32>);
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Some(pid) = self.1 {
+        if let Some(pid) = self.0 {
             // The child is group leader. Bubblewrap's PID namespace also tears
             // down processes that create their own process groups.
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
         }
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 async fn output(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Result<Vec<u8>> {
@@ -57,20 +75,17 @@ fn missing<'a>(log: &str, omitted: &'a [String]) -> Vec<&'a str> {
         .take(16)
         .collect()
 }
-pub async fn run(obj: &Objects, tree: &Tree, omitted: &[String], check: &str) -> Result<Value> {
+pub async fn run(
+    obj: &Objects,
+    tree: &Tree,
+    omitted: &[String],
+    check: &str,
+    staging: &mut Staging,
+) -> Result<Value> {
     let args = argv(check)?;
     let start = Instant::now();
-    let tmp = obj
-        .0
-        .join(format!("check-{}-{}", std::process::id(), stamp()));
-    fs::create_dir(&tmp)?;
-    let mut guard = Guard(tmp.clone(), None);
-    for (p, id) in tree {
-        ensure!(workspace::path_ok(p), "unsafe snapshot");
-        let dest = tmp.join(p);
-        fs::create_dir_all(dest.parent().unwrap())?;
-        fs::write(dest, obj.get(id)?)?;
-    }
+    let tmp = staging.prepare(obj, tree)?;
+    let mut guard = Guard(None);
     let mut cmd = Command::new("/usr/bin/prlimit");
     cmd.env_clear()
         .env("PATH", "/usr/bin")
@@ -86,18 +101,9 @@ pub async fn run(obj: &Objects, tree: &Tree, omitted: &[String], check: &str) ->
             "--unshare-user",
             "--disable-userns",
             "--die-with-parent",
-            "--ro-bind",
-            "/usr",
-            "/usr",
-            "--symlink",
-            "usr/bin",
-            "/bin",
-            "--symlink",
-            "usr/lib",
-            "/lib",
-            "--symlink",
-            "usr/lib",
-            "/lib64",
+        ])
+        .args(SYSTEM)
+        .args([
             "--dev",
             "/dev",
             "--proc",
@@ -119,7 +125,7 @@ pub async fn run(obj: &Objects, tree: &Tree, omitted: &[String], check: &str) ->
         .process_group(0)
         .kill_on_drop(true)
         .spawn()?;
-    guard.1 = child.id().map(|n| n as i32);
+    guard.0 = child.id().map(|n| n as i32);
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let (status, mut log, err) = tokio::time::timeout(Duration::from_secs(60), async {
@@ -131,7 +137,7 @@ pub async fn run(obj: &Objects, tree: &Tree, omitted: &[String], check: &str) ->
     })
     .await
     .context("check timeout")??;
-    guard.1 = None;
+    guard.0 = None;
     log.extend(err);
     let s = String::from_utf8_lossy(&log);
     let scope_seen = match check {

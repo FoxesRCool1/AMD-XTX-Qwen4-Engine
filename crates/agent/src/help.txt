@@ -8,6 +8,9 @@ amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
   --checkpoint (native main branch, local run/chat/resume)
   --attach FILE (repeatable) --reference --tool-overlap
   --stable-tool-results (omit tool timing from new model messages)
+  --repo-tools (local paged search, byte-limited reads and artifact ranges)
+  --close-turns (reserve the final request and up to 512 tokens for a blocked or budget report)
+  --edit-handles (isolated-edit only, write_file needs a complete read of an existing file)
   --shadow BUNDLE (blink feature) --draft-context --draft-prefill (native)
   run 'task'   apply relative/path    chat (one message per line, /quit exits)
   /status /btw QUESTION /check /context /compact /attach FILE /tree /diff [ID] /pick ID@TARGET
@@ -16,5 +19,21 @@ amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
   /merge NAME [INDEX | INDEX@ID [keep-both]]
   /pin TEXT /unpin TEXT /draft TEXT /submit /swarm [--feature] TASK /swarm2 [--feature] TASK
   gc [--keep N] [--apply] (CLI only, preview by default)
-  Use chat commands without the slash as subcommands, except draft and submit.
+  Chat options include --tui, --plain, --ascii, --events, --trust-project, --control-tools.
+  Use --json for one result per input or --events for ordered JSON lines.
+  /help /sessions [FILTER] /new [NAME] /rename TITLE /session NAME /clear /snapshot
+  /engine [capabilities|refresh|undo] /model /effort LEVEL /profile [NAME]
+  /engine [plan] effort=low context=64k output=4096 temperature=0.5
+  /engine confirm ID   /engine thinking=512 swarm=off
+  /context results   /context omit KEY   /attachments   /attach @PATH   /detach ID
+  /plan TASK   /review TASK   /undo [KEY]   /permissions   /sleep   /wake
+  /skills [SOURCE/NAME|off|auto]   /mcp   /mcp inspect NAME   /mcp start NAME ID
+  /mcp list SERVER [FILTER]   /mcp load|unload|deny SERVER TOOL
+  /mcp allow|session|project|call SERVER TOOL JSON   /mcp stop SERVER
+  TUI keys and commands
+  Ctrl+P actions   F2 sessions   F3 context   F4 swarm   F5 engine   F6 extensions   F7 telemetry
+  Ctrl+O tools   Ctrl+R history   Up/Down recall   Ctrl+E editor   Ctrl+J newline   Ctrl+Z undo typing
+  Esc back or stop   Ctrl+C interrupt   Ctrl+D exit with empty draft   Tab complete
+  Enter send or queue   Alt+Enter correct text only   /queue edit   /copy last answer
+  Use chat for session actions. See docs/cli-tui.md for scopes and limitations.
   Checks execute only with --check. Changes stay isolated until explicit apply.

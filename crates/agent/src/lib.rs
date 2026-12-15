@@ -11,17 +11,25 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod backend;
+mod chat;
+mod chat_actions;
 mod check;
 mod context;
+mod control;
 mod controls;
+mod events;
 mod experiments;
 mod history;
+mod mcp;
 mod media;
+mod replay;
 mod runtime;
 mod session;
+mod skills;
 pub mod storage;
 mod swarm;
 mod tools;
+mod ui;
 mod wire;
 mod workspace;
 fn hash(data: impl AsRef<[u8]>) -> String {
@@ -70,8 +78,10 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         per_call: 8192,
         stream: true,
         effort: None,
+        settings: Default::default(),
         seed: 11,
         stable_tool_results: false,
+        close_turns: false,
         diagnostics: false,
         reference: false,
         experiments: Default::default(),
@@ -81,6 +91,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
     let mut collect = false;
     let mut native = Vec::<String>::new();
     let mut json_mode = false;
+    let mut screen = ui::Flags::default();
     let mut offline = false;
     let mut replay = None;
     let mut task = vec![];
@@ -132,7 +143,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             "--seed" => opts.seed = val()?.parse()?,
             "--effort" => {
                 let e = val()?;
-                ensure!(matches!(e, "off" | "low" | "high" | "xhigh"), "bad effort");
+                control::effort(e)?;
                 opts.effort = Some(e.into());
             }
             "--task-pipe" => {
@@ -142,14 +153,26 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             }
             "--checkpoint" => opts.experiments.checkpoint = true,
             "--tool-overlap" => opts.experiments.overlap = true,
+            "--edit-handles" => opts.policy.edit_handles = true,
+            "--repo-tools" => opts.policy.repo_tools = true,
+            "--close-turns" => opts.close_turns = true,
             "--stable-tool-results" => opts.stable_tool_results = true,
             "--draft-context" => opts.experiments.draft_context = true,
             "--draft-prefill" => opts.experiments.draft_prefill = true,
             #[cfg(feature = "blink")]
             "--shadow" => opts.experiments.set_shadow(Path::new(val()?)),
+            "--trust-project" if command == "chat" => opts.policy.trust = true,
+            "--control-tools" if command == "chat" => opts.policy.control_tools = true,
             "--offline" => offline = true,
             "--diagnostics" => opts.diagnostics = true,
             "--spec" => native.extend([a.clone(), val()?.into()]),
+            "--tui" if command == "chat" => screen.tui = true,
+            "--plain" if command == "chat" => screen.plain = true,
+            "--ascii" => screen.ascii = true,
+            "--events" if command == "chat" => {
+                screen.events = true;
+                json_mode = true;
+            }
             "--json" => json_mode = true,
             "--non-stream" => opts.stream = false,
             "--reference" => opts.reference = true,
@@ -230,7 +253,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             (command == "btw" && !status_only).then(|| Duration::from_secs(opts.seconds)),
         )?)
     };
-    let mut backend = match if fast { "http" } else { kind } {
+    let backend = match if fast { "http" } else { kind } {
         #[cfg(feature = "native")]
         "native" => {
             let snapshot = if opts.experiments.checkpoint {
@@ -276,13 +299,30 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         ensure!(!opts.policy.remote, "task isolation");
         media::attach(&mut db, &mut s, path)?;
     }
-    let mut lines = experiments::Lines::new(
-        command == "chat" && opts.experiments.draft_prefill && backend.is_native(),
+    let interactive = screen.enabled(json_mode);
+    let lines = experiments::Lines::new(
+        !interactive && command == "chat" && opts.experiments.draft_prefill && backend.is_native(),
     )?;
-    let mut draft: Option<experiments::Draft> = None;
+    let mut chat = chat::Chat {
+        db,
+        s,
+        backend,
+        initial: opts.clone(),
+        opts,
+        root,
+        lines,
+        draft: None,
+        engine: Default::default(),
+        mcp: Default::default(),
+        skills: Default::default(),
+    };
+    if interactive {
+        return ui::run(chat, screen, session).await;
+    }
+    let mut seq = 0;
     loop {
         let line = if command == "chat" {
-            let Some(line) = lines.next().await? else {
+            let Some(line) = chat.lines.next().await? else {
                 break;
             };
             line
@@ -295,65 +335,20 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         if line.is_empty() {
             continue;
         }
-        let (cmd, arg) = line.split_once(' ').unwrap_or((&line, ""));
-        // An interactive session survives a failed line: report it and read the next one.
-        let outcome: Result<Value> = async {
-            let previous = draft.take();
-            opts.experiments.expected = None;
-            opts.experiments.prepared = None;
-            let mut submitted = String::new();
-            if cmd == "/submit" {
-                ensure!(arg.is_empty(), "use /draft to edit before /submit");
-                let value = previous.context("no draft")?;
-                if !value.ids.is_empty() {
-                    opts.experiments.expected = Some(value.ids);
-                }
-                opts.experiments.prepared = value.prepared;
-                submitted = value.text;
-            }
-            let mut job = Job {
-                opt: &opts,
-                db: &mut db,
-                s: &mut s,
-                backend: &mut backend,
-            };
-            Ok(match cmd {
-                "/draft" if command == "chat" => lines.draft(&mut job, arg, &mut draft).await?,
-                "/submit" => job.message(&submitted).await?,
-                "/status" => db.status(&s),
-                "/diff" => job.diff(arg)?,
-                "/pick" => job.pick(arg).await?,
-                "/correct" if command == "correct" => db.correct(arg)?,
-                "/cancel" => db.cancel()?,
-                "/apply" if command == "apply" => db.apply(&mut s, &root, arg)?,
-                "/gc" if command == "gc" => db.collect(keep, collect)?,
-                "/btw" => {
-                    tokio::time::timeout(Duration::from_secs(opts.seconds), job.side(arg)).await??
-                }
-                "/check" => job.check_with_cancel(None).await?,
-                "/swarm" | "/swarm2" => job.swarm(&root, arg, cmd == "/swarm2").await?,
-                "/attach" => media::attach(&mut db, &mut s, Path::new(arg))?,
-                "/compact" => job.compact().await?,
-                "/run" => job.message(arg).await?,
-                "/resume" if arg.trim().is_empty() => job.run(
-                    "Continue the unfinished task. Inspect current state before further changes.",
-                    false,
-                ).await?,
-                "/resume" => job.message(arg).await?,
-                _ if !line.starts_with('/') => job.message(&line).await?,
-                _ => job.history(cmd, arg)?,
-            })
+        if screen.events {
+            events::step(&mut chat, &line, &mut seq).await?;
+            continue;
         }
-        .await;
+        let outcome = chat.execute(command, &line, keep, collect).await;
         let data = match outcome {
             Ok(data) => data,
             Err(e) if command == "chat" => {
                 // What the store holds is what a restart would continue from.
-                s = db.load(db.head, false)?;
+                chat.recover()?;
                 if json_mode {
                     println!(
                         "{}",
-                        json!({"schema":1,"session":session,"branch":db.branch,"commit":db.head,"error":format!("{e:#}")})
+                        json!({"schema":1,"session":chat.db.session_name(),"branch":chat.db.branch,"commit":chat.db.head,"error":format!("{e:#}")})
                     );
                 } else {
                     eprintln!("amd-engine: {e:#}");
@@ -362,19 +357,28 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             }
             Err(e) => return Err(e),
         };
-        if opts.diagnostics {
-            controls::report(status_only || cmd == "/status", &data);
+        if chat.opts.diagnostics {
+            controls::report(status_only || line == "/status", &data);
         }
-        let row =
-            json!({"schema":1,"session":session,"branch":db.branch,"commit":db.head,"data":data});
+        let row = json!({"schema":1,"session":chat.db.session_name(),"branch":chat.db.branch,"commit":chat.db.head,"data":data});
         if json_mode {
             println!("{row}")
         } else {
             if let Some(text) = data["answer"].as_str() {
-                println!("{text}")
+                println!("{}", ui::clean(text))
+            }
+            if let Some(review) = data.get("control_review") {
+                println!("{}", serde_json::to_string_pretty(review)?);
+            }
+            if let Some(error) = data["control_review_error"].as_str() {
+                eprintln!("Settings review failed · {}", ui::clean(error));
             }
             if let Some(diff) = data["diff"].as_str() {
-                print!("{diff}");
+                if command != "diff" || std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                    print!("{}", ui::clean(diff));
+                } else {
+                    print!("{diff}");
+                }
                 if let Some(command) = data["pick"].as_str() {
                     println!("Check and import into this isolated branch with {command}");
                 }

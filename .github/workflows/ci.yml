@@ -57,6 +57,17 @@ jobs:
         run: |
           cargo build --release --locked -p cli -p server
           python3 -B tools/integrity/fast.py
+      - name: Agent controls, PTY and local MCP transports
+        run: |
+          python3 -B tools/cli/controls.py
+          python3 -B tools/cli/terminal.py
+          python3 -B tools/cli/dashboards.py
+          python3 -B tools/cli/interactive.py
+          if ! /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 -- /usr/bin/true; then
+            export CLI_HTTP_ONLY=1
+          fi
+          python3 -B tools/cli/regressions.py
+          python3 -B tools/cli/extensions.py
       - name: Multi-agent release checks (model-free)
         run: python3 -m unittest discover -s tools/multiagent
 

@@ -3,6 +3,8 @@
 Run **Qwen4-35B-A3B** on a single **Radeon RX 7900 XTX (24 GB)** with up to 262,144 tokens of context.
 The Rust server uses Vulkan on Linux and supports OpenAI and Anthropic chat APIs.
 
+Try the [opt-in agent terminal](docs/cli-tui.md) with a local replay or a running server. See the [CLI test report](docs/cli-tui-report.md) for measured limits. The [backend contract](docs/cli-backend-contract.md) and [integration checklist](docs/cli-integration-pending.md) describe the worker dependencies.
+
 ## Performance
 
 RX 7900 XTX · F16 prefill with 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)

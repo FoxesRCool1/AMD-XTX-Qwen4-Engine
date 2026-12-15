@@ -13,6 +13,7 @@ import h12_matrix as matrix
 import h12_recheck
 import quality as q
 from adapters.private import paired_stats
+from session_state import saved
 
 
 def percentiles(values):
@@ -65,10 +66,7 @@ def local_evidence(path):
                 "select kind,data from events where kind in ('tool_start','tool_end') order by seq"
             )
         )
-    obj = history.parent / "objects" / head
-    if q.checksum(obj) != head:
-        raise ValueError("state hash mismatch")
-    state = q.load(obj)
+    state = saved(history, head)
     if state["tree"]["solution.py"] != q.checksum(path / "solution.py"):
         raise ValueError("submission differs from main snapshot")
     current = [

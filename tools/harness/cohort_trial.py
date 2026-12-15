@@ -13,6 +13,7 @@ import h12_matrix as matrix
 import quality as q
 from census_history import database
 from cohort_tasks import SEED
+from session_state import saved
 
 FAILURE = (86, "Tool failed. Retry or use another operation.")
 KV_HOT = 65536
@@ -203,14 +204,25 @@ def extract(path, execute, gym):
             "select state from events order by seq desc limit 1"
         ).fetchone()[0]
     objects = dbpath.parent / "objects"
-    version = q.load(objects / head)["tree"]["solution.py"]
+    version = saved(dbpath, head)["tree"]["solution.py"]
     code = (objects / version).read_bytes()
     if q.sha(code) != version:
         raise ValueError("corrupt local submission")
     return code if len(code) <= 65536 else b""
 
 
-def trial(dest, binary, task, mode, limits, arm):
+def trial(
+    dest,
+    binary,
+    task,
+    mode,
+    limits,
+    arm,
+    *,
+    edit_handles=False,
+    close_turns=False,
+    repo_tools=False,
+):
     matrix.admission("http")
     dest.mkdir(parents=True)
     env = nullcontext(None)
@@ -222,7 +234,14 @@ def trial(dest, binary, task, mode, limits, arm):
         elif execute:
             execute("git init -q && touch solution.py && git add solution.py")
         start = time.monotonic()
-        status = invoke(dest, binary, task.prompt, limits, execute, arm == "fault")
+        flags = ["--edit-handles"] if edit_handles else []
+        if repo_tools:
+            flags.append("--repo-tools")
+        if close_turns:
+            flags.append("--close-turns")
+        status = invoke(
+            dest, binary, task.prompt, limits, execute, arm == "fault", flags
+        )
         wall = time.monotonic() - start
         try:
             code = extract(dest, execute, task.base is not None)

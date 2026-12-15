@@ -41,7 +41,7 @@ impl Turn {
     pub(super) fn record(&mut self, c: &Call, args: &Value, out: &Value) {
         match c.name.as_str() {
             "run_check" => self.check = Some(out.clone()),
-            "apply_patch" if out.get("version").is_some() => self.check = None,
+            "apply_patch" | "write_file" if out.get("version").is_some() => self.check = None,
             "read" | "search" if out["exit"] == 0 => {
                 self.reads.insert(key(c, args), out.clone());
             }

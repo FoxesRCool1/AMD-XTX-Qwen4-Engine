@@ -3,6 +3,15 @@
 use super::*;
 
 impl Store {
+    pub(crate) fn check_started(&self, id: &str) -> Result<bool> {
+        // Tool IDs come from the backend. Only the recorded operation can
+        // establish that an interrupted effect was a local check.
+        Ok(self.db.query_row(
+            "select exists(select 1 from events where seq=? and json_extract(data,'$.id')=?
+             and (kind='check_start' or (kind='tool_start' and json_extract(data,'$.name')='run_check')))",
+            params![self.head, id], |row| row.get(0))?)
+    }
+
     pub(crate) fn git_head(&self) -> Option<String> {
         let path = self.root.join(".git");
         if !path.exists() {
@@ -20,6 +29,9 @@ impl Store {
     pub(crate) fn status(&self, state: &State) -> Value {
         let mut report = state.status(&self.branch);
         if report["current"] != true {
+            if !report["check"].is_null() {
+                report["historical"] = json!(true);
+            }
             return report;
         }
         let check = &report["check"];
@@ -41,6 +53,7 @@ impl Store {
             Some(())
         };
         if valid().is_none() {
+            report["historical"] = json!(true);
             report["current"] = json!(false);
             report["result"] = json!("unverified");
         }

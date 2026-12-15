@@ -27,8 +27,23 @@ impl References {
         revisions::validate_messages(messages)?;
         for message in messages {
             if message["role"] == "tool" {
-                let output: Value =
-                    serde_json::from_str(message["content"].as_str().context("missing result")?)?;
+                let text = message["content"].as_str().context("missing result")?;
+                // Older omission events used this exact plain-text marker.
+                if text == "Output omitted by user. Consult original snapshot if needed." {
+                    continue;
+                }
+                let mut output: Value = serde_json::from_str(text)?;
+                // Short handles in model messages never identify stored objects.
+                // Keep verifying full versions in trees, memos and ordinary results.
+                if matches!(
+                    message["name"].as_str(),
+                    Some("read_range" | "apply_patch" | "write_file")
+                ) && output["version"]
+                    .as_str()
+                    .is_some_and(|v| v.len() == 12 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    output["version"] = Value::Null;
+                }
                 // Remote task-pipe responses have their own external namespace.
                 if output["snapshot"].is_string() {
                     self.result(&output);
@@ -181,7 +196,10 @@ impl Store {
                 continue;
             }
             let rev = revisions.get(&id).context("missing retained revision")?;
-            let state = self.load(id, false)?;
+            let (state, parts) = self.load_parts(id, false)?;
+            for key in parts {
+                refs.add(&key);
+            }
             pending.extend(state.pin_sources.values().copied());
             pending.extend(rev.source);
             refs.add(&rev.key);
@@ -237,4 +255,29 @@ impl Store {
             "unused_objects":unused.len(), "unused_bytes":bytes
         }))
     }
+}
+
+#[test]
+fn legacy_views_keep_real_references_and_reject_malformed_results() {
+    let group = |content: &str| {
+        [
+            json!({"role":"assistant","tool_calls":[{"id":"read","function":{"name":"read_range"}}]}),
+            json!({"role":"tool","tool_call_id":"read","name":"read_range","content":content}),
+        ]
+    };
+    let mut refs = References::default();
+    refs.messages(&group(
+        "Output omitted by user. Consult original snapshot if needed.",
+    ))
+    .unwrap();
+    assert!(refs.messages(&group("broken result")).is_err());
+    let artifact = hash("preview");
+    let version = hash("file");
+    for id in [&version[..12], &version] {
+        let result = json!({"snapshot":"snapshot","artifact":artifact,"version":id});
+        refs.messages(&group(&result.to_string())).unwrap();
+    }
+    assert_eq!(refs.counts.len(), 2);
+    assert_eq!(refs.counts[&artifact], 2);
+    assert_eq!(refs.counts[&version], 1);
 }

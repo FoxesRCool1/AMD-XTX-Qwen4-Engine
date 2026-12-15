@@ -10,6 +10,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from session_state import saved
+
 QUESTION = (
     "Read a.py and b.py using two read_range calls together. "
     "What is their sum? Reply only with the number."
@@ -109,7 +111,7 @@ def run(arm, root):
         head = db.execute(
             "select state from events order by seq desc limit 1"
         ).fetchone()[0]
-    messages = json.loads((history.parent / "objects" / head).read_bytes())["messages"]
+    messages = saved(history, head)["messages"]
     for path in state.rglob("*"):
         if path.is_file():
             assert b"unsubmitted-canary" not in path.read_bytes()

@@ -20,19 +20,9 @@ fn document(file: &Path, kind: &str) -> Result<String> {
             "--unshare-user",
             "--disable-userns",
             "--die-with-parent",
-            "--ro-bind",
-            "/usr",
-            "/usr",
-            "--symlink",
-            "usr/lib",
-            "/lib",
-            "--symlink",
-            "usr/lib",
-            "/lib64",
-            "--dev",
-            "/dev",
-            "--ro-bind",
         ])
+        .args(check::SYSTEM)
+        .args(["--dev", "/dev", "--ro-bind"])
         .arg(file)
         .args([
             "/input",
@@ -59,6 +49,14 @@ pub fn attach(db: &mut Store, s: &mut State, path: &Path) -> Result<Value> {
     ensure!(file.metadata()?.is_file(), "regular file required");
     let mut bytes = Vec::new();
     file.take((8 << 20) + 1).read_to_end(&mut bytes)?;
+    attach_bytes(db, s, path, bytes)
+}
+pub fn snapshot(db: &mut Store, s: &mut State, name: &str) -> Result<Value> {
+    let id = s.tree.get(name).context("not in project snapshot")?;
+    let bytes = db.obj.get(id)?;
+    attach_bytes(db, s, Path::new(name), bytes)
+}
+fn attach_bytes(db: &mut Store, s: &mut State, path: &Path, bytes: Vec<u8>) -> Result<Value> {
     ensure!(bytes.len() <= 8 << 20, "attachment >8 MiB");
     let id = hash(&bytes);
     if let Some(d) = s.attachments.iter().find(|d| d["id"] == id) {
@@ -108,6 +106,9 @@ pub fn attach(db: &mut Store, s: &mut State, path: &Path) -> Result<Value> {
         };
         item["text"] = json!(db.obj.put(&text)?);
         item["lines"] = json!(text.lines().count());
+        item["estimated_text_tokens"] = json!(text.len().div_ceil(4));
+        item["format"] = json!(ext);
+        item["ocr"] = json!(false);
     }
     db.obj.put(bytes)?;
     s.attachments.push(item.clone());

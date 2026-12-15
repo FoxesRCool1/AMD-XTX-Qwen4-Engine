@@ -11,7 +11,17 @@ from census_history import database
 from h14_report import saved
 
 
-def trace(dest, task, mode, arm, limits):
+def trace(
+    dest,
+    task,
+    mode,
+    arm,
+    limits,
+    *,
+    edit_handles=False,
+    close_turns=False,
+    repo_tools=False,
+):
     (path,) = dest.glob("state/**/history.sqlite")
     with database(path) as db:
         events = [
@@ -25,7 +35,8 @@ def trace(dest, task, mode, arm, limits):
     names = Counter()
     failures = Counter()
     pending, request = None, None
-    reused = injected = 0
+    reused = injected = abandoned = 0
+    closing = False
     for kind, data, head in events:
         if kind == "decision":
             raise ValueError("unexpected controller")
@@ -34,6 +45,17 @@ def trace(dest, task, mode, arm, limits):
         if kind == "request":
             if request is not None:
                 raise ValueError("missing reply")
+            if closing or data.get("closing", False) and not close_turns:
+                raise ValueError("unexpected closing request")
+            closing = data.get("closing", False)
+            if close_turns:
+                reserve = min(512, limits["call"], limits["generated"])
+                remaining = limits["generated"] - sum(
+                    r["completion_tokens"] for r in replies
+                )
+                limit = reserve if closing else min(limits["call"], remaining - reserve)
+                if data["limit"] != limit or limit <= 0 or limit > remaining:
+                    raise ValueError("invalid generation reserve")
             request = data["request_id"]
             prompts.append(data["prompt"])
         if kind == "reply":
@@ -41,6 +63,19 @@ def trace(dest, task, mode, arm, limits):
                 raise ValueError("unmatched reply")
             request = None
             replies.append(data["usage"])
+        if kind == "abandoned":
+            if not close_turns or data["request_id"] != request:
+                raise ValueError("unmatched abandoned request")
+            request = None
+            abandoned += 1
+            if not closing:
+                outputs.append(["abandoned"])
+        if kind == "discard":
+            if not close_turns or closing or request is not None:
+                raise ValueError("unexpected discarded reply")
+            outputs.append(["discard", data["reason"]])
+        if closing and kind in ("tool_start", "tool_reuse", "check_start"):
+            raise ValueError("tool during closing")
         if kind == "tool_start":
             if pending is not None:
                 raise ValueError("overlapping tools")
@@ -92,6 +127,14 @@ def trace(dest, task, mode, arm, limits):
                 )
     last, data, head = events[-1]
     result = saved(path, head)
+    if result.get("edit_handles", False) is not edit_handles:
+        raise ValueError("unexpected edit policy")
+    if result.get("repo_tools", False) is not repo_tools:
+        raise ValueError("unexpected repository tool policy")
+    if result.get("close_turns", False) is not close_turns:
+        raise ValueError("unexpected closing policy")
+    if last == "turn" and closing != (data.get("status") in ("blocked", "budget")):
+        raise ValueError("missing closing answer or request")
     c = result["counters"]
     generated = sum(u["completion_tokens"] for u in replies)
     fresh = sum(
@@ -121,7 +164,7 @@ def trace(dest, task, mode, arm, limits):
         "complete": last == "turn",
         "stop": "answer" if last == "turn" else data["error"],
         "rounds": len(prompts),
-        "missing_usage": int(request is not None),
+        "missing_usage": abandoned + int(request is not None),
         "tools": names.total(),
         "failed": failures.total(),
         "injected": injected,
@@ -163,7 +206,16 @@ def records(dest, spec, block, bank):
             != [key, mode, arm, tasks.SEED]
         ):
             raise ValueError("changed trial")
-        row = trace(path, bank[key], mode, arm, spec["limits"])
+        row = trace(
+            path,
+            bank[key],
+            mode,
+            arm,
+            spec["limits"],
+            edit_handles=spec["edit_handles"] and mode == "local" and arm == "after",
+            close_turns=spec["close_turns"] and arm == "after",
+            repo_tools=spec["repo_tools"] and mode == "local" and arm == "after",
+        )
         if (saved_row["status"] == 0) != row["complete"]:
             raise ValueError("exit status mismatch")
         row.update(

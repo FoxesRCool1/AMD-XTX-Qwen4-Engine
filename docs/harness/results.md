@@ -6,7 +6,9 @@ See the [phase matrix and resume instructions](progress.md) and
 Follow-ups cover [long decode](long-decode.md), [tool reuse](#tool-reuse-and-timeouts--follow-up),
 [paired Swarm decoding](#paired-swarm-decoding), the [public coding comparison](#public-coding-comparison),
 [H12 coding quality and handoff](h12.md), the [H13 failure census](#h13-failure-census),
-[H14 repeatability](#h14-repeatability) and [H15 paired checks](#h15-paired-checks).
+[H14 repeatability](#h14-repeatability), [H15 paired checks](#h15-paired-checks),
+[H16 read-based editing](h16.md), [H17 turn closing](h17.md),
+[H18 repository tools](h18.md) and [H19 turn timing](h19.md).
 
 ## Development results
 
@@ -957,6 +959,119 @@ Host checks passed 273 workspace tests with 127 ignored, 34 default
 and 37 native/Blink agent and CLI tests and 92 Python harness tests.
 The four JSON reports matched byte for byte with Python hash seeds
 13 and 47. All 35 GPU guard diagnostics were clean.
+
+## H16 read-based editing
+
+15 December 2026 · [Commands and evidence](h16.md) · [First run](h16-first.json) · [Follow-up](h16.json)
+
+**Failed.** The first candidate missed the edit target with 5/16
+failures on quick and 28/72 on local. It resolved 18/20 local tasks.
+After clarifying the read requirement the quick comparison had 0/10
+failed edits against 3/15. All four tasks finished and resolved on both
+tool modes with both clients. Pipe results matched exactly.
+
+Local failed edits fell from 11/46 to 5/47 (10.6%). The ceiling was
+10%. The candidate resolved 16/20 against 17/20 on the paired baseline
+and a historical pipe target of 19/20. Both arms finished 18/20.
+Two tasks improved and three regressed. Neither length-cut submission
+on the candidate side resolved. No stale writes were observed in
+either candidate. The option remains disabled by default.
+
+## H17 host baseline
+
+15 December 2026 · [Replay script](../../tools/harness/h17.py) · [Measured outcomes](h17-before.json)
+
+The saved H16 follow-up client ran with its normal editing interface
+and stable tool results. The loopback fixture sent an invalid argument
+after a valid edit in the same response, repeated a failed read, exhausted
+the tool rounds, exhausted generated tokens and stalled a response past
+the deadline. In five independent sessions the client sent zero closing
+requests and saved zero completed turn revisions. No edit landed in the
+isolated tree or original project. All five sessions resumed on turn two.
+The deadline client disconnected while the fixture was waiting, producing
+an expected broken pipe. The fixture supplies a false test claim on a
+tool-free request. This baseline never reached that request.
+
+```bash
+mkdir -p target/h17 target/tmp
+cp -n target/h16/guided/after-cli target/h17/before-cli
+cp -n target/h16/server target/h17/server
+export TMPDIR="$PWD/target/tmp"
+for seed in 13 47; do
+    PYTHONHASHSEED=$seed python3 tools/harness/h17.py target/h17/before-cli \
+        >"target/h17/before-$seed.json" || test "$?" = 1
+    cmp "target/h17/before-$seed.json" docs/harness/h17-before.json
+done
+```
+
+Both baseline reports matched byte for byte. The archived client exits
+with code 1 on this replay.
+
+## H17 turn closing
+
+15 December 2026 · [Commands and run notes](h17.md) · [Host outcomes](h17-after.json) ·
+[Archived baseline comparison](h17-first.json) · [Same-build comparison](h17.json)
+
+With `--close-turns` all five scripted interruptions produced a stable
+answer and resumed without partial writes. The client withheld all five
+fabricated test claims. The first XTX comparison exposed a change to
+Git evidence in local prompts. Repeating all tiers with the same executable
+on both sides isolated the new option. After a guard detected another job
+between tiers, the runner verified all 16 quick trials before continuing.
+
+Both quick modes finished and resolved 4/4 in both arms. Local answers
+rose from 15/20 to 20/20 and resolved files from 14 to 16. Gym answers
+rose from 10/19 to 19/19 with the same ten resolved patches by task.
+All five previously resolved but unfinished runs now had answers.
+The [audit](../../tools/harness/h17_report.py) found no unsupported
+verification claims in the four local and eleven Gym closing reports.
+H17 met its completion criteria. The paired gate failed on Gym with
+102/507 failed calls against 95/490. Keep the option disabled by default.
+
+## H18 repository tools
+
+15 December 2026 · [Commands and run notes](h18.md) · [Paired results](h18.json)
+
+On the 20,000-file, 64 MiB snapshot, a miss and a last-file hit took
+159.16 and 158.99 ms at baseline. The new medians were 37.36 and 37.11 ms,
+then 50.04 and 48.31 ms on repeat. All 2,000 short lines fit in one
+read. The editing schemas without attachments cost 660 tokens against 696.
+
+The XTX quick cohort resolved all four tasks per arm and mode. Full local
+resolved 14/20 per arm, with two wins and two losses. Total requests rose
+from 164 to 178, median full prompts from 2,016 to 2,307 tokens and
+failed calls from 41/143 to 59/166. The local sample starts with a single
+empty file and used search only four times across both arms. The separate
+pipe matched exactly on 4/4 quick and 19/19 Gym pairs. Gym resolved
+10/19 per arm. Keep `--repo-tools` off by default.
+
+## H19 turn timing
+
+15 December 2026 · [Breakdown and commands](h19.md) · [Measurements](h19.json)
+
+**Failed the 10% time target.** The 4K warm verification turns spent
+25.18%, 28.95% and 43.68% outside prefill and decode at 100, 5,000 and
+20,000 files. Even at 100 files, tool execution alone averaged 16.93 ms
+per round against a total non-model allowance of 12.02 ms. With 20,000
+files the median two-round turn fell from 961.45 to 293.89 ms. At 100
+files it rose from 233.51 to 238.29 ms. Each cell has five warm turns.
+
+The two sweeps matched on prompts, messages, usage and check outcomes
+for all 100 requests per arm, including setup. All 90 warm checks passed.
+The maximum difference between summed round times and the independent
+turn clock was 0.44327%. Across all nine cells, new immutable objects and
+appended event and timing JSON stayed below 1.924 times new content
+after the change. Session version 4 shares state across revisions. The
+writer verifies its private check copy before reuse. Admission reuses
+token IDs only through an identical special-token boundary.
+
+The H15 exact comparison passed 47/47 pairs with valid grades on all
+94 trials. Both builds resolved 4/4 quick tasks in each mode, 14/20
+local and 10/19 Gym. H19 recorded all 681 requests. On the 161 local
+and 473 Gym rounds with server timings, decode accounted for 66.68%
+and 34.51% of round time respectively. Gym spent 50.68% in external
+tools. The remaining four requests without a split are included in
+the totals. Paired wall times give no evidence of a general speedup.
 
 ## Reproduction and restart commands
 

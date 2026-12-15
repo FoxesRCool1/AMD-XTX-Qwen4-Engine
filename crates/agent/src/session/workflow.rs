@@ -7,8 +7,10 @@ use rusqlite::{Transaction, TransactionBehavior};
 impl Store {
     pub fn save(&mut self, s: &State, kind: &str, data: Value, stable: bool) -> Result<()> {
         ensure!(self._lock.is_some(), "read-only session");
+        let start = Instant::now();
         let tx = self.db.unchecked_transaction()?;
         self.head = self.append(tx, s, kind, data, stable)?;
+        self.timing.store += start.elapsed();
         Ok(())
     }
 
@@ -23,9 +25,10 @@ impl Store {
         if stable {
             s.validate_commit()?;
         }
-        let state = self.obj.put(serde_json::to_vec(s)?)?;
-        File::open(&self.obj.0)?.sync_all()?;
-        data["schema_version"] = json!(3);
+        let state = parts::write(&self.obj, s)?;
+        // Objects::put publishes through artifact::publish, which syncs
+        // both the file and its directory before returning on Linux.
+        data["schema_version"] = json!(4);
         data["recipe"] = json!(hash(context::system(s)));
         data["snapshot_id"] = json!(fingerprint(&s.tree));
         data["turn_id"] = json!(s.turn);

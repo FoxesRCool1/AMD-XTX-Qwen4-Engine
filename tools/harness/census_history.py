@@ -15,6 +15,7 @@ TOOLS = {
     "list_files",
     "search",
     "apply_patch",
+    "write_file",
     "git_diff",
     "run_check",
     "document_read",

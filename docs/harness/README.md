@@ -105,6 +105,9 @@ after applying. The harness never commits, pushes or resets Git.
 | --- | --- |
 | `--mode read-only` | List, search, read versions and view diffs. Use it for questions. |
 | `--mode isolated-edit` | Also allow one exact replacement against a version hash or a new file in an existing snapshot directory. Remains active for the whole invocation. |
+| `--edit-handles` | Opt into [read-based editing](#read-based-editing) with local isolated tools. Pass it again on resume. |
+| `--close-turns` | Reserve the final request for a [closing report](#closing-an-interrupted-turn) when the agent gets stuck or reaches a limit. |
+| `--repo-tools` | Enable [paged search and reads](#paged-search-and-reads) in the local snapshot. Pass it again on resume. |
 | `--check python\|make\|node` | Allow the matching fixed command. Python runs unittest discovery, Make runs test with one job, Node runs its test runner. Use `/check` to rerun. |
 | `--seconds 900 --tokens 32768 --rounds 32 --per-call 8192` | Defaults per turn. Generation includes thinking. Finite budgets also apply to the role workflow. |
 | `--effort off\|low\|high\|xhigh`, `--seed 11` | Without effort the engine chooses its configured default. Medium aliases high on the server. |
@@ -125,6 +128,108 @@ and output. The model's prose is unverified. A side question about the live
 user checkout requires a fresh snapshot. Ctrl+C or cancel stops a running
 turn. If status lists an unresolved tool, inspect any external effects and
 restore a completed ID from tree before retrying. No implicit tool retries.
+
+### Paged search and reads
+
+```sh
+"$engine" agent run --workspace "$DEMO_REPO" --repo-tools \
+    "Find the Python tests for addition and show the surrounding code."
+```
+
+This option works in read-only and isolated-edit sessions. It keeps the
+snapshot filters and leaves the external task pipe unchanged. The model
+can use the following arguments. All positions start at one.
+
+* `list_files` accepts a path `prefix`. Over 200 matching paths it shows
+  counts for subdirectories and lists files at the current level. Supply
+  `start=1` for a flat list, then follow `next_start` with the same prefix.
+  Each page contains up to 200 paths.
+* `search` takes a literal `query` by default. Set `regex` or `ignore_case`
+  to true as needed. Both `prefix` and `glob` filter snapshot-relative
+  paths. In globs, `?` matches one character, `*` stays inside one path
+  component and `**` crosses directories. For example, `src/**/*.rs`
+  also matches `src/main.rs`. Set `context` to 0–10 lines on either side.
+  Under each path, a colon marks a hit and a dash marks context. One
+  matching line counts as one hit. Use `limit` (1–200) and `start` to
+  page through hits, keeping the filters fixed.
+* `read_range` takes a file `path` and optional inclusive `start` and `end`
+  lines. It returns numbered lines and the version for editing. A page
+  holds up to 16 KiB, including line numbers. Continue at `next_start`.
+  If a single line exceeds the page, use its `artifact` and `next_byte`.
+* For a tool artifact, use `read_range` with `path` set to `artifact:<id>`,
+  replacing `<id>` with the full returned artifact hash. Here `start` and
+  `end` are inclusive **byte** positions. For a long line, pass
+  `next_byte` as the first `start`, then follow the artifact's
+  `next_start`. Artifact reads confer no edit authority. A file version
+  or a hash from another branch alone cannot grant access.
+
+The [H18 measurements](h18.md) cover search latency, prompt costs and
+the paired development tasks.
+
+### Closing an interrupted turn
+
+```sh
+"$engine" agent run --workspace "$DEMO_REPO" --session fix --mode isolated-edit \
+    --check python --close-turns --json "Fix the failing addition test."
+```
+
+With `--close-turns`, check `data.status.ending` before treating a zero exit
+code as an ordinary answer. A value of `blocked` means the model exhausted
+its opportunities to correct an invalid or repeated call. A value of
+`budget` means the agent reached a round, time or generation limit. Both
+save a completed revision. Review the diff, then use `resume` with the
+same options to continue. Ordinary replies omit this field.
+
+The agent rejects an entire invalid group before executing any of it.
+It sends feedback for up to two such groups per turn. If the same tool
+fails twice with the same evidence, it warns the model once and refuses
+another identical attempt. The model can still change its arguments.
+
+The final request has no tools. The agent reserves up to 512 generated
+tokens within both token caps, and one fifth of the time limit up to
+five seconds. With zero tool rounds or only enough tokens for closing,
+it goes straight to the report. An incomplete length-limited reply
+contributes usage only. No fragment becomes a message or tool action.
+
+The report states what changed, the current check result, failures and
+what remains unverified. Only a current check can support a passing
+claim. A task-pipe exit code alone cannot establish one. The model may
+select a next step from a fixed list. If the closing reply is unusable
+or late, the agent returns the recorded facts alone.
+
+Pass this option again on resume. It leaves role workflows unchanged.
+Cancellation, broken transport during normal work and unacknowledged
+external effects still interrupt the turn. Inspect pending effects before
+restoring an earlier revision.
+
+### Read-based editing
+
+```sh
+"$engine" agent run --workspace "$DEMO_REPO" --session fix --mode isolated-edit \
+    --edit-handles --check python "Fix the failing addition test."
+```
+
+With this option, the model must first read an existing path with
+`read_range` in the current turn. It can omit `version` or copy the
+12-character handle. The harness compares the full hash from that read
+with the current isolated file. A cached read counts once its result
+reaches the conversation. Reads in the same response as a write cannot
+authorize it. After changing a file the model must read it again before
+another edit. The original checkout still requires a separate `apply`.
+
+* `write_file` takes `path` and `content`. It can create a file or replace
+  an existing file up to 16 KiB, including an empty one. Replacement requires
+  a single complete, untruncated read in the current turn that remains in
+  the prompt. This also applies with `--repo-tools`. For partial reads,
+  use `apply_patch`. The normal 1 MiB output limit applies.
+* `apply_patch` takes `path` and either `old` and `new` or a `replacements`
+  array of up to 32 such pairs. Every match must occur once in the
+  original file. Overlapping ranges or a missing match reject the whole
+  call. A mismatch reports the current handle, match count and failing
+  pair number. For zero matches, up to three nearby lines are suggestions
+  only. Whitespace still has to match exactly.
+
+The option leaves read-only sessions and task pipes unchanged.
 
 ### Recover or combine branches
 
@@ -215,9 +320,31 @@ Legacy unmarked files stay in place.
 After interruption, repeat the preview to find any remaining unused objects.
 Expired rows remain in `tree` with `retained: false`. SQLite keeps the event
 log, including instructions and tool metadata. Collection cannot erase a
-session's history for privacy purposes. The first write upgrades earlier
-databases to version 3. Back up the entire closed session before upgrading
-if you need to use older binaries.
+session's history for privacy purposes. **The first write upgrades earlier
+databases to version 4.** Older clients refuse that version. Back up the
+entire closed session before upgrading if you need to use older binaries.
+Existing inline revisions stay readable. New revisions can share file
+maps, messages and evidence by hash. Use `agent recall` or the
+[verified history reader](../../tools/harness/session_state.py) to resolve them.
+
+### Round timings
+
+The [H19 measurements](h19.md) use the same local timing records available
+in a normal agent session. With the session closed, run this query against
+its `history.sqlite` to see each request, including tool and storage time.
+
+```sql
+SELECT e.seq, e.branch, json_extract(e.data, '$.turn_id') AS turn, t.data
+FROM events AS e LEFT JOIN round_timings AS t ON t.seq = e.seq
+WHERE e.kind = 'request' ORDER BY e.seq;
+```
+
+`wall_ms` covers the round through its last state write. The durations
+under `ms` are exclusive. `tool` excludes check staging and state writes.
+When `server_timed` is false, the client leaves the whole completion wait
+in `transport`. A missing row can indicate an older request or a writer
+that stopped before recording its timings. The timeline is diagnostic
+and never enters the conversation.
 
 ### Repeated requests
 
@@ -226,6 +353,10 @@ explicit line ranges share one entry. Within a turn, repeated `run_check`
 requests reuse the previous result until a successful edit. This includes
 failed and timed-out checks. A timeout stays unverified. Use `/check` for a
 fresh run. A reused response keeps the original evidence ID.
+When the same writer runs a fresh check of the same snapshot, it can reuse
+the private copy after verifying the file names and contents. A changed
+snapshot or an unexpected entry causes a new copy. Each execution still
+uses a fresh isolated process with a read-only workspace.
 
 In the benchmark task pipe, successful reads and searches can be reused
 within a turn until any patch or terminal attempt. A terminal exit of 124

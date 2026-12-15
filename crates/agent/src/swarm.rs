@@ -61,7 +61,9 @@ impl Lane {
             s: &mut self.s,
             opt: &self.opt,
         };
-        let answer = job.drive(task, false).await?;
+        let answer = job.drive(task, false).await;
+        job.db.finish_round();
+        let answer = answer?;
         Ok(answer["answer"]
             .as_str()
             .context("missing role result")?

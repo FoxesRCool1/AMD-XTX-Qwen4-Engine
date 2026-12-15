@@ -31,9 +31,19 @@ same report byte for byte after the GPU and CPU runs ended.
 AMD_HARNESS_RESULTS=runs/decision/harness-evidence/raw python3 tools/harness/report.py | cmp - docs/harness/measurements.json
 ```
 
-**Next work.** [H16](../../todo/2026-12-15-harness.md) covers editing
-and stale-write protection. Use the corrected H12 C baseline from the
-[H13 failure census](h13.md) and [H15 quick and local comparisons](h15.md).
+**Next work.** [H20](../../todo/2026-12-15-harness.md) measures warm
+prefix reuse after pin changes and `/btw`. Save a fresh baseline first.
+[H19](h19.md) missed the 4K overhead target. It added round timings and
+version 4 session writes. Preserve `target/h19` and the backup in
+`runs/decision/harness-h19-evidence`. Back up closed sessions before
+upgrading if they must remain accessible to an older binary.
+Keep the [H16 editor](h16.md), [H17 turn closing](h17.md)
+and [H18 repository tools](h18.md) off on both arms. H18 met its search
+target but increased local rounds and prompt tokens. Preserve `target/h18`
+and `runs/decision/harness-h18-evidence`. H17 met its completion targets
+but increased failed tool calls on Gym. Preserve `target/h17` and
+`runs/decision/harness-h17-evidence`, including the two comparison plans.
+The [H15 comparisons](h15.md) cover quick, local and Gym.
 The runner enables [H14](h14.md)'s `--stable-tool-results` on both
 sides. The switch is off by default. Keep the ignored `target/h14`
 and `target/h15` evidence, including the earlier readers and reports.
@@ -84,8 +94,31 @@ by the same phase numbers. Use fresh output directories for new attempts.
 | H13 | passed | [Host census](h13.md) and [commands](results.md#h13-reproduction). tools/harness/{census,census_history,census_records,test_census}.py. All 977 tool starts and 50 reuses reconciled. JSON and Markdown matched across two hash seeds. | 77 H12 executions have counts only. Earlier flat records give bounds on failed rounds. Keep the original and fixed H12 baselines separate. |
 | H14 | passed | [Same seed, same trajectory](h14.md) and [counts](h14.json). runtime/stable.rs and tools/harness/h14*.py. All five tasks repeated exactly across three HTTP and three native runs with the switch. Each baseline task produced six trajectories. | Token-budget local trials only. The task pipe has process replay coverage. H15 measures broader variation. |
 | H15 | passed | [Paired checks](h15.md) and [results](results.md#h15-paired-checks). tools/harness/cohort*.py and gate*.py. Timing and agent A/A passed 5/5 each. Both faults detected 5/5. Exact quick 40/40, local 20/20 and final Gym 19/19. | One quick task reached fault injection. Earlier Gym comparisons matched 6/19 and 12/19. Check new tool output for other sources of variation. |
+| H16 | failed | [Read-based editing](h16.md). Quick edits failed 0/10 and all four trials finished per arm. Local failures fell from 11/46 to 5/47. Zero stale writes observed. | 10.6% exceeded 10%. Local resolved 16/20 against the 19/20 target. Keep the switch off. |
+| H17 | failed | [Closing interrupted turns](h17.md). All five interruptions closed and resumed. Answers rose from 33/47 to 47/47 with no unsupported claim in 15 budget reports. | H15 flagged Gym tool failures rising from 95/490 to 102/507. Keep `--close-turns` opt-in. |
+| H18 | failed | [Repository search and reads](h18.md). Both search medians stayed below 51 ms. Local resolved 14/20 per arm and Gym matched 19/19. | Local requests per resolution rose from 11.71 to 12.71, median prompt tokens from 2,016 to 2,307. Keep `--repo-tools` opt-in. |
+| H19 | failed | [Turn timing and shared state](h19.md). All nine cells matched traces. Maximum clock gap 0.44327%, write ratio 1.9233. H15 matched 47/47 pairs. | At 4K, time outside the model was 25.18%, 28.95% and 43.68% against 10%. The 100-file median rose by 4.78 ms. |
 
 ## Last verification
+
+* [H19](h19.md#host-verification) passed 312 workspace tests with
+  141 ignored, 38 default and 41 native/Blink release tests, and
+  154 Python tests. All seven XTX guards had clean diagnostics.
+  All 94 trials had valid grades. The [report](h19.json) reproduced
+  the live comparisons and matched under two Python hash seeds.
+
+## Earlier workspace verification
+
+* [H18](h18.md#run-notes-and-verification) passed 308 workspace tests
+  with 141 ignored, 34 default and 37 native/Blink agent and CLI tests
+  and 149 Python harness tests. All 94 trials had valid grades. Three
+  XTX guards returned clean diagnostics. The [report](h18.json) matched
+  byte for byte under two Python hash seeds.
+
+* [H16](h16.md#host-checks) passed 280 workspace tests with 135 ignored,
+  34 default and 37 native/Blink agent and CLI tests and 109 Python
+  harness tests. Four guarded launches had clean GPU diagnostics.
+  Keep the private backup in `runs/decision/harness-h16-evidence`.
 
 * [H15](h15.md#reproducing-h15) passed 273 workspace tests with 127
   ignored, 34 default and 37 native/Blink agent and CLI tests and 92
@@ -93,8 +126,6 @@ by the same phase numbers. Use fresh output directories for new attempts.
   The 35 guarded launches had clean GPU diagnostics. Clocks returned
   to automatic control. Keep the ignored backup in
   `runs/decision/harness-h15-evidence` when cleaning builds.
-
-## Earlier workspace verification
 
 * [H14](h14.md#reproduction) passed 273 workspace tests with 127 ignored,
   34 default and 37 native/Blink agent and CLI tests and 72 harness tests.

@@ -3,7 +3,10 @@ use super::*;
 
 mod collection;
 mod evidence;
+mod interactive;
+mod parts;
 mod revisions;
+mod timing;
 mod workflow;
 pub(crate) use revisions::validate_messages;
 
@@ -17,7 +20,19 @@ use workspace::{Objects, Tree, fingerprint};
 pub struct State {
     #[serde(skip)]
     pub indexed: Option<Value>,
+    /// Which system prompt was used for this turn. No read authority is persisted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub edit_handles: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub close_turns: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub repo_tools: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ending: Option<String>,
+    // Encoded by parts::write without serializing unchanged file maps.
+    #[serde(skip_serializing)]
     pub base: Tree,
+    #[serde(skip_serializing)]
     pub tree: Tree,
     /// Source-like workspace files that the snapshot leaves out. A check runs without them.
     pub omitted: Vec<String>,
@@ -65,11 +80,18 @@ impl State {
         } else {
             "check failed"
         };
-        json!({"snapshot":snap,"changed":self.base!=self.tree,"check":last,"current":current,"result":result,"pending":self.pending,"counters":self.counters,"turn":self.turn,"index_reads":1})
+        let mut report = json!({"snapshot":snap,"changed":self.base!=self.tree,"check":last,"current":current,"result":result,"pending":self.pending,"counters":self.counters,"turn":self.turn,"index_reads":1});
+        if let Some(ending) = &self.ending {
+            report["ending"] = json!(ending);
+        }
+        report
     }
 }
 pub struct Store {
     db: Connection,
+    pub(crate) timing: timing::Round,
+    pub(crate) prefix: backend::Prefix,
+    pub(crate) staging: check::Staging,
     root: PathBuf,
     pub obj: Objects,
     pub branch: String,
@@ -176,7 +198,7 @@ impl Store {
         }
         let db = Connection::open(path.join("history.sqlite"))?;
         let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0))?;
-        ensure!(version <= 3, "newer history");
+        ensure!(version <= 4, "newer history");
         if version == 0 && write {
             db.execute_batch("pragma journal_mode=WAL;
             begin immediate;
@@ -205,6 +227,11 @@ impl Store {
                 db.execute_batch("create temp table retired(seq integer primary key)")?;
             }
         }
+        if write && version < 4 {
+            db.execute_batch("begin immediate;
+                create table if not exists round_timings(seq integer primary key, data text not null);
+                pragma user_version=4; commit;")?;
+        }
         let branch = db.query_row("select branch from active", [], |r| r.get::<_, String>(0))?;
         let head = db
             .query_row("select head from heads where branch=?", [&branch], |r| {
@@ -215,6 +242,9 @@ impl Store {
         let mut store = Self {
             root: root.to_owned(),
             db,
+            timing: Default::default(),
+            prefix: Default::default(),
+            staging: Default::default(),
             branch,
             head,
             id: format!("{project}-{session}"),
@@ -260,26 +290,6 @@ impl Store {
             store.load(head, false)?
         };
         Ok((store, state))
-    }
-    pub fn load(&self, id: i64, stable: bool) -> Result<State> {
-        let (key, ok, retired): (String, bool, bool) = self
-            .db
-            .query_row(
-                "select state,stable,exists(select 1 from retired where seq=events.seq)
-             from events where seq=?",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .context("unknown revision")?;
-        ensure!(!retired, "revision {id} expired by retention");
-        ensure!(!stable || ok, "not a completed commit");
-        let s: State = serde_json::from_slice(&self.obj.get(&key).with_context(|| {
-            format!("cannot read revision {id}, use tree and restore an intact revision")
-        })?)?;
-        if ok {
-            s.validate_commit()?;
-        }
-        Ok(s)
     }
     pub fn settled(&self) -> Result<(i64, State)> {
         self.settled_at(self.head)
@@ -330,6 +340,9 @@ impl Store {
             .try_clone()?;
         Ok(Self {
             root: self.root.clone(),
+            timing: Default::default(),
+            prefix: Default::default(),
+            staging: Default::default(),
             db: Connection::open(self.db.path().context("missing path")?)?,
             obj: self.obj.clone(),
             id: self.id.clone(),

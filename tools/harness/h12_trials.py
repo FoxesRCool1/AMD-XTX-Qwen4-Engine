@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 import quality as q
+from session_state import saved
 
 GPU = Path("/sys/class/drm/card1/device")
 BUNDLE = Path("runs/decision/harness-h11/diagnostic")
@@ -132,7 +133,7 @@ def history(state, arm, exit_code, limits):
     # Only the main tree is deliverable. A rejected Swarm restores its
     # original state, even when an individual branch contains a solution.
     objects = path.parent / "objects"
-    tree = q.load(objects / head)["tree"]
+    tree = saved(path, head)["tree"]
     code = (objects / tree["solution.py"]).read_bytes()
     if q.sha(code) != tree["solution.py"]:
         raise ValueError("unverified workspace")

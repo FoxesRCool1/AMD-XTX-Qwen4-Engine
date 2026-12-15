@@ -17,6 +17,7 @@ import common
 import gate
 import h14_report
 import quality as q
+import session_state
 
 FROZEN = {
     "quick": "131f0dcf5232905a697360fccf9fa8356f3e70b2efdb44c83ff40436ffa095c0",
@@ -25,7 +26,15 @@ FROZEN = {
 }
 
 
-def plan(root, tiers, test, exact):
+def plan(
+    root, tiers, test, exact, edit_handles=False, close_turns=False, repo_tools=False
+):
+    if repo_tools and (test or edit_handles or close_turns):
+        raise ValueError("compare repository tools alone")
+    if close_turns and (test or edit_handles):
+        raise ValueError("compare turn closing alone")
+    if edit_handles and (test or not {"quick", "local"}.intersection(tiers)):
+        raise ValueError("edit handles require a paired local tool comparison")
     bins = {"before": "before-cli", "after": "before-cli" if test else "after-cli"}
     if test:
         bins["fault"] = bins["before"]
@@ -43,6 +52,7 @@ def plan(root, tiers, test, exact):
             q.gym,
             speed.matrix,
             h14_report,
+            session_state,
             census_history,
             common,
         )
@@ -55,13 +65,21 @@ def plan(root, tiers, test, exact):
         "seed": tasks.SEED,
         "effort": "high",
         "stable": True,
+        "edit_handles": edit_handles,
+        "close_turns": close_turns,
+        "repo_tools": repo_tools,
         "sha256": {p.name: q.checksum(p) for p in paths},
         "model": q.load(Path("docs/harness/h14.json"))["manifest"]["model"],
         "chunks": 1024,
         "kv_hot": trial.KV_HOT,
         "blocks": {},
     }
-    if result["sha256"]["before-cli"] == result["sha256"].get("after-cli"):
+    if (
+        not repo_tools
+        and not close_turns
+        and not edit_handles
+        and result["sha256"]["before-cli"] == result["sha256"].get("after-cli")
+    ):
         result["exact"] = True
     for tier in tiers:
         inputs, limits = tasks.inputs(tier)
@@ -81,7 +99,15 @@ def plan(root, tiers, test, exact):
 
 def verified(root, out):
     saved = q.load(out / "plan.json")
-    spec = plan(root, saved["tiers"], saved["self_test"], saved["exact"])
+    spec = plan(
+        root,
+        saved["tiers"],
+        saved["self_test"],
+        saved["exact"],
+        saved["edit_handles"],
+        saved["close_turns"],
+        saved["repo_tools"],
+    )
     if spec != saved:
         raise ValueError("frozen plan changed")
     return spec
@@ -104,7 +130,15 @@ def run_block(root, out, name):
     for key, mode, arm in block["order"]:
         path = dest / "jobs" / key / mode / arm
         trial.trial(
-            path, root / spec["bins"][arm], bank[key], mode, block["limits"], arm
+            path,
+            root / spec["bins"][arm],
+            bank[key],
+            mode,
+            block["limits"],
+            arm,
+            edit_handles=spec["edit_handles"] and mode == "local" and arm == "after",
+            close_turns=spec["close_turns"] and arm == "after",
+            repo_tools=spec["repo_tools"] and mode == "local" and arm == "after",
         )
 
 
@@ -116,9 +150,18 @@ def record_block(dest, spec, block):
     )
 
 
-def run(root, out, tiers, test, exact):
+def run(
+    root,
+    out,
+    tiers,
+    test,
+    exact,
+    edit_handles=False,
+    close_turns=False,
+    repo_tools=False,
+):
     since = int(time.time())
-    spec = plan(root, tiers, test, exact)
+    spec = plan(root, tiers, test, exact, edit_handles, close_turns, repo_tools)
     out.mkdir()
     q.write(out / "plan.json", spec)
     for name, block in spec["blocks"].items():
@@ -203,6 +246,8 @@ def report(root, out):
         tier = block["tier"]
         keys = [t["key"] for t in block["tasks"]]
         stats, failed = comparisons(rows, tier, keys, spec["exact"], spec["self_test"])
+        if (spec["edit_handles"] or spec["repo_tools"]) and "pipe-after" in stats:
+            failed |= bool(stats["pipe-after"]["changed"])
         drift = []
         if spec["self_test"]:
             for (key, mode, arm), row in rows.items():
@@ -227,6 +272,9 @@ def report(root, out):
         "seed": spec["seed"],
         "tiers": {t: FROZEN[t] for t in spec["tiers"]},
         "kv_hot": spec["kv_hot"],
+        "edit_handles": spec["edit_handles"],
+        "close_turns": spec["close_turns"],
+        "repo_tools": spec["repo_tools"],
         "blocks": blocks,
         "flag": any(b["flag"] for b in blocks.values()),
     }
@@ -239,6 +287,15 @@ def main():
     )
     parser.add_argument("out", type=Path)
     parser.add_argument("--tier", choices=[*tasks.TIERS, "all"], default="quick")
+    parser.add_argument(
+        "--edit-handles", action="store_true", help="H16 on the local after arm only"
+    )
+    parser.add_argument(
+        "--repo-tools", action="store_true", help="H18 on the local after arm only"
+    )
+    parser.add_argument(
+        "--close-turns", action="store_true", help="H17 on the after arm only"
+    )
     parser.add_argument(
         "--self-test",
         action="store_true",
@@ -260,7 +317,15 @@ def main():
         return 0
     operation = plan if args.plan else run
     paths = [args.root] if args.plan else [args.root, args.out]
-    result = operation(*paths, tiers, args.self_test, args.exact)
+    result = operation(
+        *paths,
+        tiers,
+        args.self_test,
+        args.exact,
+        args.edit_handles,
+        args.close_turns,
+        args.repo_tools,
+    )
     print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
     return int(result.get("flag", False))
 

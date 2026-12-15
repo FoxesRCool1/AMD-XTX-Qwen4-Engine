@@ -11,10 +11,8 @@ use std::os::unix::{
 
 mod memo;
 
-pub type Tree = BTreeMap<String, String>;
-pub fn fingerprint(t: &Tree) -> String {
-    hash(serde_json::to_vec(t).unwrap())
-}
+mod tree;
+pub use tree::{Tree, fingerprint};
 const LIMIT: usize = 1 << 20;
 pub fn path_ok(path: &str) -> bool {
     path.len() <= 512
@@ -121,7 +119,7 @@ fn dir(p: &Path) -> Result<File> {
 fn fd(f: &File) -> PathBuf {
     format!("/proc/self/fd/{}", f.as_raw_fd()).into()
 }
-fn read(path: &Path) -> Result<String> {
+pub(crate) fn read(path: &Path) -> Result<String> {
     let f = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -285,16 +283,7 @@ impl Objects {
         old: &str,
         new: &str,
     ) -> Result<String> {
-        ensure!(path_ok(path), "path denied");
-        if let Some((parent, _)) = path.rsplit_once('/') {
-            let prefix = format!("{parent}/");
-            ensure!(
-                t.range(prefix.clone()..)
-                    .next()
-                    .is_some_and(|(k, _)| k.starts_with(&prefix)),
-                "parent directory not in snapshot"
-            );
-        }
+        Self::check_destination(t, path)?;
         let current = t.get(path).map(String::as_str).unwrap_or("new");
         ensure!(version == current, "version conflict, read again");
         let result = if current == "new" {
@@ -310,6 +299,22 @@ impl Objects {
             );
             s.replacen(old, new, 1)
         };
+        self.store_edit(t, path, result)
+    }
+    pub fn check_destination(t: &Tree, path: &str) -> Result<()> {
+        ensure!(path_ok(path), "path denied");
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            let prefix = format!("{parent}/");
+            ensure!(
+                t.range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|(k, _)| k.starts_with(&prefix)),
+                "parent directory not in snapshot"
+            );
+        }
+        Ok(())
+    }
+    pub fn store_edit(&self, t: &mut Tree, path: &str, result: String) -> Result<String> {
         ensure!(
             result.len() <= LIMIT && !result.contains('\0'),
             "invalid output"

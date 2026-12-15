@@ -138,7 +138,11 @@ impl Job<'_> {
         if !self.opt.reference && history::direct(text).is_some() {
             return Ok(draft);
         }
-        let mut messages = vec![json!({"role":"system","content":context::system(self.s)})];
+        let mut system = context::system_for(self.s, self.opt.policy.handles());
+        if let Some(skill) = &self.opt.policy.skill {
+            system.push_str(skill);
+        }
+        let mut messages = vec![json!({"role":"system","content":system})];
         messages.extend(self.s.messages.clone());
         messages.push(json!({"role":"user","content":text}));
         if !exp.draft_prefill {
@@ -148,12 +152,12 @@ impl Job<'_> {
         if exp.draft_context {
             draft.prepared = Some(messages.clone());
         }
-        let mut req = json!({"model":"amd-engine","messages":messages,"tools":self.opt.policy.schemas(),
+        let mut req = json!({"model":"amd-engine","messages":messages,"tools":self.opt.policy.schemas_for(self.s),
             "tool_choice":"auto","max_tokens":1,"temperature":0,"seed":self.opt.seed,
             "amd_decision":{"mode":"disabled"}});
         effort(&mut req, self.opt.effort.as_deref());
         let mut ids = self.backend.tokens(&req).await?;
-        let config = self.backend.config().await?;
+        let config = self.opt.settings.limit(self.backend.config().await?)?;
         let reserve = self.opt.per_call.min(self.opt.tokens) as usize
             + if self.opt.reference { 0 } else { 1536 };
         let usable = (config["seq_ctx"].as_u64().context("missing seq_ctx")? as usize)

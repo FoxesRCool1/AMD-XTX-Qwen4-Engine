@@ -8,13 +8,7 @@ from pathlib import Path
 import h14
 import quality as q
 from census_history import database, ending
-
-
-def saved(path, digest):
-    obj = path.parent / "objects" / digest
-    if q.checksum(obj) != digest:
-        raise ValueError("state hash mismatch")
-    return q.load(obj)
+from session_state import saved
 
 
 def trace(path):

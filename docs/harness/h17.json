@@ -1,0 +1,1084 @@
+{
+  "candidate_differences": {
+    "gym-1": [
+      {
+        "fields": [
+          "assistant",
+          "calls_by_tool",
+          "failed",
+          "failures_by_tool",
+          "fresh",
+          "generated",
+          "inputs",
+          "prompts",
+          "rounds",
+          "tools",
+          "usage"
+        ],
+        "mode": "pipe",
+        "task": "getmoto__moto-4990"
+      }
+    ],
+    "local-1": [],
+    "quick-1": []
+  },
+  "criteria": true,
+  "gate": {
+    "blocks": {
+      "gym-1": {
+        "flag": true,
+        "grades": "d2f89cbaf634d7a3ffc133e71ed3eefb2d74cdf4bf7119e944088ce0596c06fe",
+        "guard_s": 1536.103,
+        "pairs": {
+          "pipe-after": {
+            "calls_by_tool": [
+              {
+                "patch": 35,
+                "read": 16,
+                "search": 20,
+                "terminal": 419
+              },
+              {
+                "patch": 37,
+                "read": 16,
+                "search": 20,
+                "terminal": 434
+              }
+            ],
+            "changed": [
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "failed",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "prompts",
+                  "rounds",
+                  "tools",
+                  "usage"
+                ],
+                "key": "getmoto__moto-4990"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "prompts",
+                  "stop",
+                  "usage"
+                ],
+                "key": "getmoto__moto-6701"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "missing_usage",
+                  "prompts",
+                  "rounds",
+                  "stop",
+                  "usage"
+                ],
+                "key": "getmoto__moto-6408"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "fresh",
+                  "generated",
+                  "prompts",
+                  "usage"
+                ],
+                "key": "facebookresearch__hydra-1661"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "prompts",
+                  "stop",
+                  "usage"
+                ],
+                "key": "facebookresearch__hydra-1006"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "prompts",
+                  "stop",
+                  "usage"
+                ],
+                "key": "python__mypy-17071"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "complete",
+                  "failed",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "prompts",
+                  "stop",
+                  "submission",
+                  "tools",
+                  "usage"
+                ],
+                "key": "python__mypy-11966"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "prompts",
+                  "stop",
+                  "usage"
+                ],
+                "key": "python__mypy-15184"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "prompts",
+                  "stop",
+                  "usage"
+                ],
+                "key": "python__mypy-12222"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "complete",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "prompts",
+                  "stop",
+                  "submission",
+                  "usage"
+                ],
+                "key": "python__mypy-16869"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "failed",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "prompts",
+                  "rounds",
+                  "submission",
+                  "tools",
+                  "usage"
+                ],
+                "key": "dask__dask-8597"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "prompts",
+                  "stop",
+                  "usage"
+                ],
+                "key": "dask__dask-6818"
+              }
+            ],
+            "failures_by_tool": [
+              {
+                "patch": 33,
+                "read": 1,
+                "search": 4,
+                "terminal": 57
+              },
+              {
+                "patch": 35,
+                "read": 1,
+                "search": 4,
+                "terminal": 62
+              }
+            ],
+            "flag": true,
+            "groups": 4,
+            "invalid": [
+              0,
+              0
+            ],
+            "losses": 0,
+            "mean_change_95": {
+              "complete": [
+                0.2,
+                0.8
+              ],
+              "failed": [
+                -0.421053,
+                1.35
+              ],
+              "fresh": [
+                -2.222222,
+                579.368421
+              ],
+              "generated": [
+                76.7,
+                458.526316
+              ],
+              "resolved": [
+                0.0,
+                0.0
+              ],
+              "rounds": [
+                0.0,
+                1.95
+              ],
+              "tools": [
+                0.1,
+                2.0
+              ],
+              "wall_s": [
+                -2.314274,
+                8.446222
+              ]
+            },
+            "resolved_by_task": {
+              "dask__dask-6818": [
+                false,
+                false
+              ],
+              "dask__dask-7138": [
+                true,
+                true
+              ],
+              "dask__dask-7656": [
+                true,
+                true
+              ],
+              "dask__dask-8597": [
+                true,
+                true
+              ],
+              "dask__dask-9212": [
+                true,
+                true
+              ],
+              "facebookresearch__hydra-1006": [
+                false,
+                false
+              ],
+              "facebookresearch__hydra-1661": [
+                false,
+                false
+              ],
+              "facebookresearch__hydra-1783": [
+                true,
+                true
+              ],
+              "facebookresearch__hydra-1824": [
+                false,
+                false
+              ],
+              "facebookresearch__hydra-2290": [
+                false,
+                false
+              ],
+              "getmoto__moto-4990": [
+                true,
+                true
+              ],
+              "getmoto__moto-5321": [
+                true,
+                true
+              ],
+              "getmoto__moto-6408": [
+                true,
+                true
+              ],
+              "getmoto__moto-6701": [
+                false,
+                false
+              ],
+              "python__mypy-11966": [
+                false,
+                false
+              ],
+              "python__mypy-12222": [
+                false,
+                false
+              ],
+              "python__mypy-15184": [
+                true,
+                true
+              ],
+              "python__mypy-16869": [
+                true,
+                true
+              ],
+              "python__mypy-17071": [
+                false,
+                false
+              ]
+            },
+            "sign_p": 1.0,
+            "tasks": 19,
+            "totals": {
+              "complete": [
+                10,
+                19
+              ],
+              "failed": [
+                95,
+                102
+              ],
+              "fresh": [
+                176740,
+                182055
+              ],
+              "generated": [
+                72701,
+                77809
+              ],
+              "resolved": [
+                10,
+                10
+              ],
+              "rounds": [
+                474,
+                491
+              ],
+              "tools": [
+                490,
+                507
+              ],
+              "wall_s": [
+                680.0815,
+                717.497834
+              ]
+            },
+            "wins": 0
+          }
+        },
+        "repeat_drift": [],
+        "trials": 38,
+        "wall_s": 1668.329
+      },
+      "local-1": {
+        "flag": false,
+        "grades": "ffbf2d12069c38035bd4b5fa75039e544ba1d527083e7c7ea887cf91a2eea99f",
+        "guard_s": 475.384,
+        "pairs": {
+          "local-after": {
+            "calls_by_tool": [
+              {
+                "apply_patch": 56,
+                "list_files": 18,
+                "read_range": 31,
+                "run_check": 35,
+                "search": 3
+              },
+              {
+                "apply_patch": 56,
+                "list_files": 18,
+                "read_range": 30,
+                "run_check": 35,
+                "search": 3
+              }
+            ],
+            "changed": [
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "missing_usage",
+                  "prompts",
+                  "rounds",
+                  "stop",
+                  "usage"
+                ],
+                "key": "0c2dde7090d60033efef41b37ff5946d308f4e8ae3449969e86db964660be86c"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "checks",
+                  "complete",
+                  "failed",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "prompts",
+                  "resolved",
+                  "rounds",
+                  "stop",
+                  "submission",
+                  "tools",
+                  "tree",
+                  "usage"
+                ],
+                "key": "0d53be94d744b159c036714c1e7227766c4e0d494aa2491d2e01f8e20637af7c"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "complete",
+                  "fresh",
+                  "generated",
+                  "missing_usage",
+                  "prompts",
+                  "rounds",
+                  "stop",
+                  "usage"
+                ],
+                "key": "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "checks",
+                  "failed",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "prompts",
+                  "resolved",
+                  "rounds",
+                  "submission",
+                  "tools",
+                  "tree",
+                  "usage"
+                ],
+                "key": "01716585ff227cb2ecc5e611add4cfe16733c069c51350f25779c1961f2a33db"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "checks",
+                  "complete",
+                  "failed",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "prompts",
+                  "reused",
+                  "rounds",
+                  "stop",
+                  "submission",
+                  "tree",
+                  "usage"
+                ],
+                "key": "017f889ada1f159efcc834fc0fb7b573e359275b29b54328d681f6310cef7a17"
+              },
+              {
+                "fields": [
+                  "assistant",
+                  "calls_by_tool",
+                  "complete",
+                  "failed",
+                  "failures_by_tool",
+                  "fresh",
+                  "generated",
+                  "inputs",
+                  "missing_usage",
+                  "prompts",
+                  "reused",
+                  "rounds",
+                  "stop",
+                  "tools",
+                  "usage"
+                ],
+                "key": "0182a06f56abf59b9e4ac5731531134e86e8fc0b644dc19cf4557aee9785fcb7"
+              }
+            ],
+            "failures_by_tool": [
+              {
+                "apply_patch": 15,
+                "run_check": 26
+              },
+              {
+                "apply_patch": 15,
+                "run_check": 26
+              }
+            ],
+            "flag": false,
+            "groups": 2,
+            "invalid": [
+              0,
+              0
+            ],
+            "losses": 0,
+            "mean_change_95": {
+              "complete": [
+                0.2,
+                0.3
+              ],
+              "failed": [
+                -0.1,
+                0.1
+              ],
+              "fresh": [
+                -24.2,
+                58.7
+              ],
+              "generated": [
+                355.1,
+                407.0
+              ],
+              "resolved": [
+                0.1,
+                0.1
+              ],
+              "rounds": [
+                0.0,
+                0.4
+              ],
+              "tools": [
+                -0.3,
+                0.2
+              ],
+              "wall_s": [
+                0.214444,
+                0.290583
+              ]
+            },
+            "resolved_by_task": {
+              "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+                true,
+                true
+              ],
+              "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+                true,
+                true
+              ],
+              "01716585ff227cb2ecc5e611add4cfe16733c069c51350f25779c1961f2a33db": [
+                false,
+                true
+              ],
+              "017f889ada1f159efcc834fc0fb7b573e359275b29b54328d681f6310cef7a17": [
+                true,
+                true
+              ],
+              "0182a06f56abf59b9e4ac5731531134e86e8fc0b644dc19cf4557aee9785fcb7": [
+                false,
+                false
+              ],
+              "01f427afb82463b3f3618b872eaa1fa2f3eedcc80f2d4396fac7a69f61df170f": [
+                true,
+                true
+              ],
+              "02f4f81749e2ca247a48c08ab908081a934fe0fe477901a43082fb7d20f42e1c": [
+                true,
+                true
+              ],
+              "030eed2663e14000e8396a574e21bcc91f6d6e8d72f387077fb78ca260201841": [
+                true,
+                true
+              ],
+              "032a832711f5b4f045234ef5e1dc1b2dc8f0219ddb2ce298251f4ef4b1de508b": [
+                true,
+                true
+              ],
+              "032b4dbaaffccbcf41eb424d394fed1761e953a0091da6dcdedc0830d176d5d3": [
+                false,
+                false
+              ],
+              "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+                true,
+                true
+              ],
+              "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+                true,
+                true
+              ],
+              "04a7a307120400b6142437e83ea26c56388cc5ba148584feeda15e376da254ed": [
+                true,
+                true
+              ],
+              "04e4502be2ddb87c8b6d5473fc9f9b06e7959022ffda241f537ef269e7ba72ed": [
+                false,
+                false
+              ],
+              "05550a517b75c517a6db9f868dfdb3c315583b9c3af91e7a1aefb042c395b2c4": [
+                true,
+                true
+              ],
+              "05d7a102a40b117a8b1b87a2d6036d64838f155a633f21e3623c7c4cae1b9575": [
+                true,
+                true
+              ],
+              "07d84494670236c34b8f94c73b60d9b92f07363e970666556dd441142d59821d": [
+                true,
+                true
+              ],
+              "0be536efc81fa89b957ebb6283068f76ed770026ad08c7d524a346146b84b0dd": [
+                true,
+                true
+              ],
+              "0c2dde7090d60033efef41b37ff5946d308f4e8ae3449969e86db964660be86c": [
+                false,
+                false
+              ],
+              "0d53be94d744b159c036714c1e7227766c4e0d494aa2491d2e01f8e20637af7c": [
+                false,
+                true
+              ]
+            },
+            "sign_p": 0.5,
+            "tasks": 20,
+            "totals": {
+              "complete": [
+                15,
+                20
+              ],
+              "failed": [
+                41,
+                41
+              ],
+              "fresh": [
+                59123,
+                59468
+              ],
+              "generated": [
+                35768,
+                43389
+              ],
+              "resolved": [
+                14,
+                16
+              ],
+              "rounds": [
+                164,
+                168
+              ],
+              "tools": [
+                143,
+                142
+              ],
+              "wall_s": [
+                181.20784,
+                186.258102
+              ]
+            },
+            "wins": 2
+          }
+        },
+        "repeat_drift": [],
+        "trials": 40,
+        "wall_s": 497.049
+      },
+      "quick-1": {
+        "flag": false,
+        "grades": "03c610eaecce4bcafd47273198771f869c95498cc883184766e5998f9e2fed90",
+        "guard_s": 205.487,
+        "pairs": {
+          "local-after": {
+            "calls_by_tool": [
+              {
+                "apply_patch": 14,
+                "list_files": 2,
+                "read_range": 4,
+                "run_check": 6
+              },
+              {
+                "apply_patch": 14,
+                "list_files": 2,
+                "read_range": 4,
+                "run_check": 6
+              }
+            ],
+            "changed": [],
+            "failures_by_tool": [
+              {
+                "apply_patch": 3,
+                "run_check": 2
+              },
+              {
+                "apply_patch": 3,
+                "run_check": 2
+              }
+            ],
+            "flag": false,
+            "groups": 2,
+            "invalid": [
+              0,
+              0
+            ],
+            "losses": 0,
+            "mean_change_95": {
+              "complete": [
+                0.0,
+                0.0
+              ],
+              "failed": [
+                0.0,
+                0.0
+              ],
+              "fresh": [
+                0.0,
+                0.0
+              ],
+              "generated": [
+                0.0,
+                0.0
+              ],
+              "resolved": [
+                0.0,
+                0.0
+              ],
+              "rounds": [
+                0.0,
+                0.0
+              ],
+              "tools": [
+                0.0,
+                0.0
+              ],
+              "wall_s": [
+                -1.249683,
+                -0.01302
+              ]
+            },
+            "resolved_by_task": {
+              "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+                true,
+                true
+              ],
+              "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+                true,
+                true
+              ],
+              "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+                true,
+                true
+              ],
+              "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+                true,
+                true
+              ]
+            },
+            "sign_p": 1.0,
+            "tasks": 4,
+            "totals": {
+              "complete": [
+                4,
+                4
+              ],
+              "failed": [
+                5,
+                5
+              ],
+              "fresh": [
+                11742,
+                11742
+              ],
+              "generated": [
+                7354,
+                7354
+              ],
+              "resolved": [
+                4,
+                4
+              ],
+              "rounds": [
+                28,
+                28
+              ],
+              "tools": [
+                26,
+                26
+              ],
+              "wall_s": [
+                39.030567,
+                36.50516
+              ]
+            },
+            "wins": 0
+          },
+          "pipe-after": {
+            "calls_by_tool": [
+              {
+                "patch": 1,
+                "terminal": 10
+              },
+              {
+                "patch": 1,
+                "terminal": 10
+              }
+            ],
+            "changed": [],
+            "failures_by_tool": [
+              {
+                "patch": 1,
+                "terminal": 3
+              },
+              {
+                "patch": 1,
+                "terminal": 3
+              }
+            ],
+            "flag": false,
+            "groups": 2,
+            "invalid": [
+              0,
+              0
+            ],
+            "losses": 0,
+            "mean_change_95": {
+              "complete": [
+                0.0,
+                0.0
+              ],
+              "failed": [
+                0.0,
+                0.0
+              ],
+              "fresh": [
+                0.0,
+                0.0
+              ],
+              "generated": [
+                0.0,
+                0.0
+              ],
+              "resolved": [
+                0.0,
+                0.0
+              ],
+              "rounds": [
+                0.0,
+                0.0
+              ],
+              "tools": [
+                0.0,
+                0.0
+              ],
+              "wall_s": [
+                0.07328,
+                0.254335
+              ]
+            },
+            "resolved_by_task": {
+              "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+                true,
+                true
+              ],
+              "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+                true,
+                true
+              ],
+              "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+                true,
+                true
+              ],
+              "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+                true,
+                true
+              ]
+            },
+            "sign_p": 1.0,
+            "tasks": 4,
+            "totals": {
+              "complete": [
+                4,
+                4
+              ],
+              "failed": [
+                4,
+                4
+              ],
+              "fresh": [
+                9311,
+                9311
+              ],
+              "generated": [
+                5538,
+                5538
+              ],
+              "resolved": [
+                4,
+                4
+              ],
+              "rounds": [
+                15,
+                15
+              ],
+              "tools": [
+                11,
+                11
+              ],
+              "wall_s": [
+                31.761621,
+                32.416852
+              ]
+            },
+            "wins": 0
+          }
+        },
+        "repeat_drift": [],
+        "trials": 16,
+        "wall_s": 217.15
+      }
+    },
+    "close_turns": true,
+    "edit_handles": false,
+    "flag": true,
+    "kv_hot": 65536,
+    "plan_sha256": "5611d306253494a8c24108e82ce1bc3dca8389795a97f810fabf7b3b3e3b806d",
+    "seed": 11,
+    "sha256": {
+      "after-cli": "0ebde17ec83f933695ce13b784a97263fcfb371f24fe7713256a4ab4f1a5f801",
+      "before-cli": "0ebde17ec83f933695ce13b784a97263fcfb371f24fe7713256a4ab4f1a5f801",
+      "census_history.py": "38945e1259f5b897160b111579acaff2431bb0b9c4fe122f3ef9b2df65e02d4a",
+      "cohort.py": "976f4c7c11b8f50db9b79ea85bbd341afb7fa6872072c1ebed5a3b459fc17c85",
+      "cohort_evidence.py": "3f7c79ca866209e16bd531b160556e7da6f922574873d2bfc6346e65d8d6c183",
+      "cohort_speed.py": "5b99d39ebdbf853c0044300006a68f52738c9c68cc146333fc6dc3375e7f7328",
+      "cohort_tasks.py": "db3fcf2662ddb07b9512e203490826e4f31dbfa4270bab91724c8e771a81dbdc",
+      "cohort_trial.py": "68d30d04fa0c14b14a5f721dd982d929ac421dfbf8d07958257ef78b2301b298",
+      "common.py": "a14d991848a05a7614318425554e24c5a21e73634b8875fe98cdcb5b77643511",
+      "gate.py": "129a8c51345fce77887fc1e3d89709438d8c611002f0b4aa164296efb2814675",
+      "gym.py": "9f4f7778212223725b1e445da48331bbe982ae738fee5c81370a848e4d51de56",
+      "h12_matrix.py": "dfc7507feb96d47c5e5bac10c158cef7527f956ef89367dce6cf30bda6427cc2",
+      "h14_report.py": "534e1cb50783aba1c760f9471e596521d642a569a04e46ef422f5c60d400a860",
+      "quality.py": "a2acfe45c87fa179cdc6ce4d47e8c7345c65917240d0d0f7d941eb8c751bd3ec",
+      "server": "805b2c205d0780fecabcb44ddf10b6c214cec7522ab89c89656c51d4efee87c8",
+      "xtx.sh": "fc5781ce74b354c58a0e2c59d38980850fdf0fd351edd1f0ab8f14e7eee790d7"
+    },
+    "tiers": {
+      "gym": "895803edba7ceca51d2929f4063a06d3a52f1202eb168757217671eff2c2e416",
+      "local": "fe0c1670503bf7a1d7cc95246acd9256d6df13da427d77a2446d8a1b325c29b7",
+      "quick": "131f0dcf5232905a697360fccf9fa8356f3e70b2efdb44c83ff40436ffa095c0"
+    }
+  },
+  "passed": false,
+  "same_build": true,
+  "scores": {
+    "gym-pipe": {
+      "after": {
+        "budget": 11,
+        "closing_length": 0,
+        "closing_tokens": 3390,
+        "invalid_groups": 0,
+        "missing": 0,
+        "notices": 3,
+        "ordinary": 8,
+        "resolved_unfinished": 0,
+        "response length limit": 1,
+        "selected_step": 11,
+        "tool round limit": 10,
+        "turns": 19,
+        "unsupported": 0,
+        "verified": 0
+      },
+      "before": {
+        "invalid_groups": 0,
+        "missing": 9,
+        "notices": 0,
+        "ordinary": 10,
+        "resolved_unfinished": 3,
+        "turns": 19,
+        "unsupported": 0
+      },
+      "criteria": true
+    },
+    "local-local": {
+      "after": {
+        "budget": 4,
+        "closing_length": 2,
+        "closing_tokens": 1728,
+        "invalid_groups": 1,
+        "missing": 0,
+        "notices": 2,
+        "ordinary": 16,
+        "resolved_unfinished": 0,
+        "response length limit": 4,
+        "selected_step": 2,
+        "turns": 20,
+        "unsupported": 0,
+        "verified": 0
+      },
+      "before": {
+        "invalid_groups": 0,
+        "missing": 5,
+        "notices": 0,
+        "ordinary": 15,
+        "resolved_unfinished": 2,
+        "turns": 20,
+        "unsupported": 0
+      },
+      "criteria": true
+    },
+    "quick-local": {
+      "after": {
+        "invalid_groups": 0,
+        "missing": 0,
+        "notices": 0,
+        "ordinary": 4,
+        "resolved_unfinished": 0,
+        "turns": 4,
+        "unsupported": 0
+      },
+      "before": {
+        "invalid_groups": 0,
+        "missing": 0,
+        "notices": 0,
+        "ordinary": 4,
+        "resolved_unfinished": 0,
+        "turns": 4,
+        "unsupported": 0
+      },
+      "criteria": true
+    },
+    "quick-pipe": {
+      "after": {
+        "invalid_groups": 0,
+        "missing": 0,
+        "notices": 0,
+        "ordinary": 4,
+        "resolved_unfinished": 0,
+        "turns": 4,
+        "unsupported": 0
+      },
+      "before": {
+        "invalid_groups": 0,
+        "missing": 0,
+        "notices": 0,
+        "ordinary": 4,
+        "resolved_unfinished": 0,
+        "turns": 4,
+        "unsupported": 0
+      },
+      "criteria": true
+    }
+  }
+}

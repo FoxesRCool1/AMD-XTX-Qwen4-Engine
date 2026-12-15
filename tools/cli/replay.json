@@ -1,0 +1,6 @@
+[
+  {
+    "choices": [{"message":{"content":"This is a local replay. Press F5 to inspect settings or Ctrl+P to browse actions."},"finish_reason":"stop"}],
+    "usage": {"completion_tokens": 24}
+  }
+]

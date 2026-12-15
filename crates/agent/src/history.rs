@@ -25,9 +25,12 @@ pub fn direct(text: &str) -> Option<Direct> {
         return Some(Direct::Status);
     }
     match text.trim().to_lowercase().as_str() {
-        "teste es bitte nochmal." | "teste es nochmal" | "test again" | "test it again." => {
-            Some(Direct::Check)
-        }
+        "teste nochmal"
+        | "teste nochmal."
+        | "teste es bitte nochmal."
+        | "teste es nochmal"
+        | "test again"
+        | "test it again." => Some(Direct::Check),
         "warum haben wir das verworfen?" | "why did we reject it?" => Some(Direct::Evidence),
         _ => None,
     }
@@ -58,11 +61,11 @@ impl Job<'_> {
         ];
         messages.extend(settled.messages.clone());
         messages.push(json!({"role":"user","content":question}));
-        let config = self.backend.config().await?;
+        let config = self.opt.settings.limit(self.backend.config().await?)?;
         media::expand(&self.db.obj, &settled, &mut messages, &config)?;
         let limit = self.opt.per_call.min(self.opt.tokens).min(1024);
         let mut req = json!({"model":"amd-engine","messages":messages,"stream":true,"stream_options":{"include_usage":true},"seed":self.opt.seed,"max_tokens":limit});
-        experiments::effort(&mut req, self.opt.effort.as_deref());
+        self.opt.configure(&mut req);
         if config["decision_mode"].is_string() {
             req["amd_decision"] = json!({"mode":"disabled"});
         }
@@ -163,7 +166,10 @@ impl Job<'_> {
                     db.save(s, cmd, json!({"value":arg}), true)?;
                 }
             }
-            _ => bail!("{HELP}"),
+            _ => bail!(
+                "Unknown command {}. Use /help for commands.",
+                ui::clean(&cmd[..cmd.floor_char_boundary(64)])
+            ),
         }
         Ok(json!({"status":s.status(&db.branch),"pins":s.pins}))
     }

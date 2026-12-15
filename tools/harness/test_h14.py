@@ -168,7 +168,7 @@ class StableResults(unittest.TestCase):
         self.assertEqual(ids, [call_id + "0", call_id + "1"])
         self.assertEqual(sum(k == "tool_reuse" for k, _, _ in events), 1)
         obj = dbpath.parent / "objects"
-        saved = json.loads((obj / events[-1][2]).read_bytes())
+        saved = h14_report.saved(dbpath, events[-1][2])
         messages = saved["messages"]
         for i in (2, 4):
             self.assertEqual(messages[i - 1]["tool_calls"][0]["id"], messages[i]["tool_call_id"])

@@ -14,11 +14,13 @@ if __package__:
     from .compaction_cases import CompactionCases
     from .experiment_cases import ExperimentCases
     from .history_cases import HistoryCases
+    from .session_state import saved
     from .swarm_cases import SwarmCases
 else:
     from compaction_cases import CompactionCases
     from experiment_cases import ExperimentCases
     from history_cases import HistoryCases
+    from session_state import saved
     from swarm_cases import SwarmCases
 
 
@@ -31,6 +33,9 @@ class TestAgent(CompactionCases, ExperimentCases, HistoryCases, SwarmCases, unit
         self.project.mkdir()
         self.env = dict(os.environ, AMD_AGENT_HOME=str(self.root / "state"))
         self.bin = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+
+    def saved(self, key):
+        return saved(next(self.root.rglob("history.sqlite")), key)
 
     def cmd(self, sub, *args):
         return [self.bin, "agent", sub, "--workspace", self.project, "--json", *args]

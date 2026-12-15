@@ -123,10 +123,12 @@ class HistoryCases:
         self.assertFalse(self.call("check", "--check", "python")["valid"])
         self.assertFalse(self.call("status")["current"])
         with self.db() as db:
-            db.executescript("drop table reports; drop table retired; pragma user_version=1;")
+            db.executescript(
+                "drop table reports; drop table retired; drop table round_timings; pragma user_version=1;"
+            )
         self.call("pin", "keep current files")
         with self.db() as db:
-            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 4)
             self.assertEqual(db.execute("select count(*) from reports").fetchone()[0], 1)
         self.assertEqual(self.call("recall")["pins"], ["keep current files"])
         self.assertFalse(self.call("status")["current"])
@@ -140,12 +142,9 @@ class HistoryCases:
                 paths = list(self.root.rglob("history.sqlite"))
                 if paths:
                     with closing(sqlite3.connect(paths[0])) as db:
-                        if (
-                            db.execute("pragma user_version").fetchone()[0]
-                            and db.execute(
-                                "select 1 from events where kind='check_start'"
-                            ).fetchone()
-                        ):
+                        if db.execute("pragma user_version").fetchone()[0] and db.execute(
+                            "select 1 from events where kind='check_start'"
+                        ).fetchone():
                             break
                 time.sleep(0.02)
             else:
@@ -167,15 +166,17 @@ class HistoryCases:
     def test_v2_read_and_upgrade(self):
         self.call("pin", "frozen")
         with self.db() as db:
-            db.executescript("drop table retired; pragma user_version=2;")
+            db.executescript("drop table retired; drop table round_timings; pragma user_version=2;")
         self.assertEqual(self.call("tree")[-1]["kind"], "/pin")
         self.assertEqual(self.call("recall")["pins"], ["frozen"])
         self.assertFalse(self.call("gc")["applied"])
         with self.db() as db:
             self.assertEqual(db.execute("pragma user_version").fetchone()[0], 2)
+            self.assertIsNone(db.execute("select 1 from sqlite_schema where name='round_timings'").fetchone())
         self.call("fork", "new")
         with self.db() as db:
-            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("select count(*) from round_timings").fetchone()[0], 0)
         self.assertEqual(self.call("tree")[-1]["heads"], ["main", "new"])
 
     def test_retention_and_stale_merge(self):
@@ -369,8 +370,7 @@ class HistoryCases:
         self.assertEqual(self.revision("status"), origin)
         # Rebuild a missing memo from the immutable workspace on the next read.
         read_id = self.replay_tools(read)
-        state = json.loads(next(self.root.rglob(self.call("tree")[-1]["state"])).read_text())
-        previous = json.loads(next(self.root.rglob(tree[-1]["state"])).read_text())
+        state, previous = (self.saved(t[-1]["state"]) for t in (self.call("tree"), tree))
         key, = set(state["cache"].values()) - set(previous["cache"].values())
         memo = next(self.root.rglob(key))
         memo.unlink()

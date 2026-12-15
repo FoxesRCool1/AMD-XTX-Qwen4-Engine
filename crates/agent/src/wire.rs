@@ -31,9 +31,24 @@ pub struct Decoder {
     id: Option<String>,
     total: usize,
 }
+pub(super) fn error_detail(value: &Value, fallback: &str) -> String {
+    let error = value.get("error").unwrap_or(value);
+    let text = error["message"]
+        .as_str()
+        .or_else(|| error.as_str())
+        .unwrap_or(fallback);
+    ui::clean(&text[..text.floor_char_boundary(1024)])
+}
+
 impl Decoder {
+    pub fn text(&self) -> &str {
+        &self.reply.text
+    }
     fn event(&mut self, v: Value) -> Result<()> {
-        ensure!(!self.done && v.get("error").is_none(), "failed stream");
+        ensure!(!self.done, "failed stream");
+        if v.get("error").is_some() {
+            bail!("failed stream · {}", error_detail(&v, "server error"));
+        }
         if let Some(id) = v["id"].as_str() {
             ensure!(self.id.get_or_insert(id.into()) == id, "mixed streams");
         }
@@ -109,14 +124,21 @@ impl Decoder {
         }
         Ok(())
     }
-    pub fn finish(mut self, sse: bool) -> Result<Reply> {
+    pub fn finish(mut self, sse: bool, recover: bool) -> Result<Reply> {
         if sse {
             ensure!(self.done && self.buf.is_empty(), "truncated stream")
         } else {
             self.event(serde_json::from_slice(&self.buf)?)?;
         }
-        let r = self.reply;
+        let mut r = self.reply;
         ensure!(r.usage["completion_tokens"].is_u64(), "missing usage");
+        // A length cut can contain fragments of a mutating call. Only the
+        // usage is meaningful, never its arguments or visible text.
+        if recover && r.finish == "length" {
+            r.calls.clear();
+            r.text.clear();
+            return Ok(r);
+        }
         ensure!(
             if r.calls.is_empty() {
                 r.finish == "stop" && !r.text.trim().is_empty()
@@ -133,7 +155,7 @@ impl Decoder {
                     && !c.id.is_empty()
                     && ids.insert(&c.id)
                     && !c.name.is_empty()
-                    && serde_json::from_str::<Value>(&c.arguments)?.is_object(),
+                    && (recover || serde_json::from_str::<Value>(&c.arguments)?.is_object()),
                 "invalid tool call"
             );
         }
@@ -150,11 +172,11 @@ fn utf8_interleaved() {
         let mut d = Decoder::default();
         d.push(&raw.as_bytes()[..cut], true, 0).unwrap();
         d.push(&raw.as_bytes()[cut..], true, 1).unwrap();
-        let r = d.finish(true).unwrap();
+        let r = d.finish(true, false).unwrap();
         assert_eq!(r.text, "Ä😀");
         assert_eq!(r.calls[&1].arguments, "{}");
     }
     let mut d = Decoder::default();
     d.push(&raw.as_bytes()[..raw.len() - 10], true, 1).unwrap();
-    assert!(d.finish(true).is_err());
+    assert!(d.finish(true, false).is_err());
 }

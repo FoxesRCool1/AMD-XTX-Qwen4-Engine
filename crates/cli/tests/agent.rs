@@ -423,7 +423,9 @@ fn a_failed_run_or_chat_line_leaves_the_session_usable() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(rows.len(), 4);
-    assert!(rows[0]["error"].as_str().unwrap().contains("agent doctor"));
+    let error = rows[0]["error"].as_str().unwrap();
+    assert!(error.contains("/foo") && error.contains("/help"));
+    assert_eq!(error.lines().count(), 1);
     assert_eq!(rows[1]["error"], "no draft");
     assert_eq!(rows[2]["error"], "replay exhausted");
     assert_eq!(rows[3]["data"]["turn"], 3);

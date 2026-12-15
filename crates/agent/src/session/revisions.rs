@@ -56,7 +56,10 @@ impl State {
     // Tool calls and their results are a single unit. An interrupted group
     // must never become a valid restore point via a pin or other command.
     pub(crate) fn validate_commit(&self) -> Result<()> {
-        ensure!(self.pending.is_none(), "unresolved effect");
+        ensure!(
+            self.pending.is_none(),
+            "unresolved effect, inspect /status then use /restore last"
+        );
         validate_messages(&self.messages)
     }
 }
