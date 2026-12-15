@@ -107,6 +107,7 @@ pub struct Gpu {
     pub ts_period_ns: f64,
     pub name: String,
     priority: bool,
+    admission: Admission,
     /// `/sys/bus/pci/devices/<address>` of this card (from `VK_EXT_pci_bus_info`): the kernel's VRAM
     /// counters, which bound [`Gpu::budget`] for the device heap.
     sysfs: Option<std::path::PathBuf>,
@@ -156,6 +157,22 @@ impl std::ops::AddAssign for HostClock {
     }
 }
 
+/// Vulkan handles have explicit destruction. Until Gpu owns them, unwind
+/// partial initialization in reverse order on every error path.
+struct Rollback<F: FnOnce()>(Option<F>);
+impl<F: FnOnce()> Rollback<F> {
+    fn disarm(mut self) {
+        self.0.take();
+    }
+}
+impl<F: FnOnce()> Drop for Rollback<F> {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.0.take() {
+            cleanup();
+        }
+    }
+}
+
 impl Gpu {
     /// Opens the RDNA3 card (developed on the RX 7900 XTX) with a compute-only queue.
     pub fn new() -> Result<Gpu> {
@@ -171,6 +188,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreateInstance")?;
+            let undo_instance = Rollback(Some(|| instance.destroy_instance(None)));
             let pdev = pick::choose(&instance)?;
             let mut driver = vk::PhysicalDeviceDriverProperties::default();
             let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
@@ -283,6 +301,7 @@ impl Gpu {
             let device = instance
                 .create_device(pdev, &dci, None)
                 .ctx("vkCreateDevice")?;
+            let undo_device = Rollback(Some(|| device.destroy_device(None)));
             let queue = device.get_device_queue(queue_family, 0);
             let cmd_pool = device
                 .create_command_pool(
@@ -292,6 +311,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreateCommandPool")?;
+            let undo_commands = Rollback(Some(|| device.destroy_command_pool(cmd_pool, None)));
             let query_pool = device
                 .create_query_pool(
                     &vk::QueryPoolCreateInfo::default()
@@ -300,6 +320,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreateQueryPool")?;
+            let undo_queries = Rollback(Some(|| device.destroy_query_pool(query_pool, None)));
             let pcr = [vk::PushConstantRange {
                 stage_flags: vk::ShaderStageFlags::COMPUTE,
                 offset: 0,
@@ -311,6 +332,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreatePipelineLayout")?;
+            let undo_layout = Rollback(Some(|| device.destroy_pipeline_layout(layout, None)));
             let mem_props = instance.get_physical_device_memory_properties(pdev);
             let find = |h: Heap| {
                 (0..mem_props.memory_type_count).find(|&i| {
@@ -321,6 +343,11 @@ impl Gpu {
             };
             let memory_types = [find(Heap::Device), find(Heap::Bar), find(Heap::Host)];
             let fault = fault.then(|| ash::ext::device_fault::Device::new(&instance, &device));
+            undo_layout.disarm();
+            undo_queries.disarm();
+            undo_commands.disarm();
+            undo_device.disarm();
+            undo_instance.disarm();
             let gpu = Gpu {
                 _entry: entry,
                 instance,
@@ -337,6 +364,7 @@ impl Gpu {
                 ts_period_ns: props.limits.timestamp_period as f64,
                 name,
                 priority,
+                admission: Admission::new(driver.driver_id),
                 sysfs,
                 #[cfg(feature = "transfer-profile")]
                 transfers: Default::default(),

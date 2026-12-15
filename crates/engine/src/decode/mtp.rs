@@ -29,7 +29,11 @@ impl<'g> Decoder<'g> {
         run: MtpRun,
         cache: AttnCache,
     ) -> u64 {
-        let (k, s, m) = (&self.k, &self.s, &self.mtp);
+        let (k, s, m) = (
+            &self.k,
+            &self.s,
+            self.mtp.weights.as_ref().expect("MTP weights disabled"),
+        );
         #[repr(C)]
         #[derive(Clone, Copy)]
         struct InArgs {

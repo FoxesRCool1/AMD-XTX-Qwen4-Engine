@@ -20,6 +20,7 @@ pub(super) struct Shop<'w, 'g, 'd> {
     pub(super) g: &'g Gpu,
     pub(super) w: &'w model::Weights,
     pub(super) eog: &'w [u32],
+    pub(super) park: usize,
     pub(super) opt: &'w Options,
     pub(super) dec: &'d mut Decoder<'g>,
     pub(super) sess: &'d mut Session,
@@ -125,16 +126,12 @@ impl<'w> Run<'w> {
         // A cold request takes over the decoder. Older parked conversations
         // still own their host buffers and can be resumed by later requests.
         let (mut cold, mut cold_park) = (None, None);
-        let mut keep = (
-            spec::Config::CKPT_EVERY,
-            spec::Config::CKPT_GEN,
-            shop.opt.park,
-        );
+        let mut keep = (spec::Config::CKPT_EVERY, spec::Config::CKPT_GEN, shop.park);
         if !req.cache_prompt {
             let mut stats = Box::<spec::Stats>::default();
             if let Err(e) = shop
                 .sess
-                .park_live_with_stats(shop.dec, shop.opt.park, &mut stats)
+                .park_live_with_stats(shop.dec, shop.park, &mut stats)
             {
                 return Start::fatal(sink, Failure::Internal(format!("parking: {e}")));
             }

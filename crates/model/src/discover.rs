@@ -7,9 +7,32 @@ use std::path::{Path, PathBuf};
 /// An explicit file bypasses discovery, including for `quant-check` on an unsupported file.
 /// Only dedicated model directories are scanned. Never probe arbitrary downloads.
 pub fn resolve_model(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
-    match explicit {
+    let path = match explicit {
         Some(path) => selected(path),
         None => default_model()?.map_or_else(locate::find_model, Ok),
+    }?;
+    let shards = gguf::shard_paths(&path);
+    if !shards.contains(&path) {
+        return Err(format!("invalid shard number in {}", path.display()));
+    }
+    for shard in shards {
+        if !shard.is_file() {
+            return Err(format!(
+                "cannot open {}: keep all readable shards beside one another with matching names",
+                shard.display()
+            ));
+        }
+    }
+    Ok(path)
+}
+
+pub fn model_source(explicit: bool) -> &'static str {
+    if explicit {
+        "--model"
+    } else if locate::model_override().is_some() {
+        "AMD_ENGINE_MODEL"
+    } else {
+        "automatic search"
     }
 }
 
@@ -76,7 +99,10 @@ fn in_dir(dir: &Path) -> Result<Option<PathBuf>, String> {
     for path in candidates {
         let second = gguf::shard_paths(&path).pop().unwrap();
         if !second.is_file() {
-            errors.push(format!("missing {}", second.display()));
+            errors.push(format!(
+                "missing {}, place it beside the first shard",
+                second.display()
+            ));
         } else if multiple && let Err(e) = Weights::open(&path) {
             errors.push(format!("{}: {e}", path.display()));
         } else {

@@ -67,9 +67,13 @@ impl References {
             }
         }
         for key in state.cache.values() {
-            self.add(key);
-            if self.caches.insert(key.clone()) {
-                let result = serde_json::from_slice(&obj.get(key)?)?;
+            if obj.get(key).is_ok() {
+                self.add(key);
+            }
+            if self.caches.insert(key.clone())
+                && let Ok(bytes) = obj.read_memo(key)
+            {
+                let result = serde_json::from_slice(&bytes)?;
                 self.result(&result);
             }
         }
@@ -87,6 +91,17 @@ impl References {
     }
 }
 
+// Even an unreferenced hash-shaped filename can belong to a user.
+// Preserve legacy unmarked files and any open or mapped object.
+fn removable(path: &Path, key: &str) -> Option<File> {
+    let f = artifact::open(path).ok()?;
+    (artifact::owned(&f, &format!("object:{key}"))
+        && artifact::exclusive(&f)
+        && artifact::same(&f, path)
+        && artifact::leased(&f))
+    .then_some(f)
+}
+
 struct Revision {
     key: String,
     stable: bool,
@@ -97,7 +112,7 @@ impl Store {
     pub(crate) fn verify_objects(&self, state: &mut State) -> Result<()> {
         // A read memo is replaceable. Missing source files, archives and
         // evidence, in contrast, must stop a restore before moving the head.
-        state.cache.retain(|_, key| self.obj.get(key).is_ok());
+        state.cache.retain(|_, key| self.obj.read_memo(key).is_ok());
         let mut refs = References::default();
         refs.trace(&self.obj, state)?;
         refs.verify(&self.obj)
@@ -187,9 +202,10 @@ impl Store {
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
                 && !refs.counts.contains_key(&key)
                 && entry.file_type()?.is_file()
+                && let Some(file) = removable(&entry.path(), &key)
             {
-                bytes += entry.metadata()?.len();
-                unused.push(entry.path());
+                bytes += file.metadata()?.len();
+                unused.push((entry.path(), key));
             }
         }
         let expired: Vec<i64> = revisions
@@ -207,7 +223,8 @@ impl Store {
                 }
             }
             tx.commit()?;
-            for path in &unused {
+            for (path, key) in &unused {
+                let _lease = removable(path, key).context("object identity or use changed")?;
                 fs::remove_file(path)?;
             }
             directory.sync_all()?;

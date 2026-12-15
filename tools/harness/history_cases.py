@@ -256,7 +256,7 @@ class HistoryCases:
         dropped = self.call("attach", note)["id"]
         self.call("restore", "1")
         objects = next(self.root.rglob("objects"))
-        untouched = objects / "not-an-object"
+        untouched = objects / ("a" * 64)
         untouched.write_text("leave alone")
         args = ["gc", "--keep", "1", "--apply"]
         with (objects.parent / "writer").open() as writer:

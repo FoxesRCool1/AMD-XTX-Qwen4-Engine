@@ -3,6 +3,8 @@ amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
   --mode read-only|isolated-edit --check python|make|node
   --effort off|low|high|xhigh --seed 11 --seconds 900 --tokens 32768
   --rounds 32 --per-call 8192 --non-stream --json --replay FILE
+  --offline (direct status only in non-Git workspaces) --diagnostics (JSON on stderr)
+  --spec N (native draft depth, 0 disables MTP)
   --checkpoint (native main branch, local run/chat/resume)
   --attach FILE (repeatable) --reference --tool-overlap
   --stable-tool-results (omit tool timing from new model messages)

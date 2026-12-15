@@ -13,11 +13,13 @@ use std::time::{Duration, Instant};
 mod backend;
 mod check;
 mod context;
+mod controls;
 mod experiments;
 mod history;
 mod media;
 mod runtime;
 mod session;
+pub mod storage;
 mod swarm;
 mod tools;
 mod wire;
@@ -70,6 +72,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         effort: None,
         seed: 11,
         stable_tool_results: false,
+        diagnostics: false,
         reference: false,
         experiments: Default::default(),
         attachments: vec![],
@@ -78,6 +81,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
     let mut collect = false;
     let mut native = Vec::<String>::new();
     let mut json_mode = false;
+    let mut offline = false;
     let mut replay = None;
     let mut task = vec![];
     while let Some(a) = args.next() {
@@ -143,6 +147,9 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             "--draft-prefill" => opts.experiments.draft_prefill = true,
             #[cfg(feature = "blink")]
             "--shadow" => opts.experiments.set_shadow(Path::new(val()?)),
+            "--offline" => offline = true,
+            "--diagnostics" => opts.diagnostics = true,
+            "--spec" => native.extend([a.clone(), val()?.into()]),
             "--json" => json_mode = true,
             "--non-stream" => opts.stream = false,
             "--reference" => opts.reference = true,
@@ -178,31 +185,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
                 && matches!(command, "run" | "chat" | "resume")),
         "--checkpoint needs local native run, chat or resume"
     );
-    let fast = matches!(
-        command,
-        "status"
-            | "diff"
-            | "gc"
-            | "pick"
-            | "tree"
-            | "switch"
-            | "fork"
-            | "recall"
-            | "restore"
-            | "cancel"
-            | "correct"
-            | "attach"
-            | "pin"
-            | "unpin"
-            | "apply"
-            | "check"
-            | "context"
-            | "merge"
-    ) || (opts.attachments.is_empty()
-        && matches!(command, "btw" | "run")
-        && !opts.policy.remote
-        && !opts.reference
-        && history::status_question(&task));
+    let fast = controls::fast(command, &task, &opts);
     ensure!(
         !opts.policy.remote || opts.attachments.is_empty(),
         "no task attachments"
@@ -219,6 +202,18 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             && !opts.policy.remote
             && history::status_question(&task)
             && opts.attachments.is_empty());
+    if offline {
+        ensure!(
+            status_only
+                && fast
+                && command != "correct"
+                && !root.join(".git").exists()
+                && opts.policy.check.is_none()
+                && !opts.policy.remote
+                && opts.attachments.is_empty(),
+            "--offline agent permits only direct status in non-Git workspaces; run inference with amd-engine-server --offline"
+        );
+    }
     // A native client must take the session lease before allocating the model.
     let session_store = if command == "doctor" {
         None
@@ -325,7 +320,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             Ok(match cmd {
                 "/draft" if command == "chat" => lines.draft(&mut job, arg, &mut draft).await?,
                 "/submit" => job.message(&submitted).await?,
-                "/status" => s.status(&db.branch),
+                "/status" => db.status(&s),
                 "/diff" => job.diff(arg)?,
                 "/pick" => job.pick(arg).await?,
                 "/correct" if command == "correct" => db.correct(arg)?,
@@ -367,6 +362,9 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             }
             Err(e) => return Err(e),
         };
+        if opts.diagnostics {
+            controls::report(status_only || cmd == "/status", &data);
+        }
         let row =
             json!({"schema":1,"session":session,"branch":db.branch,"commit":db.head,"data":data});
         if json_mode {

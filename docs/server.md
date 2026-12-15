@@ -38,6 +38,28 @@ so a successful response does not reserve the card for another application.
 Driver memory counters can lag behind the worker. Check available VRAM before
 starting another workload. If the worker is unavailable, the request returns HTTP 503.
 
+After a session, cancellation or retryable load failure the worker checks all tracked heaps and drops the
+Vulkan device. With a Linux VRAM counter it waits up to two seconds for
+usage to return within 256 MiB of the pre-load value. Another workload can
+delay or prevent confirmation. Failure to confirm returns 503. On Linux
+the worker also discards resident GGUF pages when it has unique access.
+The server retains read-only mappings for reload. OS page cache is separate.
+
+POST /sleep closes inference admission and queues release behind previously
+admitted jobs. Both chat APIs return 503 with engine_asleep and instructions
+to POST /resume. GET /health reports asleep while this gate is closed.
+Health and metadata remain available. Resume reopens admission without
+loading. An overlapping resume can reopen the gate before release finishes.
+Sleep shares the unload slot. Its default wait is 60 seconds. A positive
+--unload-timeout sets both waits. HTTP 504 or client disconnect during sleep
+keeps the release queued and the gate closed until resume. Set a finite
+timeout for ordinary unload when jobs may run long.
+
+On SIGINT or SIGTERM the Linux server drops connections, cancels requests
+and joins its engine worker. A stopped process releases mappings and the
+listener. A hard kill has no graceful teardown. Checkpoint publication and
+restart are covered separately in the [resource report](resource-integrity-report.md).
+
 `GET /health` includes `loaded` and `pending`. The latter counts queued and
 running generation requests. A server that is preloading can report both
 `loaded: false` and `pending: 0` until the model is ready.
@@ -57,6 +79,28 @@ with `Retry-After: 1`. If the unload client disconnects or times out while queue
 the worker skips the abandoned command. Teardown already in progress finishes. Each turn allows up to
 16,384 image embeddings. Messages between assistant replies share that limit.
 Images from earlier turns still count toward the context and the request body limit of 64 MiB.
+
+### Optional components
+
+Omit `--mmproj` to keep vision off. With `--spec 0` the server skips
+the MTP revision digest, upload of block 40, draft tensor addresses,
+MTP prefill and drafting. Shared tensor metadata, kernels and the common
+cache layout remain. An explicit `--hash-weights` reads the entire file.
+The server itself starts no agent and saves no native prompt checkpoint.
+
+Leave `AMD_DECISION` unset or disabled for the ordinary path. With
+`auto` a decision build attempts local advice only when the bundle and
+weight hashes validate. Otherwise deterministic defaults apply and
+`decision_fallback` indicates why. Enforce mode refuses an unavailable
+controller. Shadow and advise retain advisory semantics.
+
+Diagnostic records have a generated request ID, API route, reason, prompt,
+reused and generated token counts, reasoning budget, queue time, compaction,
+agent count, outcome and fallback. Unknown fields are null. The server
+cannot infer agent count or client compaction from arbitrary HTTP requests.
+The records omit prompts and model output. Ordinary startup logs still show
+local paths. Keep stderr private. Round logs use a separate regular file.
+GGUF targets, including renamed weights, are rejected.
 
 ## Automatic defaults
 
@@ -89,6 +133,8 @@ most often needed:
 
 | Flag | Meaning |
 | --- | --- |
+| `--offline` | Require a numeric loopback listener. See [offline scope](setup.md#offline-operation-and-storage). |
+| `--diagnostics` | Write a schema 1 JSON record to stderr on generation completion, including failure or disconnect. |
 | `--model FILE\|DIR` | select the first shard directly or search a particular directory |
 | `--ngram FILE` | Override the [host n-gram table](setup.md#choosing-the-host-n-gram-table). Takes priority over `AMD_ENGINE_NGRAM`. |
 | `--hash-weights` | Read the effective weights at startup to report SHA-256 values for benchmarks. Off by default. |
@@ -100,6 +146,11 @@ most often needed:
 | `--host ADDR`, `--port N` | where to listen (127.0.0.1, 8090) |
 | `--device INDEX\|NAME`, `--list-devices` | which card to open, if the default (the RDNA3 card with the most VRAM) is not the right one |
 | `--host-expert-layers N` | experimental host placement for routed expert weights, 0 to 40 (default 0) |
+| `--auto-host-experts` | [Experimental placement](rdna3-placement.md) keeps the first successful layer count across reloads. Uncapped RX 7900 XTX stays at zero. Conflicts with an explicit count. |
+| `--spill-order IDS` | Optional comma-separated permutation of 0 through 39. The selected layers are the first N entries. |
+| `--vram-cap-mib MIB` | Test ceiling per local physical heap. Does not limit other applications. |
+| `--print-plan` | Print admission JSON and exit before upload. Uses Vulkan unless a heap snapshot is provided. |
+| `--heap-snapshot FILE` | Inject raw heap data offline with `--print-plan` only. |
 | `--spec 0…3` | speculation depth with the model's own MTP block (default 2) |
 | `--shortlist N` | Static draft tokens, including control tokens (default 40,960). Use 0 for the full vocabulary or at least 4,096. The server rounds available unique IDs down to whole groups of 4,096 and reports the effective count in `/v1/models` under `meta.engine.shortlist`. The 8,192 recent-token slots are separate. With `--spec 0` the count is zero. |
 | `--preload` | load the model into VRAM at start instead of with the first chat request |

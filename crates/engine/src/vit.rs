@@ -155,6 +155,14 @@ pub fn work_bytes(m: &Model, cfg: &Config, max_tokens: u32, home: Home) -> u64 {
     .work
 }
 
+/// Device parameters, host tiles and host I/O of the streamed projector.
+pub fn stream_buffers(m: &Model, cfg: &Config, max_tokens: u32) -> (u64, u64, u64) {
+    let tiles = Tiles::plan(m, cfg.layers);
+    let params = Params::build(m, cfg.layers);
+    let layout = Layout::new(max_tokens, cfg.proj as u32, 0);
+    (params.data.len() as u64 * 4, tiles.bytes, layout.io)
+}
+
 /// Key tiles per chunk of `vit_attn`: 4, or `VIT_ATTN_KT=8`.
 fn attn_kt() -> u32 {
     match std::env::var("VIT_ATTN_KT").as_deref() {
@@ -198,26 +206,35 @@ impl Vit {
             cfg.proj as u32,
             if home == Home::Stream { wt } else { 0 },
         );
-        let mut st = Staging::new(gpu, 64 << 20)?;
-        let (wbuf, tiles) = match home {
-            Home::Stream => {
-                let mut b = gpu.buffer(Heap::Host, plan.bytes)?;
-                let t = Tiles::build(m, cfg.layers, unsafe { b.bytes_mut() });
-                (b, t)
-            }
-            Home::Device => {
-                let mut host = vec![0u8; plan.bytes as usize];
-                let t = Tiles::build(m, cfg.layers, &mut host);
-                let b = gpu.buffer(Heap::Device, plan.bytes)?;
-                gpu.upload(&mut st, &b, 0, &host)?;
-                (b, t)
-            }
-        };
+        use crate::pending::{Pending, buffer};
         let par = Params::build(m, cfg.layers);
-        let pbuf = gpu.buffer(Heap::Device, par.data.len() as u64 * 4)?;
-        gpu.upload(&mut st, &pbuf, 0, as_bytes(&par.data))?;
-        st.flush(gpu)?;
-        st.destroy(gpu);
+        let heap = if home == Home::Stream {
+            Heap::Host
+        } else {
+            Heap::Device
+        };
+        let mut wbuf = buffer(gpu, heap, plan.bytes)?;
+        let pbuf = buffer(gpu, Heap::Device, par.data.len() as u64 * 4)?;
+        let tiles = {
+            // Drain any outstanding transfers before either destination is released.
+            let mut st = Pending::new(Staging::new(gpu, 64 << 20)?, |s| s.destroy(gpu));
+            let tiles = match home {
+                Home::Stream => Tiles::build(m, cfg.layers, unsafe { wbuf.bytes_mut() }),
+                Home::Device => {
+                    let mut host = vec![0u8; plan.bytes as usize];
+                    let t = Tiles::build(m, cfg.layers, &mut host);
+                    gpu.upload(&mut st, &wbuf, 0, &host)?;
+                    t
+                }
+            };
+            gpu.upload(&mut st, &pbuf, 0, as_bytes(&par.data))?;
+            st.flush(gpu)?;
+            tiles
+        };
+        let work = own_scratch
+            .then(|| buffer(gpu, Heap::Device, lay.work))
+            .transpose()?;
+        let io = buffer(gpu, Heap::Host, lay.io)?;
         let k = Kernels {
             unfold: gpu.kernel("vit_unfold", kernels::VIT_UNFOLD, 32, &[])?,
             add: gpu.kernel("vit_add", kernels::VIT_ADD, 32, &[])?,
@@ -243,17 +260,13 @@ impl Vit {
             k,
             tiles,
             par,
-            wbuf,
-            pbuf,
-            work: if own_scratch {
-                Some(gpu.buffer(Heap::Device, lay.work)?)
-            } else {
-                None
-            },
+            wbuf: wbuf.commit(),
+            pbuf: pbuf.commit(),
+            work: work.map(Pending::commit),
             wa: 0,
             attn_heads: std::env::var("VIT_ATTN_HEADS")
                 .map_or(16, |v| v.parse().expect("VIT_ATTN_HEADS")),
-            io: gpu.buffer(Heap::Host, lay.io)?,
+            io: io.commit(),
             lay,
             pos_table: vec("v.position_embd.weight"),
             patch_bias: vec("v.patch_embd.bias"),

@@ -59,7 +59,6 @@ fn device_and_budgets() {
         );
         assert!(b.size > 0);
     }
-    assert!(gib(g.budget(Heap::Device).unwrap().size) > 22.0);
     // With resizable BAR the entire VRAM heap can be CPU-visible.
     let too_large = g.budget(Heap::Bar).unwrap().size + 1;
     match g.check_budget(Heap::Bar, too_large, 0) {
@@ -68,6 +67,59 @@ fn device_and_budgets() {
         }) => {}
         r => panic!("expected OutOfBudget, got {r:?}"),
     }
+}
+
+#[test]
+#[ignore = "needs the GPU"]
+fn capped_allocation_and_recovery() {
+    let mut g = Gpu::new().unwrap();
+    let before = g.held(Heap::Device);
+    g.set_vram_cap(Some(1 << 20));
+    for h in [Heap::Device, Heap::Bar] {
+        assert!(g.budget(h).unwrap().free() <= 1 << 20);
+        assert!(matches!(
+            g.buffer(h, 2 << 20),
+            Err(Error::OutOfBudget { .. })
+        ));
+    }
+    assert_eq!(g.held(Heap::Device).bytes, before.bytes);
+    if g.heap_index(Heap::Host).unwrap() != g.heap_index(Heap::Device).unwrap()
+        && g.heap_index(Heap::Host).unwrap() != g.heap_index(Heap::Bar).unwrap()
+    {
+        let b = g.buffer(Heap::Host, 2 << 20).unwrap();
+        g.free(b);
+    }
+    g.set_vram_cap(None);
+    let b = g.buffer(Heap::Device, 2 << 20).unwrap();
+    g.free(b);
+    assert_eq!(g.held(Heap::Device).bytes, before.bytes);
+}
+
+#[test]
+#[ignore = "needs the GPU"]
+fn staging_read_failure_drains_submissions() {
+    let g = Gpu::new().unwrap();
+    let chunk = 256 << 10;
+    let dst = g.buffer(Heap::Device, 3 * chunk).unwrap();
+    let host = g.held(Heap::Host);
+    let mut staging = Staging::new(&g, chunk).unwrap();
+    let result = staging.upload_with(&g, &dst, 0, dst.size, |at, out| {
+        if at == 2 * chunk {
+            return Err(Error::Io("injected short read".into()));
+        }
+        out.fill(if at == 0 { 0x55 } else { 0xaa });
+        Ok(())
+    });
+    assert!(matches!(result, Err(Error::Io(_))));
+    // Same failure path as the weight loader. Do not explicitly flush before destroy.
+    staging.destroy(&g);
+    assert_eq!(g.held(Heap::Host).bytes, host.bytes);
+    let mut back = vec![0; 2 * chunk as usize];
+    g.download(&dst, 0, &mut back).unwrap();
+    let (a, b) = back.split_at(chunk as usize);
+    assert!(a.iter().all(|&x| x == 0x55));
+    assert!(b.iter().all(|&x| x == 0xaa));
+    g.free(dst);
 }
 
 #[test]
@@ -305,4 +357,64 @@ fn bandwidth_roof() {
     g.destroy_kernel(k);
     g.free(src);
     g.free(dst);
+}
+
+#[cfg(target_os = "linux")]
+fn drm_count() -> usize {
+    std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .flatten()
+        .filter_map(|f| f.path().read_link().ok())
+        .filter(|p| p.starts_with("/dev/dri"))
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires idle Vulkan driver"]
+fn failed_selection_closes_device() {
+    // A selector is process-wide. Do not set it in the parent test suite.
+    if std::env::var_os("DEVICE_FAILURE_CHILD").is_some() {
+        let start = drm_count();
+        gpu::select_device("nonexistent-amd-engine-fixture");
+        for _ in 0..3 {
+            assert!(Gpu::new().is_err());
+            assert_eq!(drm_count(), start);
+        }
+        return;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "failed_selection_closes_device"])
+        .env("DEVICE_FAILURE_CHILD", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires idle Vulkan driver"]
+fn repeat_device_without_model() {
+    let start = drm_count();
+    for cycle in 1..=100 {
+        drop(Gpu::new().unwrap());
+        assert_eq!(drm_count(), start);
+        let report = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap();
+        let kib = |key: &str| {
+            report
+                .lines()
+                .find(|line| line.starts_with(key))
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        println!(
+            "device_sample {cycle} {} {}",
+            kib("Rss:"),
+            kib("Private_Dirty:") + kib("Private_Clean:")
+        );
+    }
 }

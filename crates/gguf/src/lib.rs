@@ -235,7 +235,17 @@ impl GgufFile {
         let mmap = unsafe { Mmap::map(&file)? };
         let mut lanes = vec![file];
         for _ in 1..READ_LANES {
-            lanes.push(File::open(&path)?);
+            let lane = File::open(&path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let a = lanes[0].metadata()?;
+                let b = lane.metadata()?;
+                if (a.dev(), a.ino(), a.len()) != (b.dev(), b.ino(), b.len()) {
+                    return bad("shard replaced while opening, retry with stable files");
+                }
+            }
+            lanes.push(lane);
         }
         let mut r = Reader { b: &mmap, p: 0 };
         if r.take(4)? != b"GGUF" {

@@ -16,6 +16,11 @@ impl App {
         if mode.is_empty() || mode == "disabled" {
             return;
         }
+        let mode = if mode == "auto" {
+            "advise".into()
+        } else {
+            mode
+        };
         let init = || -> decision::Result<Controller> {
             if !matches!(mode.as_str(), "shadow" | "advise" | "enforce") {
                 return Err("unknown mode".into());

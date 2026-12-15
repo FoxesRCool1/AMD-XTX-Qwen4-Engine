@@ -2,6 +2,7 @@
 use super::*;
 
 mod collection;
+mod evidence;
 mod revisions;
 mod workflow;
 pub(crate) use revisions::validate_messages;
@@ -69,6 +70,7 @@ impl State {
 }
 pub struct Store {
     db: Connection,
+    root: PathBuf,
     pub obj: Objects,
     pub branch: String,
     pub head: i64,
@@ -110,6 +112,10 @@ impl Store {
         let obj = Objects(path.join("objects"));
         let maintenance = matches!(projection, Projection::Collection | Projection::Preview);
         if maintenance {
+            ensure!(
+                path.canonicalize()? == path,
+                "refusing collection through a link"
+            );
             ensure!(path.join("history.sqlite").is_file(), "missing session");
         }
         if write && !maintenance {
@@ -165,6 +171,9 @@ impl Store {
             None
         };
         let write = write && projection != Projection::Preview;
+        if write && !maintenance && crate::storage::interrupted(&path) {
+            eprintln!("agent: interrupted write found, inspect with amd-engine cache list");
+        }
         let db = Connection::open(path.join("history.sqlite"))?;
         let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0))?;
         ensure!(version <= 3, "newer history");
@@ -204,6 +213,7 @@ impl Store {
             .optional()?
             .unwrap_or(0);
         let mut store = Self {
+            root: root.to_owned(),
             db,
             branch,
             head,
@@ -319,6 +329,7 @@ impl Store {
             .context("missing parent lock")?
             .try_clone()?;
         Ok(Self {
+            root: self.root.clone(),
             db: Connection::open(self.db.path().context("missing path")?)?,
             obj: self.obj.clone(),
             id: self.id.clone(),

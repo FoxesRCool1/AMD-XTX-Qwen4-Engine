@@ -12,6 +12,7 @@ name = "amd-engine-server"
 path = "src/main.rs"
 
 [dependencies]
+artifact = { path = "../artifact" }
 engine = { path = "../engine" }
 gpu = { path = "../gpu" }
 model = { path = "../model" }

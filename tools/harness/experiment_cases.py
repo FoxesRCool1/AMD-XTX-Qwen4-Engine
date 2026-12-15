@@ -25,6 +25,51 @@ def response(*calls):
 
 
 class ExperimentCases:
+    def test_numeric_diagnostics_and_live_git_branch(self):
+        def diagnostic(*args):
+            p = subprocess.run(self.cmd("run", "--diagnostics", *args), check=True,
+                               env=self.env, capture_output=True, text=True)
+            self.assertNotIn("sensitive question", p.stderr)
+            return json.loads(p.stdout)["data"], [json.loads(line) for line in
+                    p.stderr.splitlines() if line.startswith("{")]
+
+        args = self.endpoint(lambda _: response())
+        _, rows = diagnostic(*args, "sensitive question")
+        reply = next(row for row in rows if row["route"] == "agent_completion")
+        self.assertEqual(reply["generated_tokens"], 2)
+        self.assertIsNone(reply["reused_tokens"])
+        subprocess.run(["git", "init", "-q", "-b", "fixture"], cwd=self.project,
+                       check=True, env=self.env)
+        (self.project / "test_ok.py").write_text(
+            "import unittest\nclass Test(unittest.TestCase):\n def test_ok(self): pass\n")
+        # Use a fresh session after the source fixture has been installed.
+        self.assertTrue(self.call("check", "--session", "proof", "--check", "python")["passed"])
+        request = ["--backend", "native", "--session", "proof", "--model", "absent", "Did you test it?"]
+        answer, rows = diagnostic(*request)
+        self.assertTrue(answer["current"])
+        self.assertEqual(len(rows), 1)
+        for key in ["agent_count", "generated_tokens", "prompt_tokens", "reused_tokens"]:
+            self.assertEqual(rows[0][key], 0)
+        subprocess.run(["git", "symbolic-ref", "HEAD", "refs/heads/changed"],
+                       cwd=self.project, check=True, env=self.env)
+        self.assertFalse(diagnostic(*request)[0]["current"])
+
+    def test_direct_evidence_checks_live_files_and_artifact(self):
+        path = self.project / "test_unit.py"
+        code = "import unittest\nclass Test(unittest.TestCase):\n def test_ok(self): pass\n"
+        path.write_text(code)
+        check = self.call("check", "--check", "python")
+        self.assertTrue(check["passed"])
+        def direct():
+            return self.call("run", "--backend", "native", "--model", "absent", "Did you test it?")
+        self.assertTrue(direct()["current"])
+        path.write_text(code+"# changed")
+        self.assertFalse(direct()["current"])
+        path.write_text(code)
+        self.assertTrue(direct()["current"])
+        next(self.root.rglob(check["artifact"])).unlink()
+        self.assertFalse(direct()["current"])
+
     def dialogue(self, lines, *args):
         p = subprocess.run(
             self.cmd("chat", *args),

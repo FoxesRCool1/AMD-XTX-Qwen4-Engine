@@ -5,6 +5,7 @@ use engine::spec;
 use std::time::Duration;
 
 pub struct Options {
+    pub(crate) shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) snapshot: Option<super::snapshot::Snapshot>,
     pub chunk: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// Cells of a sequence: up to 131072 on the card or 262144 (tiered K/V cache) — with several resident
@@ -38,6 +39,7 @@ pub struct Options {
     pub host_cache_budget: Option<u64>,
     /// Number of trunk blocks with routed experts in host memory.
     pub host_expert_layers: usize,
+    pub placement: super::placement::Placement,
     /// Append one JSON line per generation round to this file (TODO B6); `None` = off.
     pub round_log: Option<std::path::PathBuf>,
     /// Image input (TODO V7): the mmproj file; `None` = text only, nothing of vision is built.
@@ -54,6 +56,7 @@ impl Options {
     pub fn serving() -> Options {
         Options {
             snapshot: None,
+            shutdown: Default::default(),
             chunk: Default::default(),
             ctx: 131072,
             hot: engine::attn::kv_hot(131072, true),
@@ -69,6 +72,7 @@ impl Options {
             park_budget: spec::Config::PARK_BUDGET,
             host_cache_budget: None,
             host_expert_layers: 0,
+            placement: Default::default(),
             round_log: None,
             vision: None,
             turn_start: None,

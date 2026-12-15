@@ -68,6 +68,52 @@ without opening the GPU.
 The first shard includes the draft (MTP) block updated on 2026-12-07. A download from before (`513d029c…`) runs too, with fewer accepted drafts and
 so a lower decode speed. `amd-engine info` identifies the revision.
 
+### Offline operation and storage
+
+With the files already present, run the following in the release directory.
+
+```sh
+./amd-engine --offline --model "$AMD_ENGINE_MODEL" doctor --json
+./amd-engine-server --offline --model "$AMD_ENGINE_MODEL" --print-config
+./amd-engine-server --offline --host 127.0.0.1 --port "$PORT" --seqs 1 --spec 0
+```
+
+The CLI and server print the selected path and source locally. Native agent
+inference uses the same server startup. The HTTP model listing only publishes
+the source label. The weights and table stay read-only and in place. Changing
+context, draft depth or projector takes a restart. No startup download,
+conversion or extraction is required. Keep mapped files stable until exit.
+The host table is already on shard two. A replacement still requires the
+complete original pair. GPU packing, shortlists and prefix caches live in
+memory. The driver may maintain its own shader cache. Set
+`MESA_SHADER_CACHE_DISABLE=true` to disable Mesa disk caching.
+
+The server accepts numeric loopback addresses in offline mode. It handles
+inference and returns tool calls to clients, which control their own execution
+and network policy. It has no provider, telemetry sender or update fetch.
+The flag is an application policy, with no OS isolation guarantee for
+drivers or clients. The [agent](harness/README.md#local-control) limits
+offline operation to direct status in non-Git workspaces.
+
+```sh
+./amd-engine storage
+./amd-engine cache list --json
+./amd-engine cache clean --dry-run --json
+./amd-engine cache clean --apply
+```
+
+On Linux these read the same inventory under `AMD_AGENT_HOME`
+(default `~/.local/state/amd-engine`) and the selected local model.
+`doctor` additionally validates the layout. Check
+`model_error` and `warnings` even on successful JSON
+output. Schema 1 reports each filesystem identity once, with owner UID,
+logical size, allocated bytes, use or skip reason, estimated reclaimable
+blocks and removed bytes. Shared extents and filesystem accounting can change
+actual free space. RAM and VRAM are null because no server is contacted.
+Pass the original model and table selections to inspect non-default files.
+This is a scoped inventory, so unrelated directories and driver caches stay
+outside it. See [measurements](resource-integrity-report.md).
+
 ## Choosing the host n-gram table
 
 The default UD-IQ4_XS pair includes an IQ4_NL per-layer embedding table (PLE).
@@ -168,7 +214,9 @@ for the requirements on future formats.
 The RX 7900 XTX default keeps the main weights on the card. The experimental server flag
 `--host-expert-layers N` puts the routed expert matrices of the first N trunk layers in
 GPU-accessible host RAM. The GPU still computes the products. PCIe traffic can slow both
-prefill and decode substantially. No card switches to host experts automatically.
+prefill and decode substantially. The default is zero host layers. To try automatic
+placement, use [the experimental planner](rdna3-placement.md) with
+`--auto-host-experts --print-plan`. Inspect the result before attempting an upload.
 
 | Card | Example flags for testing | Weight VRAM | Additional host RAM |
 | --- | --- | ---: | ---: |
@@ -176,7 +224,8 @@ prefill and decode substantially. No card switches to host experts automatically
 | RX 7900 XT | `--ctx 65536 --kv q8 --host-expert-layers 12` | 14.22 GiB | 4.88 GiB |
 | RX 7800 XT | `--ctx 65536 --kv q8 --host-expert-layers 22` | 10.16 GiB | 8.94 GiB |
 
-These figures come from the weight placement plan. Leave room for the decoder, K/V cache,
+These figures come from the full weight placement plan with the draft block.
+With `--spec 0` the server omits the draft weights. Leave room for the decoder, K/V cache,
 desktop, host lookup table and staging buffers. Check the Vulkan host heap separately.
 The server requires another 1.125 GiB of host budget for staging and reserve when placing
 experts there. On a second XTX, 12 host layers passed upload verification and a short

@@ -35,6 +35,11 @@ Model and endpoint
                        opened as asked and is unverified
   --host-expert-layers N  experimental, store routed experts of the first N trunk layers in RAM
                           (0 to 40, default 0). GPU reads over PCIe can be much slower.
+  --auto-host-experts  choose once on successful load, keep the count across reloads
+  --spill-order IDS    measured permutation of all 40 layer IDs, comma separated
+  --vram-cap-mib MIB   testing only, lower each physical local heap budget
+  --print-plan         print admission JSON, no model upload
+  --heap-snapshot FILE use a saved heap snapshot with --print-plan, no Vulkan access
   --list-devices       print the cards the Vulkan loader offers, and exit
   --mmproj FILE        vision projector: accept images in requests
   --image-min-tokens N, --image-max-tokens N
@@ -48,8 +53,10 @@ Model and endpoint
                        planes, 1 to 1024 GiB. By default only heap headroom limits these buffers.
                        Model pages, token IDs and other process memory are separate.
   --preload            load the model into VRAM at start instead of with the first chat request
+  --offline            numeric loopback only, no external services or tools
+  --diagnostics        emit per-request JSON counters on stderr (no request content)
   --idle-unload SEC    free the card after SEC seconds without a request (0 disables)
-  --unload-timeout SEC maximum wait for POST /unload (0 or omitted waits indefinitely)
+  --unload-timeout SEC maximum wait for /unload and /sleep (defaults: unlimited and 60 s)
   --alias NAME         the model name in responses (amd-engine)
 
 Sampling defaults, for requests that leave the field out (override the model profile)
@@ -74,7 +81,7 @@ Generation (the defaults are the measured configuration)
   --shortlist N        static draft tokens (40960), rounded down in groups of 4096
                        0 for full vocabulary, otherwise at least 4096. Ignored with --spec 0
   --prefill FORMAT     f16, dense or split. Defaults to f16.
-  --round-log FILE     append one JSON line per generation round to FILE
+  --round-log FILE     append one JSON line per generation round to a regular non-GGUF file
 
   -h, --help           this text
   --version            the version
@@ -91,7 +98,10 @@ The model is opened at start and loaded into VRAM by the first chat request (--p
 ";
 
 /// Options that take a value.
-const VALUES: [&str; 32] = [
+const VALUES: [&str; 35] = [
+    "--heap-snapshot",
+    "--spill-order",
+    "--vram-cap-mib",
     "--ngram",
     "--park",
     "--park-budget",
@@ -126,7 +136,11 @@ const VALUES: [&str; 32] = [
     "--presence-penalty",
 ];
 /// Options without one.
-const FLAGS: [&str; 9] = [
+const FLAGS: [&str; 13] = [
+    "--offline",
+    "--diagnostics",
+    "--auto-host-experts",
+    "--print-plan",
     "--hash-weights",
     "--print-config",
     "--image-strict-max",
@@ -221,9 +235,23 @@ pub fn address(host: &str, port: &str) -> String {
     }
 }
 
-/// `PF_MAX_TOK` as the engine will read it, checked here so that a wrong value is a message at
+/// Check the prefill and cache overrides before decoder construction to report errors at
 /// start and not a panic at the first request.
 pub fn check_prefill_chunk() -> Result<(), String> {
+    if let Ok(v) = std::env::var("KV_HOT")
+        && !matches!(v.parse::<u32>(),Ok(n) if (engine::attn::HOT_MIN..=262144).contains(&n) && n.is_multiple_of(1024))
+    {
+        return Err(format!(
+            "KV_HOT = {v}: expected a multiple of 1024 from 4096 to 262144"
+        ));
+    }
+    if let Ok(v) = std::env::var("KV_SLOTS")
+        && !matches!(v.parse::<u32>(),Ok(n) if n==0 || (n.is_power_of_two() && (engine::attn::SLOTS_MIN..=131072).contains(&n)))
+    {
+        return Err(format!(
+            "KV_SLOTS = {v}: zero or a power of two from 2048 to 131072"
+        ));
+    }
     let Ok(v) = std::env::var("PF_MAX_TOK") else {
         return Ok(());
     };
@@ -234,6 +262,18 @@ pub fn check_prefill_chunk() -> Result<(), String> {
             "PF_MAX_TOK = {v}: a multiple of 64 from 64 to {max}"
         )),
     }
+}
+
+pub fn check_ring(ctx: u32, q8: bool, explicit: bool) -> Result<(), String> {
+    use engine::attn::AttnCache;
+    if ctx > 131072 && !explicit && std::env::var_os("KV_HOT").is_none() {
+        let n = engine::attn::kv_slots(ctx, 0);
+        let ring = AttnCache::bytes_hot(ctx, q8, engine::attn::HOT_MIN);
+        if ring + AttnCache::slot_bytes(ctx, q8, n) > AttnCache::bytes(131072, true) {
+            return Err(format!("KV_SLOTS = {n}: no room for an automatic hot ring"));
+        }
+    }
+    Ok(())
 }
 
 pub fn kv_format(ctx: u32, explicit: Option<&str>) -> Result<bool, String> {

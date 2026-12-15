@@ -1,7 +1,9 @@
 //! A single private file in the leased agent session. No path, GPU offset,
 //! allocation size, or sampler state is taken from the file.
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+#[cfg(test)]
+use std::fs;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
@@ -91,35 +93,11 @@ pub(super) fn save(path: &Path, key: &[u8; 32], ids: &[u32], payload: &[u8]) -> 
         .chain_update(&head)
         .chain_update(payload)
         .finalize();
-    // Only the session writer uses this name. A crash may leave an incomplete
-    // sibling. Never open it for truncation or treat it as a valid checkpoint.
-    let tmp = path.with_extension("ckpt.tmp");
-    if tmp.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        fs::remove_file(&tmp)?;
-    }
-    let mut options = File::options();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&tmp)?;
-    let commit = || -> io::Result<()> {
+    artifact::publish(path, "checkpoint", total, |file| {
         file.write_all(&head)?;
         file.write_all(payload)?;
-        file.write_all(&digest)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        File::open(path.parent().unwrap())?.sync_all()?;
-        Ok(())
-    };
-    if let Err(e) = commit() {
-        let _ = fs::remove_file(tmp);
-        return Err(e);
-    }
+        file.write_all(&digest)
+    })?;
     Ok(total)
 }
 
@@ -162,8 +140,15 @@ mod tests {
         fs::write(&tmp, b"interrupted").unwrap();
         save_one();
         assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&tmp).unwrap(), b"interrupted");
+        fs::remove_file(&tmp).unwrap();
         fs::create_dir(&tmp).unwrap();
-        assert!(save(&path, &key, &ids[..3], b"other").is_err());
+        // A directory occupying the legacy temp name is harmless. Block
+        // replacement of an unrelated destination even if its name matches.
+        let other = dir.join("other.ckpt");
+        fs::write(&other, b"user").unwrap();
+        assert!(save(&other, &key, &ids[..3], b"other").is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"user");
         assert!(open(key, &ids).unwrap().verify(&mut out));
         #[cfg(unix)]
         {

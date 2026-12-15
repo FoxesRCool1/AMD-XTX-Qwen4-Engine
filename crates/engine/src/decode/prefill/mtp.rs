@@ -33,7 +33,10 @@ impl<'g> Decoder<'g> {
         trunk: u64,
         offset: u32,
     ) {
-        let (a, m) = (&pf.a, &self.mtp);
+        let (a, m) = (
+            &pf.a,
+            self.mtp.weights.as_ref().expect("MTP weights disabled"),
+        );
         let batch = pf.mtp_in_batch.as_ref().filter(|_| !pf.exact);
         let (s, bytes) = mtp_s(a.fam, pf_max() as u64, pf.mtp_in_batch.is_some());
         assert!(bytes <= a.fam_bytes);
@@ -151,7 +154,7 @@ impl<'g> Decoder<'g> {
         // prep writes the cells; its query outputs are not needed (no projections for them: it reads
         // finite scratch and writes scratch)
         r.dispatch(
-            self.k.attn.prep_k(m.cache.q8),
+            self.k.attn.prep_k(self.mtp.cache.q8),
             [23, nr, 1],
             &PrepArgs {
                 step: pf.pstep.addr + PS_ROUND + 16 * u64::from(offset / ATT_ROUND),
@@ -166,10 +169,10 @@ impl<'g> Decoder<'g> {
                 ikn: w.ik_norm,
                 q: s.q,
                 iq: s.iq,
-                kc: m.cache.k(),
-                vc: m.cache.v(),
-                ring: m.cache.ring(),
-                pooled: m.cache.pooled(),
+                kc: self.mtp.cache.k(),
+                vc: self.mtp.cache.v(),
+                ring: self.mtp.cache.ring(),
+                pooled: self.mtp.cache.pooled(),
                 eps: self.eps,
                 rope_scale: self.rope_base.powf(-2.0 / 64.0),
                 mpos: self.k.attn.mpos,

@@ -53,6 +53,10 @@ jobs:
           python3 -m unittest discover -s tools/tune
       - name: tests
         run: cargo test --workspace --release --locked
+      - name: Offline startup and storage (model-free)
+        run: |
+          cargo build --release --locked -p cli -p server
+          python3 -B tools/integrity/fast.py
       - name: Multi-agent release checks (model-free)
         run: python3 -m unittest discover -s tools/multiagent
 

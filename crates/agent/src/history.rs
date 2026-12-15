@@ -36,7 +36,7 @@ impl Job<'_> {
     pub async fn message(&mut self, text: &str) -> Result<Value> {
         if !self.opt.reference && !self.opt.policy.remote {
             match direct(text) {
-                Some(Direct::Status) => return Ok(self.s.status(&self.db.branch)),
+                Some(Direct::Status) => return Ok(self.db.status(self.s)),
                 Some(Direct::Check) => return self.check_with_cancel(None).await,
                 Some(Direct::Evidence) => {
                     return Ok(json!({"decisions":self.s.pins,
@@ -50,7 +50,7 @@ impl Job<'_> {
     pub async fn side(&mut self, question: &str) -> Result<Value> {
         ensure!(!question.is_empty(), "missing question");
         if status_question(question) {
-            return Ok(self.s.status(&self.db.branch));
+            return Ok(self.db.status(self.s));
         }
         let (id, settled) = self.db.settled()?;
         let mut messages = vec![

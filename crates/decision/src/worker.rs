@@ -5,7 +5,19 @@ use std::time::{Duration, Instant};
 type Work = (Input, Instant, SyncSender<Result<Decision>>);
 
 /// One encoder per server. Never called by the GPU thread.
-pub struct Worker(SyncSender<Work>);
+pub struct Worker {
+    sender: Option<SyncSender<Work>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        drop(self.sender.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 impl Worker {
     pub fn new(bundle: Bundle) -> Result<Self> {
@@ -14,7 +26,7 @@ impl Worker {
 
     fn spawn(predict: impl Fn(&Input) -> Result<Decision> + Send + 'static) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<Work>(2);
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("decision".into())
             .spawn(move || {
                 while let Ok((x, deadline, out)) = rx.recv() {
@@ -24,13 +36,18 @@ impl Worker {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self(tx))
+        Ok(Self {
+            sender: Some(tx),
+            thread: Some(thread),
+        })
     }
 
     pub fn ask(&self, input: Input, wait: Duration) -> Result<Decision> {
         let deadline = Instant::now() + wait;
         let (tx, rx) = mpsc::sync_channel(1);
-        self.0
+        self.sender
+            .as_ref()
+            .unwrap()
             .try_send((input, deadline, tx))
             .map_err(|_| "queue full or worker stopped")?;
         let result = rx
@@ -70,4 +87,24 @@ fn bounded_and_expired() {
         );
         release.send(()).unwrap();
     });
+}
+
+#[test]
+fn shutdown_joins_encoder() {
+    struct Encoder(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Encoder {
+        fn drop(&mut self) {
+            std::thread::sleep(Duration::from_millis(20));
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let encoder = Encoder(stopped.clone());
+    let worker = Worker::spawn(move |_| {
+        std::hint::black_box(&encoder);
+        Err("unused".into())
+    })
+    .unwrap();
+    drop(worker);
+    assert!(stopped.load(std::sync::atomic::Ordering::Acquire));
 }

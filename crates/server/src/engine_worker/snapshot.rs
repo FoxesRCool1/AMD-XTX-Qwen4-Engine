@@ -164,8 +164,12 @@ pub(super) fn save(
                 report["written_bytes"] = json!(bytes);
                 true
             }
-            Err(_) => {
-                report["save"] = json!("write_error");
+            Err(e) => {
+                report["save"] = json!(if e.kind() == io::ErrorKind::StorageFull {
+                    "storage_full"
+                } else {
+                    "write_error"
+                });
                 false
             }
         }

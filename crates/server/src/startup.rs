@@ -20,6 +20,14 @@ pub fn start_native(
     a: Vec<String>,
     checkpoint: Option<(std::path::PathBuf, std::fs::File)>,
 ) -> Option<(String, axum::Router, std::thread::JoinHandle<()>)> {
+    start_interruptible(a, checkpoint, Arc::default())
+}
+
+pub fn start_interruptible(
+    a: Vec<String>,
+    checkpoint: Option<(std::path::PathBuf, std::fs::File)>,
+    shutdown: Arc<AtomicBool>,
+) -> Option<(String, axum::Router, std::thread::JoinHandle<()>)> {
     match args::check(&a).unwrap_or_else(|e| die(e)) {
         args::Early::Help => {
             print!("{}", args::USAGE);
@@ -45,24 +53,24 @@ pub fn start_native(
     };
     let flag = |k: &str| args::options(&a).any(|(key, _)| key == k);
     let parsed = |k: &str, d: &str| arg(k).unwrap_or_else(|| d.to_string());
-    let (w, mut opt, mtp) =
-        profile::select(arg("--model"), arg("--ngram")).unwrap_or_else(|e| die(e));
+    let addr = args::address(&parsed("--host", "127.0.0.1"), &parsed("--port", "8090"));
+    if flag("--offline")
+        && !addr
+            .parse::<std::net::SocketAddr>()
+            .is_ok_and(|a| a.ip().is_loopback())
+    {
+        die("--offline requires a numeric loopback listener".into());
+    }
+    let (w, mut opt, mtp) = profile::select(
+        arg("--model"),
+        arg("--ngram"),
+        arg("--spec").and_then(|v| v.parse::<usize>().ok()) != Some(0),
+    )
+    .unwrap_or_else(|e| die(e));
     if let Some(d) = arg("--device") {
         gpu::select_device(&d);
     }
-    if let Some(value) = arg("--host-expert-layers") {
-        opt.host_expert_layers = value
-            .parse()
-            .ok()
-            .filter(|&n| n <= engine::decode::N_LAYER)
-            .unwrap_or_else(|| die("--host-expert-layers: 0 to 40".into()));
-    }
-    if opt.host_expert_layers > 0 {
-        eprintln!(
-            "amd-engine-server: experimental host experts in {} layers, expect slower inference",
-            opt.host_expert_layers
-        );
-    }
+    engine_worker::placement::configure(&mut opt, arg, flag).unwrap_or_else(|e| die(e));
     if let Some(value) = arg("--ctx") {
         opt.ctx = value
             .parse()
@@ -85,6 +93,7 @@ pub fn start_native(
             .unwrap_or_else(|| die(format!("--seqs {value}: 1 or 2")));
     }
     let ctx_class = opt.ctx;
+    args::check_ring(ctx_class, opt.kv_q8, flag("--kv-hot")).unwrap_or_else(|e| die(e));
     if let Some(value) = arg("--kv-hot") {
         if std::env::var_os("KV_HOT").is_some() {
             die("use either --kv-hot or KV_HOT".into());
@@ -162,6 +171,7 @@ pub fn start_native(
     opt.host_cache_budget = arg("--host-cache-budget")
         .map(|gib| args::host_cache_budget(&gib, resident).unwrap_or_else(|e| die(e)));
     opt.preload = flag("--preload");
+    opt.shutdown = shutdown;
     opt.round_log = arg("--round-log").map(std::path::PathBuf::from);
     let prefill = arg("--prefill")
         .or_else(|| std::env::var("PF_F16").ok())
@@ -214,8 +224,6 @@ pub fn start_native(
                 << 20,
         }
     });
-    let addr = args::address(&parsed("--host", "127.0.0.1"), &parsed("--port", "8090"));
-
     let (tx, rx) = std::sync::mpsc::channel();
     let loaded = Arc::new(AtomicBool::new(false));
     let mut app =
@@ -250,6 +258,9 @@ pub fn start_native(
         p.call_depth = Some(engine::spec::Depth::Margins3([a, b, c]));
     }
     app.chunk = opt.chunk.clone();
+    if n == 0 {
+        opt.suffix = None;
+    }
     if let Some(name) = arg("--alias") {
         app.model_id = name;
     }
@@ -285,6 +296,12 @@ pub fn start_native(
         });
     }
     let special = app.tok.special_ids();
+    if flag("--print-plan") {
+        engine_worker::placement::print(&w, &opt, &special, arg("--heap-snapshot"))
+            .unwrap_or_else(|e| die(e));
+        return None;
+    }
+    app.placement = opt.placement.report.clone();
     let effective = if opt.shortlist == 0 {
         0
     } else {
@@ -301,12 +318,16 @@ pub fn start_native(
     let persist = checkpoint.is_some() && engine_worker::snapshot::supported(&opt);
     app.config = serde_json::json!({
         "profile": w.layout.name(),
+        "offline":flag("--offline"),
+        "diagnostics":flag("--diagnostics"),
+        "model_source":model::model_source(arg("--model").is_some()),
+        "mtp_active":opt.depth.drafts()>0,
         "ngram": profile::ngram(&w, flag("--hash-weights")),
         "sampling": profile::sampling(&app),
         "mmproj": opt.vision.as_ref().map(|_| true),
         "image_tokens": opt.vision.as_ref().map(|_| [image_min, image_max, image_cap]),
         "image_strict_max": opt.vision.as_ref().map(|_| image_strict_max),
-        "mtp_block": mtp.name(),
+        "mtp_block": if n==0 {"disabled"} else {mtp.name()},
         "reasoning_budget": app.reasoning_budget,
         "no_tools_note": app.no_tools_note,
         "kv": if opt.kv_q8 { "q8_0" } else { "f16" },
@@ -338,9 +359,9 @@ pub fn start_native(
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs()),
     });
+    opt.placement.describe_config(&mut app.config);
     profile::swarm(&mut app.config, &addr).unwrap_or_else(|e| die(e));
-    #[cfg(feature = "decision")]
-    app.init_controller(&w.model);
+    profile::controller(&mut app, &w.model).unwrap_or_else(|e| die(e));
     if flag("--print-config") {
         let mut config = app.config;
         config["model"] = serde_json::json!(w.model.files[0].path);

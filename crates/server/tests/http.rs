@@ -2097,3 +2097,50 @@ async fn timed_out_unload_cancels_the_queued_command() {
     drop(queued);
     assert_eq!(post().await.unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
 }
+
+#[tokio::test]
+async fn sleep_blocks_both_adapters_until_explicit_resume() {
+    let r = transport("ok");
+    assert_eq!(call(&r, "POST", "/sleep", None).await.0, StatusCode::OK);
+    let req = json!({"model":"amd-engine","max_tokens":20,"messages":user("hi")});
+    for path in ["/v1/chat/completions", "/v1/messages", "/chat/completions"] {
+        let (code, body) = call(&r, "POST", path, Some(req.clone())).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(body.contains("engine_asleep") && body.contains("/resume"));
+    }
+    assert!(r.script.lock().unwrap().prompts.is_empty());
+    assert_eq!(call(&r, "POST", "/resume", None).await.0, StatusCode::OK);
+    assert_eq!(chat(&r, req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sleep_timeout_keeps_the_release_barrier_and_admission_closed() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new(fixture::model(), 4096, tx, Arc::new(AtomicBool::new(true))).unwrap();
+    app.unload_timeout = Some(Duration::from_millis(5));
+    let service = router(Arc::new(app));
+    let post = |path: &str| {
+        service
+            .clone()
+            .oneshot(Request::post(path).body(Body::empty()).unwrap())
+    };
+    assert_eq!(
+        post("/sleep").await.unwrap().status(),
+        StatusCode::GATEWAY_TIMEOUT
+    );
+    let queued = rx.try_recv().unwrap();
+    let Command::Unload { done, .. } = &queued else {
+        panic!()
+    };
+    assert!(!done.is_closed());
+    assert_eq!(
+        post("/resume").await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        post("/v1/chat/completions").await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(queued);
+    assert_eq!(post("/resume").await.unwrap().status(), StatusCode::OK);
+}

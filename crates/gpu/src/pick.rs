@@ -136,6 +136,10 @@ fn find(all: &[DeviceInfo], selector: &str) -> Option<usize> {
                     partial.get_or_insert(i);
                 }
             }
+            // A complete XT suffix must never fall back to a lone XTX.
+            if want.split_whitespace().next_back() == Some("xt") {
+                return None;
+            }
             partial
         }
     }
@@ -217,6 +221,16 @@ pub(crate) unsafe fn choose(instance: &ash::Instance) -> Result<vk::PhysicalDevi
             features.compute_full_subgroups
         );
     }
+    require_subgroups(&infos[pick].name, &sizes, &groups, &features)?;
+    Ok(device)
+}
+
+fn require_subgroups(
+    name: &str,
+    sizes: &vk::PhysicalDeviceSubgroupSizeControlProperties,
+    groups: &vk::PhysicalDeviceSubgroupProperties,
+    features: &vk::PhysicalDeviceVulkan13Features,
+) -> Result<()> {
     let compute = vk::ShaderStageFlags::COMPUTE;
     if sizes.min_subgroup_size > 32
         || sizes.max_subgroup_size < 64
@@ -227,10 +241,41 @@ pub(crate) unsafe fn choose(instance: &ash::Instance) -> Result<vk::PhysicalDevi
     {
         return Err(Error::Missing(format!(
             "{} needs compute support for full 32- and 64-lane subgroups (reported {} to {})",
-            infos[pick].name, sizes.min_subgroup_size, sizes.max_subgroup_size
+            name, sizes.min_subgroup_size, sizes.max_subgroup_size
         )));
     }
-    Ok(device)
+    Ok(())
+}
+
+#[test]
+fn rejects_missing_compute_wave_support() {
+    let compute = vk::ShaderStageFlags::COMPUTE;
+    let mut sizes = vk::PhysicalDeviceSubgroupSizeControlProperties {
+        min_subgroup_size: 32,
+        max_subgroup_size: 64,
+        required_subgroup_size_stages: compute,
+        ..Default::default()
+    };
+    let groups = vk::PhysicalDeviceSubgroupProperties {
+        supported_stages: compute,
+        ..Default::default()
+    };
+    let features = vk::PhysicalDeviceVulkan13Features::default()
+        .subgroup_size_control(true)
+        .compute_full_subgroups(true);
+    let check = |s, g, f| require_subgroups("7800 XT (RADV NAVI32)", &s, &g, &f);
+    check(sizes, groups, features).unwrap();
+    assert!(check(sizes, groups, features.compute_full_subgroups(false)).is_err());
+    assert!(check(sizes, groups, features.subgroup_size_control(false)).is_err());
+    assert!(check(sizes, Default::default(), features).is_err());
+    sizes.max_subgroup_size = 32;
+    assert!(check(sizes, groups, features).is_err());
+    sizes.max_subgroup_size = 64;
+    sizes.min_subgroup_size = 64;
+    assert!(check(sizes, groups, features).is_err());
+    sizes.min_subgroup_size = 32;
+    sizes.required_subgroup_size_stages = vk::ShaderStageFlags::empty();
+    assert!(check(sizes, groups, features).is_err());
 }
 
 /// The error for a required extension the device does not have.
@@ -262,6 +307,10 @@ mod tests {
         assert_eq!(find(&all, "1"), Some(1));
         assert_eq!(find(&all, "4"), None);
         assert_eq!(find(&all, "7900 xt"), Some(2));
+        assert_eq!(find(&all[..1], "7900 XT"), None);
+        assert_eq!(find(&all[..1], "XT"), None);
+        assert_eq!(find(&[all[2].clone(), all[0].clone()], "7900 XT"), Some(0));
+        assert_eq!(find(&[all[2].clone(), all[0].clone()], "7900 XTX"), Some(1));
         assert_eq!(find(&all, "7900"), Some(0));
         assert_eq!(find(&[d(0, "Radeon AI PRO R9700", false)], "9700"), Some(0));
         assert_eq!(find(&all, "7900 xtx"), Some(0));

@@ -2,72 +2,8 @@
 
 use super::*;
 
-enum Msg {
-    Delta(Delta),
-    Done {
-        stats: Box<GenStats>,
-        stopped: bool,
-        /// The answer has tool calls.
-        calls: bool,
-    },
-    Failed(Failure),
-}
-
-/// The worker-side end of one chat request.
-struct ChatSink {
-    app: Arc<App>,
-    text: TextStream,
-    tx: UnboundedSender<Msg>,
-    _slot: Admission,
-    finished: bool,
-}
-
-impl Drop for ChatSink {
-    fn drop(&mut self) {
-        // A dead worker drops its receiver (including queued jobs), and a
-        // failed send returns the job. Neither path calls Sink::finish.
-        if !self.finished {
-            self.app.stopped.store(true, Ordering::Release);
-            self.app.metrics.complete(None, false);
-        }
-    }
-}
-
-impl Sink for ChatSink {
-    fn tokens(&mut self, toks: &[u32]) -> bool {
-        let live = &self.app.metrics.live_tokens;
-        live.fetch_add(toks.len() as u64, Ordering::Relaxed);
-        let d = self.text.push_tokens(&self.app.tok, self.app.visible(toks));
-        if !d.is_empty() && self.tx.send(Msg::Delta(d)).is_err() {
-            return false;
-        }
-        !self.text.stopped() && !self.tx.is_closed()
-    }
-
-    fn finish(mut self: Box<Self>, result: Result<GenStats, Failure>) {
-        self.finished = true;
-        self.app
-            .metrics
-            .complete(result.as_ref().ok(), self.tx.is_closed());
-        match result {
-            Ok(stats) => {
-                let d = self.text.finish();
-                if !d.is_empty() {
-                    let _ = self.tx.send(Msg::Delta(d));
-                }
-                let _ = self.tx.send(Msg::Done {
-                    stats: Box::new(stats),
-                    stopped: self.text.stopped(),
-                    calls: self.text.tool_calls() > 0,
-                });
-            }
-            Err(f) => {
-                let _ = self.tx.send(Msg::Failed(f));
-            }
-        }
-    }
-}
-
+mod sink;
+use sink::{ChatSink, Msg};
 /// Tells the worker that nobody reads the answer any more (the connection is gone).
 struct CancelOnDrop(Arc<AtomicBool>);
 
@@ -82,13 +18,28 @@ pub(super) async fn chat(
     Extension(slot): Extension<Admission>,
     body: Bytes,
 ) -> Response {
-    match chat_inner(app, slot, body).await {
+    respond(app, slot, body, false).await
+}
+
+pub(super) async fn respond(
+    app: Arc<App>,
+    slot: Admission,
+    body: Bytes,
+    anthropic: bool,
+) -> Response {
+    match chat_inner(app, slot, body, anthropic).await {
         Ok(r) => r,
         Err(e) => e.into_response(),
     }
 }
 
-async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Response, ApiError> {
+async fn chat_inner(
+    app: Arc<App>,
+    slot: Admission,
+    body: Bytes,
+    anthropic: bool,
+) -> Result<Response, ApiError> {
+    drop(app.awake()?);
     let req = parse(&body)?;
     // rendering and tokenizing a long conversation takes tens of milliseconds
     let (req, prep, slot) = {
@@ -134,54 +85,63 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
         text = text.in_call(seed);
     }
 
-    let (tx, mut rx) = unbounded_channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let guard = CancelOnDrop(cancel.clone());
-    app.metrics.requests.fetch_add(1, Ordering::Relaxed);
-    app.metrics.pending.fetch_add(1, Ordering::Relaxed);
-    let job = Job {
-        req: GenRequest {
-            checkpoint: app.config.get("native_checkpoint").is_some()
-                && req["native_checkpoint"] == true,
-            swarm_pair: swarm::pair(&req["swarm_pair"]).map(Box::new),
-            swarm: swarm.map(Box::new),
-            cache_prompt,
-            prompt: ids,
-            images,
-            max_tokens: par.max_tokens,
-            sampling: par.sampling,
-            seed: par.seed,
-            think_budget: par.think_budget.filter(|_| thinking).map(|n| {
-                let end = "</think>";
-                // a model without the token cannot close the block: no budget
-                let end_id = app.tok.token_id(end).unwrap_or(u32::MAX);
-                crate::budget::Budget {
-                    n,
-                    end_id,
-                    tool_id,
-                    forced: app.tok.encode(&format!("\n{end}\n\n"), true),
-                }
-            }),
-        },
-        sink: Box::new(ChatSink {
-            app: app.clone(),
-            text,
-            tx,
-            _slot: slot.clone(),
-            finished: false,
-        }),
-        cancel,
-        queued: std::time::Instant::now(),
-    };
-    if app.jobs.send(Command::Gen(job)).is_err() {
-        return Err(Failure::Unavailable("the engine thread is gone".into()).into());
-    }
-    let gone = || ApiError::from(Failure::Internal("the engine thread is gone".into()));
     let id = format!(
         "chatcmpl-{:x}{:04x}",
         now(),
         app.next_id.fetch_add(1, Ordering::Relaxed) & 0xffff
     );
+    let (tx, mut rx) = unbounded_channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let guard = CancelOnDrop(cancel.clone());
+    {
+        let _admission = app.awake()?;
+        app.metrics.requests.fetch_add(1, Ordering::Relaxed);
+        app.metrics.pending.fetch_add(1, Ordering::Relaxed);
+        let job = Job {
+            req: GenRequest {
+                checkpoint: app.config.get("native_checkpoint").is_some()
+                    && req["native_checkpoint"] == true,
+                swarm_pair: swarm::pair(&req["swarm_pair"]).map(Box::new),
+                swarm: swarm.map(Box::new),
+                cache_prompt,
+                prompt: ids,
+                images,
+                max_tokens: par.max_tokens,
+                sampling: par.sampling,
+                seed: par.seed,
+                think_budget: par.think_budget.filter(|_| thinking).map(|n| {
+                    let end = "</think>";
+                    // a model without the token cannot close the block: no budget
+                    let end_id = app.tok.token_id(end).unwrap_or(u32::MAX);
+                    crate::budget::Budget {
+                        n,
+                        end_id,
+                        tool_id,
+                        forced: app.tok.encode(&format!("\n{end}\n\n"), true),
+                    }
+                }),
+            },
+            sink: Box::new(ChatSink {
+                app: app.clone(),
+                text,
+                tx,
+                _slot: slot.clone(),
+                finished: false,
+                diagnostic: sink::diagnostic(
+                    &app,
+                    &id,
+                    par.think_budget.filter(|_| thinking),
+                    anthropic,
+                ),
+            }),
+            cancel,
+            queued: std::time::Instant::now(),
+        };
+        if app.jobs.send(Command::Gen(job)).is_err() {
+            return Err(Failure::Unavailable("the engine thread is gone".into()).into());
+        }
+    }
+    let gone = || ApiError::from(Failure::Internal("the engine thread is gone".into()));
     let created = now();
 
     // Failures before the first token (load refused, GPU error) get a proper status code — for a

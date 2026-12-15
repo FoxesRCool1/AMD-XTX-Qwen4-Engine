@@ -24,7 +24,7 @@ uncommitted 8.2 work; what is already built is listed under "Already built" and 
 | `TODO-history.md` | how each subsystem was built and measured; the decisions log up to 2026-12-07 |
 | `research/2026-12-07-implementation-guide.pdf` | the work packages behind sections B–G, their merge gates and references |
 | `bench/PROTOCOL.md` | benchmark conditions that make numbers comparable with the baseline |
-| [Radeon 7000 implementation plan](todo/2026-12-12-radeon-7000.md) | [Per-GPU specifications](research/2026-12-12-radeon-7000.md), automatic GPU, CPU and RAM configuration, and the XTX regression check. Proposed work outside the current queue. |
+| [Radeon 7000 implementation plan](todo/2026-12-12-radeon-7000.md) | [Per-GPU specifications](research/2026-12-12-radeon-7000.md), [experimental host placement](docs/rdna3-placement.md), and the [XTX review results](todo/2026-12-12-radeon-7000.md#placement-review). General automatic configuration remains proposed. |
 | [N-gram implementation plan](todo/2026-12-12-ngram.md) | [PR #11 review and measurements](research/2026-12-12-pr11-ngram.md), portable table loading, CPU gathers, shared RAM budgets and likely follow-ups from issue #10. |
 | [Long-context quality · LQ1–LQ14](todo/2026-12-12-long-context-quality.md) | Reproducible retrieval, QSA diagnostics, evidence replay and verification on the XTX. [LQ4 numerical audit](research/2026-12-13-numerical-attribution.md) covers the six 80K regressions. Direct R9700 validation remains open. |
 | [Quality implementation · QI1–QI6](todo/2026-12-12-long-context-quality.md#quality-implementation) | Start with native Qwen4 tokenization. Test CPU evidence replay, selective QSA, mixed KV precision and adaptive verification before combining Fast and Quality profiles. |

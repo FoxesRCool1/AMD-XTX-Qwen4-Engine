@@ -17,9 +17,16 @@
 //! Startup reads the tokenizer and template from the model. The first chat request
 //! loads the weights after a VRAM budget check unless `--preload` was requested.
 
-use server::startup::{die, start};
+use server::startup::{die, start_interruptible};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 fn main() {
-    let Some((addr, router, worker)) = start(std::env::args().skip(1).collect()) else {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let Some((addr, router, worker)) =
+        start_interruptible(std::env::args().skip(1).collect(), None, shutdown.clone())
+    else {
         return;
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -41,7 +48,11 @@ fn main() {
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
         #[cfg(unix)]
         let terminate = term.recv();
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        let mut term = tokio::signal::windows::ctrl_break().unwrap();
+        #[cfg(windows)]
+        let terminate = term.recv();
+        #[cfg(not(any(unix, windows)))]
         let terminate = std::future::pending::<()>();
         tokio::select! {
             r = serve => r.unwrap(),
@@ -51,6 +62,7 @@ fn main() {
     });
     // Dropping the runtime drops every connection: running requests are cancelled, the job channel
     // closes, and the engine thread frees the card before the process ends.
+    shutdown.store(true, Ordering::Release);
     drop(rt);
     worker.join().unwrap();
 }

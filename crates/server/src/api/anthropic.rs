@@ -35,7 +35,7 @@ pub(super) async fn messages(
         Err(e) => return error(e.status, &e.msg),
     };
     let streaming = req.get("stream").and_then(Value::as_bool) == Some(true);
-    let r = super::chat::chat(State(app), slot, Bytes::from(req.to_string())).await;
+    let r = super::chat::respond(app, slot.0, Bytes::from(req.to_string()), true).await;
     let status = r.status();
     if status.is_success() && streaming {
         return stream::convert(r);

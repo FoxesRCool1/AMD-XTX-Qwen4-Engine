@@ -28,6 +28,8 @@ pub enum Error {
     Shader(String),
     /// Reading the data of an upload failed.
     Io(String),
+    /// A caller abandoned a staged upload. Earlier copies have been drained.
+    Cancelled,
     /// The card is lost to this process ([`lost`], with the reason): nothing more is submitted from it.
     DeviceLost(String),
 }
@@ -94,6 +96,7 @@ impl fmt::Display for Error {
                 write!(f, "arena full: need {need} B, {left} B left")
             }
             Error::Shader(e) => write!(f, "bad shader: {e}"),
+            Error::Cancelled => write!(f, "upload cancelled"),
             Error::Io(e) => write!(f, "io: {e}"),
             Error::DeviceLost(why) => write!(f, "device lost: {why}"),
         }

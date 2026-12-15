@@ -38,14 +38,17 @@ pub(super) struct PfImg {
 
 impl PfImg {
     pub(super) fn new(gpu: &Gpu) -> Result<PfImg> {
+        let n = u64::from(pf_max());
+        let mask = crate::pending::buffer(gpu, Heap::Bar, n * 4)?;
+        let rows = crate::pending::buffer(gpu, Heap::Host, n * 2048 * 4)?;
         Ok(PfImg {
             embed: gpu.kernel("pf_embed_rows", kernels::PF_EMBED_ROWS, 32, &[])?,
             mtp: [
                 gpu.kernel("pf_mtp_in_rows", kernels::PF_MTP_IN_ROWS, 32, &[0])?,
                 gpu.kernel("pf_mtp_in_rows", kernels::PF_MTP_IN_ROWS, 32, &[1])?,
             ],
-            mask: gpu.buffer(Heap::Bar, u64::from(pf_max()) * 4)?,
-            rows: gpu.buffer(Heap::Host, u64::from(pf_max()) * 2048 * 4)?,
+            mask: mask.commit(),
+            rows: rows.commit(),
         })
     }
 

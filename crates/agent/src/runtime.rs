@@ -18,6 +18,7 @@ pub struct Options {
     pub effort: Option<String>,
     pub seed: u32,
     pub stable_tool_results: bool,
+    pub diagnostics: bool,
     pub reference: bool,
     pub experiments: experiments::Experiments,
     pub attachments: Vec<PathBuf>,
@@ -105,6 +106,7 @@ impl Job<'_> {
             {
                 req["amd_decision"] = json!({"mode":"disabled"});
             }
+            let prior = s.context["last"]["source"].as_i64();
             let ids =
                 context::fit(db, s, self.backend, &mut req, &config, false, opt.reference).await?;
             if round == 0 && opt.experiments.discard_mismatch(&mut req, &ids) {
@@ -136,6 +138,9 @@ impl Job<'_> {
                 !opt.policy.remote || round > 0 || cached == 0,
                 "foreign prefix"
             );
+            if opt.diagnostics {
+                controls::completion(s, &config, &r.usage, &r.timings, prior, round);
+            }
             s.counters.cached += cached;
             context::observe(s, &r.usage, &r.timings);
             s.context["cached"] = json!(cached);
@@ -222,7 +227,7 @@ impl Job<'_> {
                     tools::read_key(s, &c.name, &a)
                 };
                 let cached = if let Some(id) = key.as_ref().and_then(|k| s.cache.get(k))
-                    && let Ok(bytes) = db.obj.get(id)
+                    && let Ok(bytes) = db.obj.read_memo(id)
                 {
                     let mut out: Value = serde_json::from_slice(&bytes)?;
                     out["reused"] = json!(true);
@@ -274,7 +279,9 @@ impl Job<'_> {
                 {
                     // A read has no unresolved effects if storing its cache entry fails.
                     s.pending = None;
-                    s.cache.insert(key, db.obj.put(serde_json::to_vec(&out)?)?);
+                    if let Ok(id) = db.obj.put_memo(&serde_json::to_vec(&out)?) {
+                        s.cache.insert(key, id);
+                    }
                 }
                 reuse.record(c, &a, &out);
                 let repeat = (out.get("error").is_some() || out["passed"] == false)
@@ -352,6 +359,7 @@ impl Job<'_> {
 }
 fn evidence(s: &mut State, db: &Store, id: &str, v: &mut Value) {
     v["branch"] = json!(db.branch);
+    v["git_head"] = json!(db.git_head());
     v["run"] = json!(id);
     v["commit"] = json!(db.head);
     s.tests.push(v.clone());

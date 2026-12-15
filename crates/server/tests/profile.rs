@@ -189,6 +189,9 @@ fn renamed_pair_uses_verified_profile_and_field_overrides() {
     assert_eq!(pinned["kv"], "q8_0");
     assert_eq!(pinned["prefill_format"], "split");
     assert_eq!(pinned["spec_depth"], 0);
+    assert_eq!(pinned["mtp_active"], false);
+    assert_eq!(pinned["mtp_block"], "disabled");
+    assert_eq!(pinned["model_source"], "--model");
     assert_eq!(pinned["shortlist"], 0);
     assert!(pinned["suffix"].is_null());
     assert_eq!(pinned["alias"], "no-tools-note");
@@ -226,4 +229,28 @@ fn explicit_file_beats_environment_and_ambiguity() {
         error(dir.server().env("AMD_ENGINE_MODEL", "missing.gguf"))
             .contains("cannot open missing.gguf")
     );
+}
+
+#[test]
+fn explicit_incomplete_pair_beats_a_real_alternative() {
+    let Some(source) = locate::model().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    let dir = Folder::new("source");
+    dir.pair("complete", &source);
+    let broken = dir.0.join("模型 ü-00001-of-00002.gguf");
+    symlink(&source, &broken).unwrap();
+    let msg = error(dir.server().arg("--model").arg(broken));
+    assert!(msg.contains("模型 ü-00002-of-00002.gguf") && msg.contains("beside"));
+    let auto = config(dir.server().env("AMD_DECISION", "auto").args([
+        "--offline",
+        "--seqs",
+        "1",
+        "--host-cache-budget",
+        "1",
+    ]));
+    assert!(auto["decision_fallback"].is_string());
+    assert_eq!(auto["offline"], true);
+    assert_eq!(auto["seqs"], 1);
+    assert!(error(dir.server().env("AMD_DECISION", "enforce")).contains("requires"));
 }

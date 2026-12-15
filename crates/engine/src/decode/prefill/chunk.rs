@@ -24,20 +24,33 @@ impl Decoder<'_> {
         format::configured_chunk()
     }
 
+    pub fn preferred_chunk(name: &str) -> u32 {
+        Self::prefill_chunk().unwrap_or_else(|| server_chunk(name, prefill_format(), || true))
+    }
+
     /// Keep this scope alive from scratch allocation through decoder teardown.
     #[must_use]
     pub fn select_server_chunk(&self) -> impl Drop + use<> {
+        self.select_planned_chunk(None)
+    }
+
+    /// Use the exact preflight choice for a budgeted load.
+    pub fn select_planned_chunk(&self, planned: Option<u32>) -> impl Drop + use<> {
         assert!(self.pf.is_none());
-        let n = format::configured_chunk().unwrap_or_else(|| {
-            server_chunk(&self.gpu.name, prefill_format(), || {
-                let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
-                let fits = fits_large(self.gpu, bytes).unwrap_or(false);
-                if !fits {
-                    eprintln!("engine: insufficient prefill budget for 2048 tokens, using 1024");
-                }
-                fits
-            })
-        });
+        let n = planned
+            .or_else(format::configured_chunk)
+            .unwrap_or_else(|| {
+                server_chunk(&self.gpu.name, prefill_format(), || {
+                    let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
+                    let fits = fits_large(self.gpu, bytes).unwrap_or(false);
+                    if !fits {
+                        eprintln!(
+                            "engine: insufficient prefill budget for 2048 tokens, using 1024"
+                        );
+                    }
+                    fits
+                })
+            });
         format::Load::start(n)
     }
 }

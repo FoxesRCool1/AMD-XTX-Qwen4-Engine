@@ -17,6 +17,7 @@ use std::time::Instant;
 
 mod marks;
 mod options;
+pub mod placement;
 pub use options::Options;
 mod held;
 mod jobs;
@@ -27,6 +28,7 @@ mod uma;
 
 fn failure(e: gpu::Error) -> Failure {
     match e {
+        gpu::Error::Cancelled => Failure::Unavailable(e.to_string()),
         gpu::Error::OutOfBudget { .. } => Failure::Unavailable(format!("cannot load: {e}")),
         e => Failure::Internal(e.to_string()),
     }
@@ -37,7 +39,7 @@ struct Unload<'a>(&'a AtomicBool);
 
 impl Drop for Unload<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Relaxed);
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -61,9 +63,17 @@ pub fn run(
     loaded: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
 ) {
+    let mut weights = w;
     run_loop(&rx, opt.preload, stopped, |next| {
         let _unload = Unload(&loaded);
-        serve(&rx, next, &w, &eog, &special, &opt, &loaded)
+        let result = serve(&rx, next, &weights, &eog, &special, &opt, &loaded);
+        #[cfg(target_os = "linux")]
+        if let Some(w) = Arc::get_mut(&mut weights)
+            && let Err(e) = w.model.discard_resident_pages()
+        {
+            eprintln!("engine: cannot discard mapped pages: {e}");
+        }
+        result
     });
 }
 
@@ -146,12 +156,35 @@ fn serve(
     loaded: &AtomicBool,
 ) -> Result<(), Failure> {
     let t_load = Instant::now();
-    let g = Gpu::new().map_err(failure)?;
-    uma::check(&g, w, opt, special)?;
-    let (dw, _) = engine::weights::load_experts(&g, &w.model, opt.reserve, opt.host_expert_layers)
-        .map_err(failure)?;
+    let mut g = Gpu::new().map_err(failure)?;
+    let used = g.vram_counter();
+    let before = used();
+    let result = session(&mut g, rx, next, w, eog, special, opt, loaded, t_load);
+    loaded.store(false, Ordering::Release);
+    let remaining =
+        [gpu::Heap::Device, gpu::Heap::Bar, gpu::Heap::Host].map(|heap| g.held(heap).bytes);
+    drop(g);
+    finish(result, remaining, before, used)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn session(
+    g: &mut Gpu,
+    rx: &Receiver<Command>,
+    next: &mut Option<Command>,
+    w: &Arc<model::Weights>,
+    eog: &[u32],
+    special: &[u32],
+    opt: &Options,
+    loaded: &AtomicBool,
+    t_load: Instant,
+) -> Result<(), Failure> {
+    let (dw, setup) = placement::load(g, w, opt, special, &|| {
+        opt.shutdown.load(Ordering::Acquire)
+            || matches!(next.as_ref(), Some(Command::Gen(j)) if j.cancel.load(Ordering::Relaxed))
+    })?;
     let mut dec = match Decoder::with_seqs(
-        &g,
+        g,
         &dw,
         opt.ctx,
         w.cfg.rms_eps,
@@ -164,15 +197,13 @@ fn serve(
     ) {
         Ok(d) => d,
         Err(e) => {
-            dw.free(&g);
+            dw.free(g);
             return Err(failure(e));
         }
     };
     // Everything the decoder ever allocates on the device is allocated here, under the budget check:
     // the prefill scratch too, which otherwise comes with the first long prompt.
-    let mut result = dec
-        .set_host_cache_budget(opt.host_cache_budget)
-        .map_err(failure);
+    let mut result = dec.set_host_cache_budget(setup.cache).map_err(failure);
     if result.is_ok() && opt.depth.drafts() > 0 && opt.shortlist > 0 {
         let ids = spec::shortlist_ids(special, opt.shortlist);
         result = dec
@@ -180,20 +211,21 @@ fn serve(
             .map_err(failure);
     }
     let bulk = result.is_ok() && !gpu::window_prefill();
-    let _chunk = bulk.then(|| dec.select_server_chunk());
+    let _chunk = bulk.then(|| dec.select_planned_chunk(setup.chunk));
     if bulk {
         result = dec.prefill_alloc().map_err(failure);
     }
     // the tower's scratch is the prefill scratch: after it exists
     let mut tower: Option<Tower> = None;
     if let (Ok(()), Some(v)) = (&result, &opt.vision) {
-        match Tower::load(&g, &dec, v) {
+        match Tower::load(g, &dec, v) {
             Ok(t) => tower = Some(t),
             Err(e) => result = Err(e),
         }
     }
     let mut sess = Session::for_decoder(&dec);
-    sess.set_park_budget(opt.park_budget);
+    sess.set_park_budget(setup.park);
+    let park = if setup.park == 0 { 0 } else { opt.park };
     let mut load_s = t_load.elapsed().as_secs_f64();
     let waited = next.is_some();
     // TODO B6: a log that cannot be opened is reported, not fatal
@@ -207,6 +239,7 @@ fn serve(
         }
         #[cfg(feature = "transfer-profile")]
         g.report_transfers("load");
+        setup.commit(&opt.placement);
         loaded.store(true, Ordering::Release);
         eprintln!("engine: model loaded in {load_s:.2} s");
         if !waited {
@@ -242,10 +275,11 @@ fn serve(
     }
     if result.is_ok() {
         let mut shop = run::Shop {
-            g: &g,
+            g,
             w,
             eog,
             opt,
+            park,
             dec: &mut dec,
             sess: &mut sess,
             tower: &mut tower,
@@ -257,49 +291,50 @@ fn serve(
     }
     sess.destroy(&mut dec);
     if let Some(t) = tower {
-        t.destroy(&g);
+        t.destroy(g);
     }
     dec.destroy();
-    dw.free(&g);
+    dw.free(g);
     if pin.is_some_and(|h| h.join().unwrap_or(false)) {
         let _ = w.model.unlock(&w.ple_table.t);
     }
     result
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::mpsc;
-
-    #[test]
-    fn only_a_fatal_load_stops_the_worker() {
-        for fatal in [false, true] {
-            let (tx, rx) = mpsc::channel();
-            let stopped = Arc::new(AtomicBool::new(false));
-            let flag = stopped.clone();
-            let worker = std::thread::spawn(move || {
-                run_loop(&rx, true, flag, |_| {
-                    Err(if fatal {
-                        Failure::Internal("device lost".into())
-                    } else {
-                        Failure::Unavailable("insufficient free VRAM".into())
-                    })
-                });
-            });
-            // An unload synchronizes with the preload attempt while the worker is still alive.
-            let (done, released) = tokio::sync::oneshot::channel();
-            let permits = Arc::new(tokio::sync::Semaphore::new(1));
-            tx.send(Command::Unload {
-                done,
-                _slot: Arc::new(permits.try_acquire_owned().unwrap()),
-            })
-            .unwrap();
-            assert_eq!(released.blocking_recv().is_err(), fatal);
-            assert_eq!(stopped.load(Ordering::Acquire), fatal);
-            drop(tx);
-            worker.join().unwrap();
-            assert!(stopped.load(Ordering::Acquire));
+fn finish(
+    result: Result<(), Failure>,
+    remaining: [u64; 3],
+    before: Option<u64>,
+    used: impl Fn() -> Option<u64>,
+) -> Result<(), Failure> {
+    // Preserve a terminal device failure, including when teardown also fails.
+    if matches!(result, Err(Failure::Internal(_))) {
+        return result;
+    }
+    if remaining != [0; 3] {
+        return Err(Failure::Internal(format!(
+            "unreleased GPU buffers {remaining:?}"
+        )));
+    }
+    // A successful driver teardown can precede the kernel's budget update.
+    // Wait only on a large change, never indefinitely on other applications.
+    let start = Instant::now();
+    if let Some(before) = before {
+        while used().is_some_and(|bytes| bytes > before.saturating_add(256 << 20)) {
+            if start.elapsed() >= std::time::Duration::from_secs(2) {
+                return Err(Failure::Unavailable(
+                    "GPU memory still busy after teardown".into(),
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
+    eprintln!(
+        "engine: released all tracked buffers; budget wait {} ms",
+        start.elapsed().as_millis()
+    );
+    result
 }
+
+#[cfg(test)]
+mod tests;

@@ -155,6 +155,41 @@ It preserves target-only edits and checks the combined snapshot. Review
 `accepted` and the check record. Only the separate CLI `apply` command
 can write a project file.
 
+### Local control
+
+Use `amd-engine agent status --offline --diagnostics --workspace "$PROJECT"`
+on an existing non-Git workspace. Direct evidence questions such as
+“Did you test it?” also work. Offline mode refuses general agent tasks,
+remote providers, child processes and Git workspaces. Use the offline
+server for local inference. Direct status bypasses backend setup, even
+with the native backend selected. It checks the current branch, saved revision,
+artifact, Git HEAD and live workspace against the corresponding base or
+isolated tree. A missing proof or changed workspace yields unverified.
+Re-run the check to establish evidence for legacy records without HEAD data.
+
+Diagnostics go to stderr separately from the result. A direct status reports
+zero model work. An agent completion reports numeric token and queue fields
+from the reply, whether this request compacted history, and any controller
+fallback. Its agent count describes the individual completion. Unknown
+counters are null. Keep ordinary output private.
+
+`amd-engine cache clean` previews only. Add `--apply` to remove inactive,
+verified read memos and recognized interrupted writes. This command never
+expires history. Linux checks pinned directories, writer and reader locks,
+owner, filesystem identity, private permissions, link count, a user xattr,
+the memo digest and an exclusive file lease. Busy files, missing markers,
+links and unsupported leases are skipped. The attachment list may lag
+uncheckpointed SQLite events. All durable objects stay protected.
+
+Publication requires space for the entire new file beside the old one.
+Private files use exclusive creation, a marker, sync and same-directory
+publication. A session writer reports recognized partial writes at startup.
+Use a private local Linux filesystem with user xattrs and locking. Older
+unmarked snapshots can be read but automatic replacement is refused.
+A crash before tagging or in the final rename window can leave an unknown
+file. Inspect it manually. These checks assume a trusted account and no
+hostile same-user process racing directory mutations.
+
 ### Session retention
 
 By default all revisions stay on disk. Close chat and use a standalone
@@ -175,7 +210,8 @@ those revisions. The command recomputes its plan under a lock, so preview
 again after any intervening changes. No background job runs.
 
 The collector counts references across branches and verifies retained
-objects before recording expirations. It then removes unreferenced objects.
+objects before recording expirations. It then removes unreferenced, marked and inactive objects.
+Legacy unmarked files stay in place.
 After interruption, repeat the preview to find any remaining unused objects.
 Expired rows remain in `tree` with `retained: false`. SQLite keeps the event
 log, including instructions and tool metadata. Collection cannot erase a

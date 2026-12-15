@@ -1,0 +1,100 @@
+use super::*;
+pub(super) enum Msg {
+    Delta(Delta),
+    Done {
+        stats: Box<GenStats>,
+        stopped: bool,
+        /// The answer has tool calls.
+        calls: bool,
+    },
+    Failed(Failure),
+}
+
+/// The worker-side end of one chat request.
+pub(super) struct ChatSink {
+    pub(super) app: Arc<App>,
+    pub(super) text: TextStream,
+    pub(super) tx: UnboundedSender<Msg>,
+    pub(super) _slot: Admission,
+    pub(super) finished: bool,
+    pub(super) diagnostic: Option<Value>,
+}
+
+impl Drop for ChatSink {
+    fn drop(&mut self) {
+        // A dead worker drops its receiver (including queued jobs), and a
+        // failed send returns the job. Neither path calls Sink::finish.
+        if !self.finished {
+            self.app.stopped.store(true, Ordering::Release);
+            self.app.metrics.complete(None, false);
+        }
+    }
+}
+
+impl Sink for ChatSink {
+    fn tokens(&mut self, toks: &[u32]) -> bool {
+        let live = &self.app.metrics.live_tokens;
+        live.fetch_add(toks.len() as u64, Ordering::Relaxed);
+        let d = self.text.push_tokens(&self.app.tok, self.app.visible(toks));
+        if !d.is_empty() && self.tx.send(Msg::Delta(d)).is_err() {
+            return false;
+        }
+        !self.text.stopped() && !self.tx.is_closed()
+    }
+
+    fn finish(mut self: Box<Self>, result: Result<GenStats, Failure>) {
+        self.finished = true;
+        if let Some(mut data) = self.diagnostic.take() {
+            if let Ok(stats) = &result {
+                data["prompt_tokens"] = json!(stats.prompt_n);
+                data["generated_tokens"] = json!(stats.predicted_n);
+                data["reused_tokens"] = json!(stats.cache_n);
+                data["queue_ms"] = json!(stats.queue_s * 1000.);
+            }
+            data["outcome"] = json!(if result.is_err() {
+                "failed"
+            } else if self.tx.is_closed() {
+                "disconnected"
+            } else {
+                "finished"
+            });
+            eprintln!("{data}");
+        }
+        self.app
+            .metrics
+            .complete(result.as_ref().ok(), self.tx.is_closed());
+        match result {
+            Ok(stats) => {
+                let d = self.text.finish();
+                if !d.is_empty() {
+                    let _ = self.tx.send(Msg::Delta(d));
+                }
+                let _ = self.tx.send(Msg::Done {
+                    stats: Box::new(stats),
+                    stopped: self.text.stopped(),
+                    calls: self.text.tool_calls() > 0,
+                });
+            }
+            Err(f) => {
+                let _ = self.tx.send(Msg::Failed(f));
+            }
+        }
+    }
+}
+
+pub(super) fn diagnostic(
+    app: &App,
+    id: &str,
+    budget: Option<usize>,
+    anthropic: bool,
+) -> Option<Value> {
+    (app.config["diagnostics"] == true).then(|| {
+        json!({
+            "schema":1,"request_id":id,"route":if anthropic {"messages"} else {"chat_completions"},
+            "reason":"inference_requested","reasoning_budget":budget,
+            "compaction":null,"agent_count":null,"queue_ms":null,
+            "prompt_tokens":null,"generated_tokens":null,"reused_tokens":null,
+            "fallback":app.config["decision_fallback"]
+        })
+    })
+}

@@ -29,13 +29,19 @@ impl Staging {
                     .create_fence(&vk::FenceCreateInfo::default(), None)
                     .ctx("vkCreateFence")
             };
+            let release = |fence| gpu.device.destroy_fence(fence, None);
+            let fences = pair(f, release).inspect_err(|_| {
+                gpu.device.free_command_buffers(gpu.cmd_pool, &cbs);
+            })?;
+            let bufs =
+                pair(|| gpu.buffer(Heap::Host, chunk), |b| gpu.free(b)).inspect_err(|_| {
+                    fences.into_iter().for_each(release);
+                    gpu.device.free_command_buffers(gpu.cmd_pool, &cbs);
+                })?;
             Ok(Staging {
-                bufs: [
-                    gpu.buffer(Heap::Host, chunk)?,
-                    gpu.buffer(Heap::Host, chunk)?,
-                ],
+                bufs,
                 cbs: [cbs[0], cbs[1]],
-                fences: [f()?, f()?],
+                fences,
                 busy: [false; 2],
                 next: 0,
                 chunk,
@@ -178,4 +184,38 @@ impl Staging {
         gpu.free(a);
         gpu.free(b);
     }
+}
+
+fn pair<T>(mut allocate: impl FnMut() -> Result<T>, release: impl FnOnce(T)) -> Result<[T; 2]> {
+    let first = allocate()?;
+    match allocate() {
+        Ok(second) => Ok([first, second]),
+        Err(e) => {
+            release(first);
+            Err(e)
+        }
+    }
+}
+
+#[test]
+fn failed_second_stage_releases_first() {
+    let mut calls = 0;
+    let mut released = Vec::new();
+    let result = pair(
+        || {
+            calls += 1;
+            if calls == 2 {
+                Err(Error::OutOfBudget {
+                    heap: Heap::Host,
+                    need: 64,
+                    free: 63,
+                })
+            } else {
+                Ok(calls)
+            }
+        },
+        |id| released.push(id),
+    );
+    assert!(matches!(result, Err(Error::OutOfBudget { .. })));
+    assert_eq!(released, [1]);
 }

@@ -32,6 +32,17 @@ pub fn shard_paths(path: &Path) -> Vec<PathBuf> {
     vec![path.to_path_buf()]
 }
 
+/// Own the warm-up reader for exactly the lifetime of a device load.
+pub struct Prefetch(Arc<()>, Option<std::thread::JoinHandle<()>>);
+impl Drop for Prefetch {
+    fn drop(&mut self) {
+        self.0 = Arc::new(());
+        if let Some(worker) = self.1.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 impl Model {
     /// Open a model from any of its shard paths.
     pub fn open(path: impl AsRef<Path>) -> Result<Model> {
@@ -84,6 +95,21 @@ impl Model {
             index,
             tensors,
         })
+    }
+
+    /// Keep the exact read-only mappings for reload, but release this
+    /// process's resident pages after the last user has finished.
+    #[cfg(target_os = "linux")]
+    pub fn discard_resident_pages(&mut self) -> std::io::Result<()> {
+        for file in &mut self.files {
+            let map = Arc::get_mut(&mut file.mmap).ok_or(std::io::ErrorKind::ResourceBusy)?;
+            // SAFETY: mutable access to both Model and the unique mapping
+            // excludes borrowed slices. No changes are made to the file.
+            unsafe {
+                map.unchecked_advise(memmap2::UncheckedAdvice::DontNeed)?;
+            }
+        }
+        Ok(())
     }
 
     /// Replace an entire single-tensor data shard in an already opened model.
@@ -171,39 +197,43 @@ impl Model {
     /// Warm the page cache using sequential reads. On Linux, also install the
     /// page table entries for each completed range. This avoids thousands of
     /// first-touch faults when the process cannot lock the table in RAM.
-    pub fn prefetch(&self, t: &TensorInfo) {
+    pub fn prefetch(&self, t: &TensorInfo) -> Option<Prefetch> {
         let f = &self.files[t.shard];
         // Keep reading the selected file even if its directory entry is replaced.
-        let Ok(file) = f.lanes[0].try_clone() else {
-            return;
-        };
+        let file = f.lanes[0].try_clone().ok()?;
+        let owner = Arc::new(());
+        let alive = Arc::downgrade(&owner);
         let mut off = f.data_offset + t.offset;
         let end = off + t.n_bytes();
         let mapping = Arc::downgrade(&f.mmap);
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 4 << 20];
-            #[cfg(target_os = "linux")]
-            let mut populate = true;
-            while off < end {
-                // A failed load or a replaced shard must not keep warming a stale file.
-                let Some(_map) = mapping.upgrade() else {
-                    return;
-                };
-                let n = buf.len().min((end - off) as usize);
-                if positioned::read(&file, &mut buf[..n], off).is_err() {
-                    return;
-                }
-                // Only advise bytes we just read, never the entire file in one
-                // call. Older kernels and restricted hosts can reject the advice.
+        let worker = std::thread::Builder::new()
+            .name("ple-prefetch".into())
+            .spawn(move || {
+                let mut buf = vec![0u8; 4 << 20];
                 #[cfg(target_os = "linux")]
-                if populate {
-                    populate = _map
-                        .advise_range(memmap2::Advice::PopulateRead, off as usize, n)
-                        .is_ok();
+                let mut populate = true;
+                while off < end && alive.strong_count() > 0 {
+                    // A failed load or a replaced shard must not keep warming a stale file.
+                    let Some(_map) = mapping.upgrade() else {
+                        return;
+                    };
+                    let n = buf.len().min((end - off) as usize);
+                    if positioned::read(&file, &mut buf[..n], off).is_err() {
+                        return;
+                    }
+                    // Only advise bytes we just read, never the entire file in one
+                    // call. Older kernels and restricted hosts can reject the advice.
+                    #[cfg(target_os = "linux")]
+                    if populate {
+                        populate = _map
+                            .advise_range(memmap2::Advice::PopulateRead, off as usize, n)
+                            .is_ok();
+                    }
+                    off += n as u64;
                 }
-                off += n as u64;
-            }
-        });
+            })
+            .ok()?;
+        Some(Prefetch(owner, Some(worker)))
     }
     /// Pins the shard that holds `t` in RAM (`mlock` of its whole mapping: what is not cached yet is
     /// read, and memory pressure cannot evict it afterwards). Meant for the n-gram table, which is its

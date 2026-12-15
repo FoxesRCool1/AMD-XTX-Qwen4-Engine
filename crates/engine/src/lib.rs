@@ -8,12 +8,14 @@
 //! - an `#[ignore]`d GPU test that compares both on real model weights with a stated tolerance.
 
 pub mod attn;
+pub mod budget;
 pub mod decode;
 pub mod gdn;
 pub mod gemm;
 pub mod hc;
 pub mod matvec;
 pub mod moe;
+mod pending;
 pub mod ple;
 pub mod sample;
 pub mod spec;

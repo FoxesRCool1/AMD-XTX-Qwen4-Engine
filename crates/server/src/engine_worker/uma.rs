@@ -49,7 +49,12 @@ pub(super) fn check(
     let available = gpu::available_ram().ok_or_else(|| {
         Failure::Unavailable("shared RAM preflight needs available physical memory".into())
     })?;
-    let weights = engine::weights::plan_experts(&w.model, true, opt.host_expert_layers);
+    let weights = engine::weights::serving_plan(
+        &w.model,
+        true,
+        opt.host_expert_layers,
+        opt.depth.drafts() > 0,
+    );
     let mut decoder =
         engine::decode::text_buffers(opt.ctx, opt.hot, opt.kv_q8, opt.seqs).map_err(failure)?;
     if opt.depth.drafts() > 0 && opt.shortlist > 0 {

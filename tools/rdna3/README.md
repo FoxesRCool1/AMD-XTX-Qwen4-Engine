@@ -1,5 +1,8 @@
 # Voluntary hardware checks
 
+See [placement and matrix tests](../../docs/rdna3-placement.md) for the offline
+admission suite, measured layer orders and the explicit single-case hardware runner.
+
 Run from the checkout, with Python 3.11+, the Vulkan SDK, Rust and the **existing updated UD-IQ4_XS pair**. No downloads or uploads are part of the probe. Only use a free, locally supervised test GPU. Follow the project safety procedure, monitor free RAM and heap headroom and stop on a driver fault, ring timeout, reset or impending exhaustion. Never repeat a device loss. Leave clocks alone. Keep each server private to this client.
 
 ## One fresh worker per measurement

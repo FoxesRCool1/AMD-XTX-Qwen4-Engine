@@ -12,21 +12,27 @@ use std::sync::Arc;
 pub fn select(
     explicit: Option<String>,
     ngram: Option<String>,
+    active: bool,
 ) -> Result<(Arc<Weights>, Options, MtpRevision), String> {
     let replacement = model::ngram::resolve(ngram.map(Into::into)).map_err(|e| e.to_string())?;
+    let source = model::model_source(explicit.is_some());
     let path = model::resolve_model(explicit.map(Into::into))?;
     let w = Weights::open_with_ngram(&path, replacement.as_deref()).map_err(|e| e.to_string())?;
     let options = match w.layout {
         Layout::Qwen4UdIq4Xs => Options::serving(),
     };
-    let mtp = model::verify::mtp_revision(&w.model, w.cfg.n_layer);
+    let mtp = if active {
+        model::verify::mtp_revision(&w.model, w.cfg.n_layer)
+    } else {
+        MtpRevision::Unknown
+    };
     eprintln!(
-        "amd-engine-server: {} from {} (MTP {})",
+        "amd-engine-server: {} from {} via {source} (MTP {})",
         w.layout.name(),
         path.display(),
-        mtp.name()
+        if active { mtp.name() } else { "disabled" }
     );
-    if mtp != MtpRevision::Update20261207 {
+    if active && mtp != MtpRevision::Update20261207 {
         eprintln!("amd-engine-server: the measured speeds need the MTP update of 2026-12-07");
     }
     eprintln!("amd-engine-server: n-gram {}", w.ngram);
@@ -121,5 +127,32 @@ pub(super) fn swarm(config: &mut serde_json::Value, addr: &str) -> Result<(), St
         return Err("AMD_SWARM expects shadow or on and a loopback address".into());
     }
     config["swarm"] = serde_json::json!(mode.to_str());
+    Ok(())
+}
+
+pub(super) fn controller(app: &mut App, _model: &model::gguf::Model) -> Result<(), String> {
+    let mode = std::env::var("AMD_DECISION").unwrap_or_default();
+    if matches!(mode.as_str(), "" | "disabled") {
+        return Ok(());
+    }
+    if !matches!(mode.as_str(), "auto" | "shadow" | "advise" | "enforce") {
+        return Err("AMD_DECISION expects disabled, auto, shadow, advise or enforce".into());
+    }
+    #[cfg(feature = "decision")]
+    app.init_controller(_model);
+    if app.config["decision_mode"].is_null() {
+        if mode == "enforce" {
+            return Err("AMD_DECISION=enforce requires a decision build, --hash-weights and a validated AMD_DECISION_BUNDLE".into());
+        }
+        app.config["decision_fallback"] = json!(if cfg!(feature = "decision") {
+            "bundle_unavailable"
+        } else {
+            "feature_disabled"
+        });
+        eprintln!(
+            "decision: using deterministic server defaults ({})",
+            app.config["decision_fallback"]
+        );
+    }
     Ok(())
 }

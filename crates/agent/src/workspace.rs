@@ -9,6 +9,8 @@ use std::os::unix::{
     io::AsRawFd,
 };
 
+mod memo;
+
 pub type Tree = BTreeMap<String, String>;
 pub fn fingerprint(t: &Tree) -> String {
     hash(serde_json::to_vec(t).unwrap())
@@ -153,18 +155,11 @@ impl Objects {
     pub fn put(&self, b: impl AsRef<[u8]>) -> Result<String> {
         let id = hash(&b);
         let path = self.0.join(&id);
-        // A caller can regenerate a missing or damaged memo. Never treat
-        // mere existence as proof that an object is already durable.
-        if !path.exists() || self.get(&id).is_err() {
-            let tmp = self.0.join(format!(
-                ".{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            ));
-            let mut f = File::create_new(&tmp)?;
-            f.write_all(b.as_ref())?;
-            f.sync_all()?;
-            fs::rename(tmp, path)?;
+        if self.get(&id).is_err() {
+            let data = b.as_ref();
+            artifact::publish(&path, &format!("object:{id}"), data.len() as u64, |f| {
+                f.write_all(data)
+            })?;
         }
         Ok(id)
     }

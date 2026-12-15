@@ -145,6 +145,10 @@ struct Scratch {
 
 /// Device addresses of the MTP block (`blk.40` + `nextn.*`) and its own attention cache.
 struct Mtp {
+    weights: Option<MtpWeights>,
+    cache: AttnCache,
+}
+struct MtpWeights {
     eh_ty: GgmlType,
     eh: u64,
     enorm: u64,
@@ -154,7 +158,6 @@ struct Mtp {
     attn: AttnW,
     moe: MoeW,
     head: MixerW,
-    cache: AttnCache,
 }
 
 pub struct Decoder<'g> {
@@ -381,17 +384,6 @@ impl<'g> Decoder<'g> {
         {
             g.free(b);
         }
-        let k = self.k;
-        k.mv.destroy(g);
-        k.hc.destroy(g);
-        k.hcf.destroy(g);
-
-        k.gdn.destroy(g);
-        k.moe.destroy(g);
-        k.attn.destroy(g);
-        k.smp.destroy(g);
-        k.ple.destroy(g);
-        g.destroy_kernel(k.mtp_in);
-        g.destroy_kernel(k.gather);
+        self.k.destroy(g);
     }
 }
