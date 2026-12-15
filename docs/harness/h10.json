@@ -1,0 +1,463 @@
+{
+  "phase": "H10",
+  "date": "2026-12-15",
+  "head": "bfde4b7 with local changes",
+  "device": "Radeon RX 7900 XTX",
+  "model": "Qwen4-35B-A3B UD-IQ4_XS with bundled IQ4_NL and December 7 MTP",
+  "limits": {
+    "seconds": 180,
+    "generated": 8192,
+    "tool_rounds": 32
+  },
+  "seed": 11,
+  "effort": "off",
+  "single_observations": true,
+  "binary_sha256": {
+    "before": "d04d8022bfb6763ec4b43bb92abbd2d06a653ff17f5f84dea97469997295001c",
+    "after": "0870684039c1cdba8844654f56de3a9326ebf5ed4fb3ab5c471cc56685afcbd1",
+    "review": "8e1cb747b6c333f93f21d06fa4cbd2b1897c99822062f3ec9ac043a819222236",
+    "checked": "62731542b52364a8c29ca741db701d5249a79a48c00fc752e68d8fcee62455cf",
+    "final": "7cf1e929eb2755e8a783700cb3d4e4064c12ef9416c3f1aaf9513b681b3ada90"
+  },
+  "runs": [
+    {
+      "run": "before-run",
+      "build": "before",
+      "mode": "run",
+      "stop": "turn",
+      "seconds": 3.657,
+      "generated": 456,
+      "fresh": 1787,
+      "calls": 5,
+      "shared_windows": 0,
+      "checks": [
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "75229d24ddfb382c55df9f3dc235aa1df7fa4656bf7b9f58dc03b0c3a269a483",
+      "answer_sha256": "23557fd1cae092a4d1cb04789eebbf7998db0bfbf0703a29f145619f1c58e9ad",
+      "diff_sha256": "2dea9a75ea8d0910f002b9f119706760ecd3e99a9c71207467f5998c25d6f83f"
+    },
+    {
+      "run": "before-swarm",
+      "build": "before",
+      "mode": "swarm",
+      "stop": "joined",
+      "seconds": 9.713,
+      "generated": 1794,
+      "fresh": 8871,
+      "calls": 14,
+      "shared_windows": 0,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "c4172c61f6283bb4be2d695009bc84e662cda14b1547a33d3fa9fbf54aac0cd0",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee"
+    },
+    {
+      "run": "before-swarm2",
+      "build": "before",
+      "mode": "swarm2",
+      "stop": "joined",
+      "seconds": 9.447,
+      "generated": 1794,
+      "fresh": 8871,
+      "calls": 14,
+      "shared_windows": 176,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "c4172c61f6283bb4be2d695009bc84e662cda14b1547a33d3fa9fbf54aac0cd0",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee"
+    },
+    {
+      "run": "after-run",
+      "build": "after",
+      "mode": "run",
+      "stop": "turn",
+      "seconds": 3.747,
+      "generated": 449,
+      "fresh": 1787,
+      "calls": 5,
+      "shared_windows": 0,
+      "checks": [
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "75229d24ddfb382c55df9f3dc235aa1df7fa4656bf7b9f58dc03b0c3a269a483",
+      "answer_sha256": "68f3230eac58cc5b7a7a0588a8f53c2dbf3f78479d3b6ac9d0bbb2bee86a5318",
+      "diff_sha256": "2dea9a75ea8d0910f002b9f119706760ecd3e99a9c71207467f5998c25d6f83f"
+    },
+    {
+      "run": "after-swarm",
+      "build": "after",
+      "mode": "swarm",
+      "stop": "rejected",
+      "seconds": 9.456,
+      "generated": 1704,
+      "fresh": 8484,
+      "calls": 18,
+      "shared_windows": 0,
+      "checks": [
+        false,
+        true
+      ],
+      "evictions": 0,
+      "reason": "tool round limit"
+    },
+    {
+      "run": "after-swarm2",
+      "build": "after",
+      "mode": "swarm2",
+      "stop": "rejected",
+      "seconds": 9.293,
+      "generated": 1704,
+      "fresh": 8484,
+      "calls": 18,
+      "shared_windows": 176,
+      "checks": [
+        false,
+        true
+      ],
+      "evictions": 0,
+      "reason": "tool round limit"
+    },
+    {
+      "run": "review-run",
+      "build": "review",
+      "mode": "run",
+      "stop": "turn",
+      "seconds": 3.677,
+      "generated": 450,
+      "fresh": 1786,
+      "calls": 5,
+      "shared_windows": 0,
+      "checks": [
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "75229d24ddfb382c55df9f3dc235aa1df7fa4656bf7b9f58dc03b0c3a269a483",
+      "answer_sha256": "9b8adb678412636790f4d9303a0092cdd8a81bfdebbeed3df75275cfc8708709",
+      "diff_sha256": "2dea9a75ea8d0910f002b9f119706760ecd3e99a9c71207467f5998c25d6f83f"
+    },
+    {
+      "run": "review-swarm",
+      "build": "review",
+      "mode": "swarm",
+      "stop": "joined",
+      "seconds": 10.167,
+      "generated": 1941,
+      "fresh": 9263,
+      "calls": 14,
+      "shared_windows": 0,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "aa267535cb88e6d824fb7a4eed39d47e826056e0bcef7e21690cfa8dc4441904",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee",
+      "parent": {
+        "resume": "parked",
+        "cached": 1481,
+        "fresh": 1530,
+        "peak_bytes": 1377275712,
+        "retained": false
+      }
+    },
+    {
+      "run": "review-swarm2",
+      "build": "review",
+      "mode": "swarm2",
+      "stop": "joined",
+      "seconds": 9.868,
+      "generated": 1941,
+      "fresh": 9263,
+      "calls": 14,
+      "shared_windows": 176,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "aa267535cb88e6d824fb7a4eed39d47e826056e0bcef7e21690cfa8dc4441904",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee",
+      "parent": {
+        "resume": "parked",
+        "cached": 1481,
+        "fresh": 1530,
+        "peak_bytes": 1265934720,
+        "retained": false
+      }
+    },
+    {
+      "run": "checked-run",
+      "build": "checked",
+      "mode": "run",
+      "stop": "turn",
+      "seconds": 3.746,
+      "generated": 449,
+      "fresh": 1787,
+      "calls": 5,
+      "shared_windows": 0,
+      "checks": [
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "75229d24ddfb382c55df9f3dc235aa1df7fa4656bf7b9f58dc03b0c3a269a483",
+      "answer_sha256": "68f3230eac58cc5b7a7a0588a8f53c2dbf3f78479d3b6ac9d0bbb2bee86a5318",
+      "diff_sha256": "2dea9a75ea8d0910f002b9f119706760ecd3e99a9c71207467f5998c25d6f83f"
+    },
+    {
+      "run": "checked-swarm",
+      "build": "checked",
+      "mode": "swarm",
+      "stop": "joined",
+      "seconds": 10.081,
+      "generated": 1941,
+      "fresh": 9263,
+      "calls": 14,
+      "shared_windows": 0,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "aa267535cb88e6d824fb7a4eed39d47e826056e0bcef7e21690cfa8dc4441904",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee",
+      "parent": {
+        "resume": "parked",
+        "cached": 1481,
+        "fresh": 1530,
+        "peak_bytes": 1377275712,
+        "retained": false
+      }
+    },
+    {
+      "run": "checked-swarm2",
+      "build": "checked",
+      "mode": "swarm2",
+      "stop": "joined",
+      "seconds": 9.933,
+      "generated": 1941,
+      "fresh": 9263,
+      "calls": 14,
+      "shared_windows": 176,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "aa267535cb88e6d824fb7a4eed39d47e826056e0bcef7e21690cfa8dc4441904",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee",
+      "parent": {
+        "resume": "parked",
+        "cached": 1481,
+        "fresh": 1530,
+        "peak_bytes": 1265934720,
+        "retained": false
+      }
+    },
+    {
+      "run": "evict",
+      "build": "checked",
+      "mode": "swarm",
+      "stop": "joined",
+      "seconds": 10.456,
+      "generated": 1921,
+      "fresh": 10744,
+      "calls": 14,
+      "shared_windows": 0,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 3,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "5d20ad811e7c4aad5e28cf7766080443bab299a04177fe43399f4f87d3f01222",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee",
+      "parent": {
+        "resume": "reset",
+        "cached": 0,
+        "fresh": 3011,
+        "peak_bytes": 802968320,
+        "retained": null
+      }
+    },
+    {
+      "run": "feature",
+      "build": "checked",
+      "mode": "swarm2",
+      "stop": "rejected",
+      "seconds": 13.257,
+      "generated": 3344,
+      "fresh": 6170,
+      "calls": 17,
+      "shared_windows": 172,
+      "checks": [],
+      "evictions": 0,
+      "reason": "tool round limit"
+    },
+    {
+      "run": "feature-run",
+      "build": "final",
+      "mode": "run",
+      "stop": "turn",
+      "seconds": 4.228,
+      "generated": 626,
+      "fresh": 2156,
+      "calls": 5,
+      "shared_windows": 0,
+      "checks": [
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "248fad6e3987ef26028398519b6a6f41914f51ea4cd7e98d4fd2eced224badb8",
+      "answer_sha256": "ebad9f7bf520b4453380cab1e6bc68a26fc75df0dae1fa97cec2bfdbc887d3ff",
+      "diff_sha256": "7ce1d62adbacce67cc98d943763ccefd86040bfecab497a6bafcb3ae1941b945"
+    },
+    {
+      "run": "feature-swarm",
+      "build": "final",
+      "mode": "swarm",
+      "stop": "joined",
+      "seconds": 10.839,
+      "generated": 2122,
+      "fresh": 9116,
+      "calls": 14,
+      "shared_windows": 0,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "d20286970eb3c13101f09cb941cccda4ea19bb8b38f569ad5c4bdb582d97999b",
+      "answer_sha256": "35569ceda924dd66456c618b22917d8d75644688e52a61f63de8ed714f9a3e1e",
+      "diff_sha256": "c7e46d2d8f3a73bd0e0bb795323ff6f371209e60a0fd04fb7b7ab3cdd88bc508",
+      "parent": {
+        "resume": "parked",
+        "cached": 1574,
+        "fresh": 1213,
+        "peak_bytes": 1489500096,
+        "retained": false
+      }
+    },
+    {
+      "run": "feature-swarm2",
+      "build": "final",
+      "mode": "swarm2",
+      "stop": "joined",
+      "seconds": 10.638,
+      "generated": 2122,
+      "fresh": 9116,
+      "calls": 14,
+      "shared_windows": 172,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "d20286970eb3c13101f09cb941cccda4ea19bb8b38f569ad5c4bdb582d97999b",
+      "answer_sha256": "35569ceda924dd66456c618b22917d8d75644688e52a61f63de8ed714f9a3e1e",
+      "diff_sha256": "c7e46d2d8f3a73bd0e0bb795323ff6f371209e60a0fd04fb7b7ab3cdd88bc508",
+      "parent": {
+        "resume": "parked",
+        "cached": 1574,
+        "fresh": 1213,
+        "peak_bytes": 1393010688,
+        "retained": false
+      }
+    },
+    {
+      "run": "final-run",
+      "build": "final",
+      "mode": "run",
+      "stop": "turn",
+      "seconds": 3.713,
+      "generated": 449,
+      "fresh": 1787,
+      "calls": 5,
+      "shared_windows": 0,
+      "checks": [
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "75229d24ddfb382c55df9f3dc235aa1df7fa4656bf7b9f58dc03b0c3a269a483",
+      "answer_sha256": "68f3230eac58cc5b7a7a0588a8f53c2dbf3f78479d3b6ac9d0bbb2bee86a5318",
+      "diff_sha256": "2dea9a75ea8d0910f002b9f119706760ecd3e99a9c71207467f5998c25d6f83f"
+    },
+    {
+      "run": "final-swarm",
+      "build": "final",
+      "mode": "swarm",
+      "stop": "joined",
+      "seconds": 9.994,
+      "generated": 1941,
+      "fresh": 9263,
+      "calls": 14,
+      "shared_windows": 0,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "aa267535cb88e6d824fb7a4eed39d47e826056e0bcef7e21690cfa8dc4441904",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee",
+      "parent": {
+        "resume": "parked",
+        "cached": 1481,
+        "fresh": 1530,
+        "peak_bytes": 1377275712,
+        "retained": false
+      }
+    },
+    {
+      "run": "final-swarm2",
+      "build": "final",
+      "mode": "swarm2",
+      "stop": "joined",
+      "seconds": 9.906,
+      "generated": 1941,
+      "fresh": 9263,
+      "calls": 14,
+      "shared_windows": 176,
+      "checks": [
+        false,
+        true,
+        true
+      ],
+      "evictions": 0,
+      "snapshot": "0fc76041ab4ba7f21dcb116c693168fdca5a3da9659f48abd1aac2fc5c0f3187",
+      "answer_sha256": "aa267535cb88e6d824fb7a4eed39d47e826056e0bcef7e21690cfa8dc4441904",
+      "diff_sha256": "8d2963a7c8a88cd4d57e22e67cfec56c791a063ae15702f0d635266ac1713fee",
+      "parent": {
+        "resume": "parked",
+        "cached": 1481,
+        "fresh": 1530,
+        "peak_bytes": 1265934720,
+        "retained": false
+      }
+    }
+  ]
+}

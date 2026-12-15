@@ -1,0 +1,18 @@
+assets = "runs/decision/assets"
+engine = "http://127.0.0.1:18971"
+suite = "swe-gym"
+[limits]
+seconds = 180
+rounds = 32
+generated = 8192
+call = 4096
+tool_bytes = 6000
+[policy]
+baseline = "high"
+margin = -0.02
+time_gain = 0.1
+bootstrap_seed = 407
+samples = 10000
+score_atol = 0.00001
+embedding_atol = 0.00001
+cosine_min = 0.99999

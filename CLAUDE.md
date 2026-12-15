@@ -10,7 +10,7 @@ on exactly one GPU (Radeon RX 7900 XTX, gfx1100) on this machine. Rust host, han
 
 ## Hard rules
 
-- No GPU workload while a model is loaded in VRAM or while the user is working at the machine. Check VRAM first; `llm down` frees the card, `llm up` restores it.
+- Check VRAM first. Do not start a GPU workload while another model is loaded. Use `llm down` to free the card and `llm up` to restore it. Desktop activity does not block or pause GPU tests.
 - Do not modify `~/llama.cpp`, the working tree of `~/strata-Qwen/repo`, or the running `qwen4-35b` llama-swap route. Read Strata upstream with `git -C ~/strata-Qwen/repo show origin/main:<path>`. `~/llama.cpp-qwen4` is the reference build; adding build targets there is fine.
 - hipEngine is AGPL-3.0: ideas only, never code. llama.cpp and Strata (MIT) and hipfire (Apache-2.0) may be reused with attribution.
 - A kernel is not "faster" until it matches the CPU reference and, for any number-format change, passes the KL gate.

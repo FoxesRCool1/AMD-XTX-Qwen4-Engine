@@ -27,7 +27,8 @@ pub(super) fn serve_jobs(
     if let Some(n) = var("DUO_CHUNK") {
         duo.chunk = n;
     }
-    if let Some(n) = var("DUO_LONG") {
+    let override_long = var("DUO_LONG");
+    if let Some(n) = override_long {
         duo.long = n;
     }
     let fatal = |runs: &mut [Option<Box<Run>>; 2], f: Failure| {
@@ -95,9 +96,28 @@ pub(super) fn serve_jobs(
         }
         let [a, b] = &mut runs;
         let stepped = match (a.as_mut(), b.as_mut()) {
-            (Some(x), Some(y)) => x.with(|gx, hx, _| {
-                y.with(|gy, hy, _| duo.step(shop.dec, shop.sess, (gx, hx), (gy, hy)))
-            }),
+            (Some(x), Some(y)) => {
+                let siblings = x
+                    .swarm_pair
+                    .zip(y.swarm_pair)
+                    .is_some_and(|(a, b)| a.siblings(b));
+                let paired = x.with(|gx, hx, _| {
+                    y.with(|gy, hy, _| {
+                        duo.step_scheduled(
+                            shop.dec,
+                            shop.sess,
+                            (gx, hx),
+                            (gy, hy),
+                            siblings && override_long.is_none(),
+                        )
+                    })
+                });
+                if siblings && matches!(paired, Ok(true)) {
+                    x.sibling_rounds += 1;
+                    y.sibling_rounds += 1;
+                }
+                paired.map(|_| ())
+            }
             (Some(x), None) | (None, Some(x)) => {
                 x.with(|g, h, cold| duo.step_one(shop.dec, cold.unwrap_or(&mut *shop.sess), g, h))
             }

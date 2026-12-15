@@ -1,0 +1,18 @@
+amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
+  --workspace DIR --session NAME --backend http|native|replay --port 8090
+  --mode read-only|isolated-edit --check python|make|node
+  --effort off|low|high|xhigh --seed 11 --seconds 900 --tokens 32768
+  --rounds 32 --per-call 8192 --non-stream --json --replay FILE
+  --checkpoint (native main branch, local run/chat/resume)
+  --attach FILE (repeatable) --reference --tool-overlap
+  --stable-tool-results (omit tool timing from new model messages)
+  --shadow BUNDLE (blink feature) --draft-context --draft-prefill (native)
+  run 'task'   apply relative/path    chat (one message per line, /quit exits)
+  /status /btw QUESTION /check /context /compact /attach FILE /tree /diff [ID] /pick ID@TARGET
+  /fork NAME /switch NAME /restore ID|last /recall [ID|compact [SOURCE]]
+  correct WORKFLOW TEXT (stop active swarm and pin a correction)
+  /merge NAME [INDEX | INDEX@ID [keep-both]]
+  /pin TEXT /unpin TEXT /draft TEXT /submit /swarm [--feature] TASK /swarm2 [--feature] TASK
+  gc [--keep N] [--apply] (CLI only, preview by default)
+  Use chat commands without the slash as subcommands, except draft and submit.
+  Checks execute only with --check. Changes stay isolated until explicit apply.

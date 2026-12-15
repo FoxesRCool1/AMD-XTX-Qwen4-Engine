@@ -3,6 +3,13 @@
 use super::*;
 
 impl<'g> Decoder<'g> {
+    /// Explicit copy commands for a retained prefix plus the state restore.
+    /// Excludes a possible source sync, later ring refills and re-checkpoint.
+    pub(crate) fn fork_bytes(&self, len: u32) -> u64 {
+        let (cells, pooled) = self.parked_cache_layout(len);
+        (2 * cells + pooled) * self.caches.len() as u64 + self.checkpoint_bytes()
+    }
+
     /// Bytes per sequence position that [`Decoder::park`] copies (K/V cells and pooled keys of all
     /// caches; the pooled keys alone, 64 B per cache, when the sequence is handed over).
     pub fn park_bytes_per_token(&self) -> u64 {
@@ -230,13 +237,13 @@ impl<'g> Decoder<'g> {
             });
             return self.unparked(p, len, r);
         }
-        let r = self.restore_packed(&p, len);
+        let r = self.restore_packed(&p, len, None);
         self.unparked(p, len, r)
     }
 
     /// Every copied park fits in the ring at its original offsets. Restore
     /// the cells directly instead of copying through a second host buffer.
-    fn restore_packed(&mut self, p: &Parked, len: u32) -> Result<()> {
+    fn restore_packed(&mut self, p: &Parked, len: u32, us: Option<&mut f64>) -> Result<()> {
         let c = self.cache_layout();
         let (stride, full_pooled) = self.capacity(p.len);
         let (cells, pooled) = self.parked_cache_layout(len);
@@ -246,7 +253,7 @@ impl<'g> Decoder<'g> {
             2 * stride + full_pooled,
             "parked by another decoder"
         );
-        let result = self.gpu.once(|r| {
+        let result = Self::copy_span(self.gpu, us, |r| {
             for (dst, src) in self.caches.iter().zip(&p.kv) {
                 r.copy(src, 0, dst, c.k(), cells);
                 r.copy(src, stride, dst, c.v(), cells);
@@ -269,7 +276,12 @@ impl<'g> Decoder<'g> {
     /// afterwards (as after [`Decoder::unpark`] + [`Decoder::restore`]) and has no checkpoints of
     /// its own. A handed-over sequence must hold its blocks. A short branch
     /// can go straight from these blocks into the destination ring.
-    pub(crate) fn unpark_copy(&mut self, p: &Parked, len: u32) -> Result<()> {
+    pub(crate) fn unpark_copy(
+        &mut self,
+        p: &Parked,
+        len: u32,
+        mut us: Option<&mut f64>,
+    ) -> Result<()> {
         assert!(len > 0 && len <= p.len);
         let c = self.cache_layout();
         let (_, full_pooled) = self.parked_cache_layout(p.len);
@@ -285,7 +297,7 @@ impl<'g> Decoder<'g> {
                 !p.host.is_empty(),
                 "the decoder runs on this sequence's blocks"
             );
-            self.gpu.once(|r| {
+            Self::copy_span(self.gpu, us.as_deref_mut(), |r| {
                 for (i, (dst, src)) in self.caches.iter().zip(&p.kv).enumerate() {
                     if len <= self.kv_hot {
                         r.copy(&p.host[i], c.hk(), dst, c.k(), cells);
@@ -298,7 +310,7 @@ impl<'g> Decoder<'g> {
                 }
             })
         } else {
-            self.restore_packed(p, len)
+            self.restore_packed(p, len, us.as_deref_mut())
         };
         if p.handed {
             if r.is_err() {
@@ -316,7 +328,7 @@ impl<'g> Decoder<'g> {
         self.awaiting = 0;
         self.h_src = HSrc::Lost;
         r?;
-        Self::restore_slot(self.gpu, &self.ckpt_parts(), s)?;
+        Self::restore_slot_span(self.gpu, &self.ckpt_parts(), s, us)?;
         self.h_src = s.h_src;
         self.mtp_pos = s.mtp_pos;
         Ok(())

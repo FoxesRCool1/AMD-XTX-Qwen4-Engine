@@ -1,0 +1,68 @@
+{
+  "ThinkingBudgetRouter/README.md": {
+    "url": "https://huggingface.co/tripathyShaswata/ThinkingBudgetRouter/resolve/bedf860c8786b1b8dec5514f4ac1f938fc282d2e/README.md",
+    "sha256": "9133d41b681bad9200b9128a7b2d1c1bb71b6a619fe47fd7e35b169b125a6e1e",
+    "bytes": 6690,
+    "license": "apache-2.0"
+  },
+  "ThinkingBudgetRouter/config.json": {
+    "url": "https://huggingface.co/tripathyShaswata/ThinkingBudgetRouter/resolve/bedf860c8786b1b8dec5514f4ac1f938fc282d2e/config.json",
+    "sha256": "32c191ed5a8064c4d7f4e91477d5eaa2ca21f3607752e6a9d330d9e5d6bda942",
+    "bytes": 889,
+    "license": "apache-2.0"
+  },
+  "ThinkingBudgetRouter/model.safetensors": {
+    "url": "https://huggingface.co/tripathyShaswata/ThinkingBudgetRouter/resolve/bedf860c8786b1b8dec5514f4ac1f938fc282d2e/model.safetensors",
+    "sha256": "f0cc3e426c728c018071111959c794dfd79748a365fc03c38960ddc3b2e7a064",
+    "bytes": 267835644,
+    "license": "apache-2.0"
+  },
+  "ThinkingBudgetRouter/tokenizer.json": {
+    "url": "https://huggingface.co/tripathyShaswata/ThinkingBudgetRouter/resolve/bedf860c8786b1b8dec5514f4ac1f938fc282d2e/tokenizer.json",
+    "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+    "bytes": 711661,
+    "license": "apache-2.0"
+  },
+  "ThinkingBudgetRouter/tokenizer_config.json": {
+    "url": "https://huggingface.co/tripathyShaswata/ThinkingBudgetRouter/resolve/bedf860c8786b1b8dec5514f4ac1f938fc282d2e/tokenizer_config.json",
+    "sha256": "71cd48543bec670f50e0c9c3556df16b1f58ea720ead6a1b4675f08870c60b17",
+    "bytes": 366,
+    "license": "apache-2.0"
+  },
+  "prompt-complexity-router-small/README.md": {
+    "url": "https://huggingface.co/Tamarillo/prompt-complexity-router-small/resolve/4182916962f778c56524e45a666415243db56f24/README.md",
+    "sha256": "4f76bdf16f3bdbdc6a41224836a320485d776b2772f82a66134a25fe2f5f0273",
+    "bytes": 25849,
+    "license": "apache-2.0"
+  },
+  "prompt-complexity-router-small/config.json": {
+    "url": "https://huggingface.co/Tamarillo/prompt-complexity-router-small/resolve/4182916962f778c56524e45a666415243db56f24/config.json",
+    "sha256": "cf94748199e7b5c2cf8820597cc0388a4f414848f465be018e296ac7bfe834e0",
+    "bytes": 1449,
+    "license": "apache-2.0"
+  },
+  "prompt-complexity-router-small/model.safetensors": {
+    "url": "https://huggingface.co/Tamarillo/prompt-complexity-router-small/resolve/4182916962f778c56524e45a666415243db56f24/model.safetensors",
+    "sha256": "62e01774fe42cf7768c5f3c1a18be2228275c8e9c79b5454b1b2faba6536bfa1",
+    "bytes": 562584932,
+    "license": "apache-2.0"
+  },
+  "prompt-complexity-router-small/special_tokens_map.json": {
+    "url": "https://huggingface.co/Tamarillo/prompt-complexity-router-small/resolve/4182916962f778c56524e45a666415243db56f24/special_tokens_map.json",
+    "sha256": "6e3204c5a4004719c185007a745d1940471a6fb02521cfa0a00306dbb6bc5903",
+    "bytes": 1051,
+    "license": "apache-2.0"
+  },
+  "prompt-complexity-router-small/tokenizer.json": {
+    "url": "https://huggingface.co/Tamarillo/prompt-complexity-router-small/resolve/4182916962f778c56524e45a666415243db56f24/tokenizer.json",
+    "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
+    "bytes": 34363188,
+    "license": "apache-2.0"
+  },
+  "prompt-complexity-router-small/tokenizer_config.json": {
+    "url": "https://huggingface.co/Tamarillo/prompt-complexity-router-small/resolve/4182916962f778c56524e45a666415243db56f24/tokenizer_config.json",
+    "sha256": "59a69209de5fe4f2bac30a48245248d73d22868715fa738e2ee07d3cfda283e4",
+    "bytes": 46465,
+    "license": "apache-2.0"
+  }
+}

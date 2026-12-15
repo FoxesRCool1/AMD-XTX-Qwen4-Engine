@@ -58,6 +58,30 @@ the worker skips the abandoned command. Teardown already in progress finishes. E
 16,384 image embeddings. Messages between assistant replies share that limit.
 Images from earlier turns still count toward the context and the request body limit of 64 MiB.
 
+## Automatic defaults
+
+After [selecting a model](setup.md#model-selection), the server applies the measured
+profile for its verified GGUF layout. Both Qwen4-35B-A3B `UD-IQ4_XS` revisions use
+131,072 tokens, Q8 K/V, F16 prefill, two MTP drafts and a 40,960-token shortlist.
+Vision stays opt-in with `--mmproj`.
+
+Each flag overrides one setting. For example, `--ctx 65536` selects F16 K/V and F16
+prefill automatically. Adding `--kv q8` keeps F16 prefill.
+An explicit `--prefill` takes priority over both the environment and automatic selection.
+
+```sh
+target/release/amd-engine-server --print-config
+target/release/amd-engine-server --ctx 65536 --kv q8 --temp 0 --print-config
+```
+
+`--print-config` emits JSON and exits before opening a GPU or a listening socket.
+The automatic prefill chunk size stays null until the server can check available VRAM.
+A running server reports its profile and settings under `meta.engine` in `GET /v1/models`.
+
+For thinking mode, valid GGUF `general.sampling.temp`, `top_p` and `top_k` hints override
+the model card defaults. Plain answers and forced tool calls keep their own presets.
+Sampling flags apply to all modes. A request can still override individual sampling fields.
+
 ## Server options
 
 `amd-engine-server --help` lists every option; an option it does not know is refused. The ones
@@ -65,10 +89,10 @@ most often needed:
 
 | Flag | Meaning |
 | --- | --- |
-| `--model FILE` | the first shard, if it is not in one of the places the engine looks in |
+| `--model FILE\|DIR` | select the first shard directly or search a particular directory |
 | `--ngram FILE` | Override the [host n-gram table](setup.md#choosing-the-host-n-gram-table). Takes priority over `AMD_ENGINE_NGRAM`. |
 | `--hash-weights` | Read the effective weights at startup to report SHA-256 values for benchmarks. Off by default. |
-| `--print-config` | preview the host table and settings without loading the GPU |
+| `--print-config` | preview the selected model and settings without loading the GPU |
 | `--ctx 65536 \| 98304 \| 131072 \| 262144` | context size (default 131072). `16384` and `32768` also leave more VRAM to the desktop. |
 | `--kv q8 \| f16` | Defaults to F16 through 65,536 tokens and Q8 above that, before dividing the context between sequences. Pin the same format for comparisons. |
 | `--kv-hot N` | With `--ctx 262144`, set the number of GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to 261,120. Leave unset for the shared VRAM budget. |
@@ -86,7 +110,8 @@ most often needed:
 | `--unload-timeout SECONDS` | Return HTTP 504 after this wait. Zero or omitted waits indefinitely. |
 | `--reasoning-budget N` | Default thinking limit. Zero ends thinking immediately and -1 disables the default. |
 | `--alias NAME` | the model name in responses (default `amd-engine`), for clients that expect a particular one |
-| `--temp`, `--top-p`, `--top-k`, `--presence-penalty` | sampling defaults for requests that leave the field out (otherwise the model card's values) |
+| `--temp`, `--top-p`, `--top-k`, `--presence-penalty` | override the profile for requests that leave the field out |
+| `--prefill f16\|dense\|split` | If unset, use `PF_F16` when provided, otherwise `f16` with either cache format. |
 | `PF_MAX_TOK` (environment) | override the automatic prefill chunk size with a multiple of 64 from 64 to 2,048 in the standard build |
 | `--mmproj FILE` | Enables `image_url` parts with base64 data URIs. The server keeps as many projector weights as fit on the card while leaving `--vision-reserve` MiB (default 256) free. It streams the rest from host memory. |
 | `--image-min-tokens N`, `--image-max-tokens N` | Per-image resize targets from 8 to 4,096. Both default to 1,024. The default llama.cpp rounding can cross either target. |
@@ -206,6 +231,22 @@ streamed chunk.
   payloads with parked checkpoints. `shelf_bytes` counts the parked payloads and
   token IDs. `peak_bytes`, `reclaimed_bytes` and host cache cap `refusals` cover
   the time since the model loaded. `park_refused` applies to this request.
+- `pair_rounds` counts actual shared decode rounds for this request. A shared
+  round appears on both requests. `prefill_wait_ms` measures time spent
+  waiting in decode while the other request runs a prefill turn.
+
+The opt-in coding harness sends `swarm_pair` only for concurrent A and B
+requests. The tag contains a matching 64-digit hexadecimal `group` and
+distinct `role` values A and B. When at most 2,048 prompt tokens remain,
+the worker can schedule the sibling prefill before the usual 256-token
+decode threshold. An explicit `DUO_LONG` overrides this policy. The
+`sibling_rounds` timing counts shared windows with that matching peer.
+The tag grants no cache access and requires no `AMD_SWARM` setting.
+
+The [SWARM experiment](../tools/multiagent/README.md#swarm-experiment) adds
+optional scheduling hints for cacheable text on a dedicated loopback server.
+Leave `AMD_SWARM` unset for normal service. The cache is process-wide. Only
+run the experiment with one trusted local user.
 
 When a client disconnects, the worker releases its share of the admission
 permit when it handles the cancellation.

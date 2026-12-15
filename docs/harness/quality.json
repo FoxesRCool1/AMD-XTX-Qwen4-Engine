@@ -1,0 +1,62 @@
+{
+  "client_sha256": "4caf6967add328e2e1eb23c3539ce5f29fcdc9cc130e9014b464afacd30ed4c2",
+  "pair_file_sha256": "c858e852d770953cd3f5e66997126784e4cc6ade268e72ee33968fbf1c1ed341",
+  "plan_sha256": "e65f32a04f34060684505bf08c4ee55e85eedc3e86c4d6b0aca0a3c653f21cf8",
+  "public_tasks": {
+    "all": {
+      "complete": {
+        "losses": 0,
+        "python": 16,
+        "rust": 19,
+        "wins": 3
+      },
+      "pairs": 20,
+      "passed": {
+        "losses": 0,
+        "python": 17,
+        "rust": 19,
+        "wins": 2
+      }
+    },
+    "humaneval": {
+      "complete": {
+        "losses": 0,
+        "python": 8,
+        "rust": 10,
+        "wins": 2
+      },
+      "pairs": 10,
+      "passed": {
+        "losses": 0,
+        "python": 9,
+        "rust": 10,
+        "wins": 1
+      }
+    },
+    "mbpp": {
+      "complete": {
+        "losses": 0,
+        "python": 8,
+        "rust": 9,
+        "wins": 1
+      },
+      "pairs": 10,
+      "passed": {
+        "losses": 0,
+        "python": 8,
+        "rust": 9,
+        "wins": 1
+      }
+    }
+  },
+  "server_sha256": "2dac33522ed2664a75c09690efabe7baf27204ddb274fd4ab8fb87fe11013f3e",
+  "stops": {
+    "python": {
+      "complete": 18,
+      "truncated_or_empty": 2
+    },
+    "rust": {
+      "complete": 20
+    }
+  }
+}

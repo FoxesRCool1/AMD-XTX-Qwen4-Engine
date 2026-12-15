@@ -45,6 +45,8 @@ impl Staging {
 
     fn wait(&mut self, gpu: &Gpu, i: usize) -> Result<()> {
         if self.busy[i] {
+            #[cfg(feature = "transfer-profile")]
+            let t = std::time::Instant::now();
             unsafe {
                 gpu.device
                     .wait_for_fences(&[self.fences[i]], true, u64::MAX)
@@ -52,6 +54,12 @@ impl Staging {
                 gpu.device
                     .reset_fences(&[self.fences[i]])
                     .ctx("vkResetFences")?;
+            }
+            #[cfg(feature = "transfer-profile")]
+            {
+                let mut v = gpu.transfers.get();
+                v.staging_wait += t.elapsed().as_secs_f64();
+                gpu.transfers.set(v);
             }
             self.busy[i] = false;
         }
@@ -89,6 +97,12 @@ impl Staging {
                     std::slice::from_raw_parts_mut(p.add((offset + at) as usize), n as usize)
                 };
                 fill(at, out)?;
+                #[cfg(feature = "transfer-profile")]
+                if dst.heap == Heap::Bar {
+                    let mut v = gpu.transfers.get();
+                    v.bar_upload += n;
+                    gpu.transfers.set(v);
+                }
                 at += n;
                 continue;
             }
@@ -121,6 +135,8 @@ impl Staging {
                     .end_command_buffer(cb)
                     .ctx("vkEndCommandBuffer")?;
                 let cbs = [cb];
+                #[cfg(feature = "transfer-profile")]
+                let t = std::time::Instant::now();
                 gpu.device
                     .queue_submit(
                         gpu.queue,
@@ -128,6 +144,13 @@ impl Staging {
                         self.fences[i],
                     )
                     .ctx("vkQueueSubmit")?;
+                #[cfg(feature = "transfer-profile")]
+                {
+                    let mut v = gpu.transfers.get();
+                    v.staging_submit += t.elapsed().as_secs_f64();
+                    v.copies.add(Heap::Host, dst.heap, n);
+                    gpu.transfers.set(v);
+                }
             }
             self.busy[i] = true;
             at += n;

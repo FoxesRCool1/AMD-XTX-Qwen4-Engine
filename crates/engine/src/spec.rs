@@ -41,6 +41,7 @@ pub use accept::{Verdict, column_draws, commit_draws, verdict};
 mod session;
 mod shelf;
 pub mod suffix;
+pub mod swarm;
 pub use session::{ParkOutcome, Session};
 use session::{SWAP_MIN, checkpoint};
 use timeline::{Probe, Side};

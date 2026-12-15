@@ -20,7 +20,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def read(path, power="high", digest=None, *, with_mmproj=False):
+def read(path, power="high", digest=None, *, with_mmproj=False, warm=False):
     data = path.read_bytes()
     if digest is not None:
         require(hashlib.sha256(data).hexdigest() == digest, f"changed run {path.name}")
@@ -37,8 +37,8 @@ def read(path, power="high", digest=None, *, with_mmproj=False):
         run["runner"] == "bench-endpoint"
         and run["warmup"]
         and not run["two_turn"]
-        and run["sampling"]["cache_prompt"] is False,
-        "need bench-endpoint with warm-up and cold prompts",
+        and run["sampling"]["cache_prompt"] is warm,
+        "need bench-endpoint with warm-up and the requested cache mode",
     )
     require(
         {"copy", "long", "reason"} <= set(run["prompts"])
@@ -71,6 +71,14 @@ def read(path, power="high", digest=None, *, with_mmproj=False):
             and table.get("file_sha256", SHARDS[1]) == SHARDS[1],
             "expected the bundled UD-IQ4_XS n-gram table",
         )
+    # Older benchmark servers used these presets for the verified shards.
+    # Keep every reported override in the comparison signature.
+    config.setdefault("profile", "Qwen4-35B-A3B UD-IQ4_XS")
+    config.setdefault("sampling", {
+        "thinking": dict(temperature=1.0, top_p=0.95, top_k=20, presence_penalty=0.0),
+        "plain": dict(temperature=0.7, top_p=0.8, top_k=20, presence_penalty=1.5),
+        "plain_forced_call": dict(temperature=0.7, top_p=0.8, top_k=20, presence_penalty=0.0),
+    })
     for key in ("binary", "binary_mtime"):
         config.pop(key, None)
     # Older servers did not report these single-sequence defaults.
@@ -122,13 +130,21 @@ def read(path, power="high", digest=None, *, with_mmproj=False):
         and len(set(expected)) == len(expected),
         "missing, reordered or duplicate rows",
     )
+    if warm:
+        counts = dict(zip(run["prompts"], run["expected_prompt_tokens"], strict=True))
     for row in rows:
+        cached = 0
+        if warm:
+            total = counts[row["prompt"]]
+            if row["seed"] != run["seeds"][0]:
+                cached = total - 1
+            require(total > 1 and row["prompt_n"] == total - cached, "unexpected warm prompt length")
         require(
             row["type"] == "row"
-            and row["cache_n"] == 0
+            and row["cache_n"] == cached
             and row["gpu"]["power_level"] == power
             and row["text_hash"],
-            f"need uncached rows with {power} power level and output hashes",
+            f"need expected cache counts, {power} power level and output hashes",
         )
         if with_mmproj:
             require(row["timings"]["image_n"] == 0, "need text-only requests")

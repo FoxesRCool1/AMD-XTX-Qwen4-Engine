@@ -14,6 +14,11 @@ fn server_chunk(name: &str, format: PrefillFormat, fits: impl FnOnce() -> bool) 
 }
 
 impl Decoder<'_> {
+    /// Mapped prefill inputs and positions, separate from the device scratch.
+    pub fn prefill_bar_bytes(n: u32) -> u64 {
+        PS_ROUND + 16 * u64::from(n / ATT_ROUND) + u64::from(n) * 2048 * 4
+    }
+
     /// Only explicit overrides are known before loading a model.
     pub fn prefill_chunk() -> Option<u32> {
         format::configured_chunk()
@@ -51,7 +56,7 @@ fn fits_large(gpu: &Gpu, scratch: u64) -> Result<bool> {
 // The token positions and host-written PLE rows live in BAR. With resizable BAR these
 // can share the same heap as scratch. Always leave the allocator's device reserve.
 fn has_room(scratch: u64, device_free: u64, bar_free: Option<u64>) -> bool {
-    let bar = PS_ROUND + 16 * u64::from(LARGE / ATT_ROUND) + u64::from(LARGE) * 2048 * 4;
+    let bar = Decoder::prefill_bar_bytes(LARGE);
     let device = scratch + gpu::DEVICE_KEEP;
     match bar_free {
         None => device_free >= device + bar,

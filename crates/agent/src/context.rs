@@ -1,0 +1,228 @@
+//! A compaction operates on whole assistant/tool groups. Original messages
+//! remain content-addressed. Every user message survives verbatim.
+use super::*;
+use session::State;
+
+mod cache;
+pub(crate) mod recall;
+mod reduce;
+pub use cache::observe;
+
+pub fn reduces(count: usize, usable: usize) -> bool {
+    stage(count, usable) == "reduce"
+}
+
+fn stage(count: usize, usable: usize) -> &'static str {
+    match 100 * count / usable {
+        0..70 => "ok",
+        70..82 => "warn",
+        82..92 => "prepare",
+        _ => "reduce",
+    }
+}
+
+pub fn system(s: &State) -> String {
+    let mut prompt = runtime::SYSTEM.to_owned();
+    if !s.pins.is_empty() {
+        prompt += &format!("\nActive user instructions: {}", json!(s.pins));
+    }
+    prompt
+}
+// A per-category estimate avoids several extra backend calls for every
+// prompt. Only the full tokenized template is used for admission.
+fn breakdown(messages: &[Value], tools: &Value, s: &State) -> Value {
+    let mut bytes = std::collections::BTreeMap::<&str, usize>::new();
+    bytes.insert("schemas", tools.to_string().len());
+    for msg in messages {
+        let role = msg["role"].as_str().unwrap_or("other");
+        let content = &msg["content"];
+        if let Some(parts) = content.as_array() {
+            for (i, part) in parts.iter().enumerate() {
+                if let Some(text) = part["text"].as_str() {
+                    let category = if i + 1 == parts.len() {
+                        role
+                    } else {
+                        "documents"
+                    };
+                    *bytes.entry(category).or_default() += text.len();
+                }
+            }
+        } else {
+            *bytes.entry(role).or_default() += content.as_str().unwrap_or_default().len();
+        }
+        if msg["tool_calls"].is_array() {
+            *bytes.entry("calls").or_default() += msg["tool_calls"].to_string().len();
+        }
+    }
+    for count in bytes.values_mut() {
+        *count = count.div_ceil(4);
+    }
+    json!({"estimated_text_tokens":bytes,"bytes_per_token":4,
+        "images":s.attachments.iter().filter(|d| d["mime"].is_string()).count()})
+}
+pub async fn fit(
+    db: &mut Store,
+    s: &mut State,
+    b: &Backend,
+    req: &mut Value,
+    config: &Value,
+    force: bool,
+    reference: bool,
+) -> Result<Vec<u32>> {
+    let start = Instant::now();
+    let ctx = config["seq_ctx"].as_u64().context("missing seq_ctx")? as usize;
+    let reserve = req["max_tokens"].as_u64().context("max_tokens")? as usize
+        + if reference { 0 } else { 1536 };
+    let usable = ctx.saturating_sub(reserve);
+    ensure!(usable > 0, "lower --per-call for this context");
+    media::expand(&db.obj, s, req["messages"].as_array_mut().unwrap(), config)?;
+    let old = b.tokens(req).await?;
+    let count = old.len();
+    let estimated = config["estimated"] == true || old.contains(&u32::MAX);
+    let mut report = json!({"input":count,"reserve":reserve,"window":ctx,"stage":stage(count, usable),
+        "last":s.context["last"],"origins":s.context["origins"],"cache":s.context["cache"],
+        "free":usable.saturating_sub(count),"estimated":config["estimated"]==true,"prefix_estimated":estimated});
+    report["categories"] = breakdown(req["messages"].as_array().unwrap(), &req["tools"], s);
+    if reference || (!force && stage(count, usable) != "reduce") {
+        ensure!(count <= usable, "reference context overflow");
+        if !reference
+            && !force
+            && let Some((ids, origin)) = recall::surface(&db.obj, s, b, req, usable).await?
+        {
+            report["recall"] = origin;
+            report["input"] = json!(ids.len());
+            report["free"] = json!(usable - ids.len());
+            report["stage"] = json!(stage(ids.len(), usable));
+            report["categories"] = breakdown(req["messages"].as_array().unwrap(), &req["tools"], s);
+            s.context = report;
+            return Ok(ids);
+        }
+        s.context = report;
+        return Ok(old);
+    }
+    let source = db.head;
+    s.validate_commit()?;
+    let mut best = None;
+    let mut probes = 0;
+    let mut last_error = None;
+    for pass in reduce::PASSES {
+        if pass == reduce::Pass::KeepLatest {
+            if best.is_some() {
+                break;
+            }
+            // If an earlier pass had nothing to change, spend its spare
+            // probe on keeping the last answer. Always leave a final try.
+            if force
+                || probes + 1 >= reduce::ATTEMPTS
+                || !s.messages.last().is_some_and(|m| m["role"] == "user")
+            {
+                continue;
+            }
+        }
+        let Some(candidate) = reduce::Candidate::build(s, req, pass, force)? else {
+            continue;
+        };
+        session::validate_messages(&candidate.messages)?;
+        probes += 1;
+        let ids = match b.tokens(&candidate.request).await {
+            Ok(ids) => ids,
+            Err(e) => {
+                last_error = Some(e);
+                continue;
+            }
+        };
+        let size = ids.len();
+        if size >= count || size > usable {
+            continue;
+        }
+        best = Some((candidate, ids));
+        if force || pass == reduce::Pass::KeepLatest || size <= usable * 6 / 10 {
+            break;
+        }
+    }
+    let Some((mut candidate, ids)) = best else {
+        if let Some(e) = last_error {
+            return Err(e.context("cannot validate compaction"));
+        }
+        ensure!(
+            count <= usable,
+            "protected context too large, split task or reduce output budget"
+        );
+        s.context = report;
+        return Ok(old);
+    };
+    let prefix = old.iter().zip(&ids).take_while(|(a, b)| a == b).count();
+    let estimated = estimated || ids.contains(&u32::MAX);
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let cost = cache::estimate(&report["cache"], count, ids.len(), prefix, elapsed);
+    if !force && count < usable && cost.defer {
+        report["deferred"] = cost.report;
+        s.context = report;
+        return Ok(old);
+    }
+    ensure!(
+        db.head == source && db.branch_head(&db.branch)? == source,
+        "stale compaction"
+    );
+    let archive = db.obj.put(serde_json::to_vec(&s.messages)?)?;
+    let mut next = s.clone();
+    // Validate all objects and earlier excerpt links before saving either
+    // revision. Every newly created link points into the complete archive.
+    db.verify_objects(&mut next)?;
+    next.messages = candidate.messages;
+    db.obj.get(&archive)?;
+    db.save(s, "before_compact", Value::Null, true)?;
+    let source = db.head;
+    for origin in &mut candidate.origins {
+        if origin["archive"].is_null() {
+            origin["source"] = json!(source);
+            origin["archive"] = json!(archive);
+        }
+    }
+    let info = json!({
+        "groups_removed":candidate.removed,"excerpts":candidate.excerpts,"probes":probes,
+        "source":source,"archive":archive,"before":count,"after":ids.len(),
+        "common_prefix":prefix,"prefix_estimated":estimated,
+        "lost":count-prefix,"new_suffix":ids.len()-prefix,"cache_before":report["cache"],
+        "cache_after":null,"cost":cost.report,"planning_ms":elapsed,
+        "elapsed_ms":start.elapsed().as_millis()
+    });
+    report["input"] = json!(ids.len());
+    report["prefix_estimated"] = json!(estimated);
+    report["free"] = json!(usable - ids.len());
+    report["last"] = info.clone();
+    report["origins"] = json!(candidate.origins);
+    report["stage"] = json!(stage(ids.len(), usable));
+    report["categories"] = breakdown(
+        candidate.request["messages"].as_array().unwrap(),
+        &candidate.request["tools"],
+        &next,
+    );
+    next.context = report;
+    db.save(&next, "compact", info, force)?;
+    *s = next;
+    *req = candidate.request;
+    Ok(ids)
+}
+impl Job<'_> {
+    pub async fn compact(&mut self) -> Result<Value> {
+        let mut messages = vec![json!({"role":"system","content":system(self.s)})];
+        messages.extend(self.s.messages.clone());
+        let mut req = json!({"messages":messages,"tools":self.opt.policy.schemas(),"max_tokens":self.opt.per_call});
+        experiments::effort(&mut req, self.opt.effort.as_deref());
+        let config = self.backend.config().await?;
+        fit(
+            self.db,
+            self.s,
+            self.backend,
+            &mut req,
+            &config,
+            true,
+            false,
+        )
+        .await?;
+        Ok(self.s.context.clone())
+    }
+}
+#[cfg(test)]
+mod tests;

@@ -106,6 +106,7 @@ mod tests {
             margin: 0.,
             nll_a: 1.,
             nll_b: 1. + dn,
+            ranks: None,
         };
         Agg {
             rows: vec![(3, r), (4, r)],

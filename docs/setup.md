@@ -44,10 +44,26 @@ Compare both hashes with the table. The image projector is optional.
 For vision, download the optional [BF16 projector](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-BF16.gguf?download=true).
 Save it as `models/Qwen4-35B-A3B-mmproj-BF16.gguf` and pass that path to `--mmproj`.
 
-The engine searches `./models/`, the build checkout's `models/` directory,
-`$XDG_DATA_HOME/amd-engine/` (usually `~/.local/share/amd-engine/`)
-and `~/Downloads/`. Use `--model FILE` or `AMD_ENGINE_MODEL=FILE` to specify another path. The second shard is found beside
-the first.
+## Model selection
+
+The server and CLI use `--model` first, then `AMD_ENGINE_MODEL`. Either can point to
+the first shard or a directory. An explicit path limits the search to that location.
+
+With neither set, the engine looks in `./models/`, the build checkout's `models/` directory,
+then `$XDG_DATA_HOME/amd-engine/`
+(usually `~/.local/share/amd-engine/`). In `~/Downloads/` it checks only the original
+filename listed above. To scan another folder, use `--model /path/to/folder`.
+
+Keep both shards together with the same prefix and the endings `-00001-of-00002.gguf`
+and `-00002-of-00002.gguf`. The loader checks the architecture, dimensions and tensor
+layout before selecting a profile. A folder with one compatible pair can also contain
+other models. If two pairs match, choose one with `--model FILE`. If a model is present
+but incomplete or incompatible, the engine reports the problem instead of silently
+switching to another directory. Projectors and DFlash drafts alone do not select a model.
+
+Only the Qwen4-35B-A3B Unsloth `UD-IQ4_XS` layout is supported. Run
+`amd-engine-server --print-config` to see the file and [resolved settings](server.md#automatic-defaults)
+without opening the GPU.
 
 The first shard includes the draft (MTP) block updated on 2026-12-07. A download from before (`513d029c…`) runs too, with fewer accepted drafts and
 so a lower decode speed. `amd-engine info` identifies the revision.

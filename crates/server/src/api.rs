@@ -49,10 +49,13 @@ mod anthropic;
 mod chat;
 mod effort;
 mod health;
+#[cfg(feature = "decision")]
+mod routing;
 use health::{health, unload};
 mod json_mode;
 use chat::*;
 mod report;
+mod swarm;
 mod tokenize;
 use report::*;
 use tokenize::{apply_template, detokenize, tokenize};
@@ -80,6 +83,8 @@ pub struct Metrics {
 }
 
 pub struct App {
+    #[cfg(feature = "decision")]
+    controller: Option<routing::Controller>,
     pub tok: Tokenizer,
     pub tpl: ChatTemplate,
     prompt_tokens: Option<PromptTokens>,
@@ -97,6 +102,7 @@ pub struct App {
     pub eog: Vec<u32>,
     /// The model's name in every response: [`MODEL_ID`], or `--alias`.
     pub model_id: String,
+    thinking: Sampling,
     /// Sampling defaults from the command line.
     pub defaults: SamplingOverrides,
     /// Tokens whose text is no part of an answer (control tokens other than the thinking / tool tags).
@@ -152,6 +158,8 @@ impl App {
             .map(|i| tok.types[i] == TokenType::Control && !SHOWN.contains(&tok.tokens[i].as_str()))
             .collect();
         Ok(App {
+            #[cfg(feature = "decision")]
+            controller: None,
             tok,
             tpl,
             prompt_tokens,
@@ -162,6 +170,7 @@ impl App {
             no_tools_note: false,
             eog,
             model_id: MODEL_ID.into(),
+            thinking: thinking_defaults(m),
             defaults: SamplingOverrides::default(),
             hidden,
             jobs,

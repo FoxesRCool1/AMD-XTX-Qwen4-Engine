@@ -47,6 +47,16 @@ pub(super) fn resume(
     };
     // The same for the parked sequences: is one of them the better start?
     let mut shared = if sess.spec == spec { same } else { 0 };
+    // Explicit siblings may use a closer checkpoint. The hint is never a
+    // source of token identity, and shadow uses the original threshold.
+    let requested = sess
+        .hint
+        .as_ref()
+        .filter(|h| !h.shadow && h.parent.is_some());
+    let now = Instant::now();
+    let parent = |m: &session::Marks| {
+        requested.is_some_and(|h| matches!(m.value(h, now), swarm::Value::Parent(_)))
+    };
     let best = sess
         .shelf
         .iter()
@@ -54,14 +64,23 @@ pub(super) fn resume(
         .filter_map(|s| {
             let c = common(prompt, &s.seq).min(np - 1);
             shared = shared.max(c);
-            s.p.checkpoint_at(c as u32).map(|r| (r as usize, s.used))
+            let r = s.p.checkpoint_at(c as u32)? as usize;
+            (r >= r_live + SWAP_MIN || (r > r_live && s.marks.preferred(sess.hint.as_ref(), now)))
+                .then_some((r, s.used))
         })
-        .max()
-        .filter(|&(r, _)| r >= r_live + SWAP_MIN);
+        .max();
     // ... or another resident sequence (TODO MA2): its prefix is copied on the card and it stays
     // as it is. A parked sequence that reaches as far comes first: it leaves the shelf for it.
-    let fork = (sess.fork_source(dec, prompt, spec, &mut shared))
-        .filter(|&(r, _)| r >= r_live + SWAP_MIN && best.is_none_or(|(b, _)| r > b));
+    let fork = (sess.fork_source(dec, prompt, spec, &mut shared)).filter(|&(r, i)| {
+        (r >= r_live + SWAP_MIN
+            || (r > r_live
+                && sess.away[i]
+                    .as_ref()
+                    .unwrap()
+                    .marks
+                    .preferred(sess.hint.as_ref(), now)))
+            && best.is_none_or(|(b, _)| r > b)
+    });
     let best = best.filter(|_| fork.is_none());
     st.prefix = shared;
     // A request that leaves the parked sequence before the end of that sequence's own prompt is
@@ -70,25 +89,35 @@ pub(super) fn resume(
     // all of it. A request that reaches the end of its prompt continues it: it comes back whole.
     // Two handed-over sequences cannot both stay (the shelf holds one set of host blocks): the
     // parked one then comes back whole as before.
-    let stays = best.is_some_and(|(r, used)| {
+    let mut stays = best.is_some_and(|(r, used)| {
         let s = sess.shelf.iter().find(|s| s.used == used).unwrap();
         common(prompt, &s.seq) + 1 < s.np
             && s.seq.len() >= r + SWAP_MIN
             && !(s.p.handed() && sess.fed > 0 && dec.parks_handed(sess.fed as u32))
     });
+    if let (Some((_, used)), Some(h), Some(d)) = (best, &sess.hint, &mut st.swarm) {
+        let s = sess.shelf.iter().find(|s| s.used == used).unwrap();
+        d.retain = matches!(s.marks.value(h, now), swarm::Value::Parent(_));
+        if !h.shadow && d.retain {
+            // A second handed entry cannot be parked beside the source.
+            // Keep the source and use the resident destination's own planes.
+            stays = true;
+        }
+    }
     // The live sequence goes to host memory when this request leaves it before the end of its own
     // prompt (not the usual case of a re-rendered answer) and that costs at least SWAP_MIN tokens of
     // state. Its end gets a checkpoint first: a parked sequence resumes at checkpoints only.
     let t_swap = Instant::now();
     let leaves = sess.fed > 0 && same + 1 < sess.np && sess.fed >= r_live + SWAP_MIN;
     let other = best.is_some() || fork.is_some();
+    let branch = parent(&sess.marks);
     let rewrite = leaves
         && !other
         && park > 0
         && sess.shelf.len() >= park
         && sess.spec == spec
         && rewritten(&sess.seq[..sess.np.min(sess.fed)], prompt, same);
-    if other || (leaves && !rewrite) {
+    if branch || other || (leaves && !rewrite) {
         let keep = best.map(|(_, used)| used);
         sess.park_current(dec, st, park, keep, stays, Some(r_live))?;
     }
@@ -103,13 +132,22 @@ pub(super) fn resume(
                 handed: s.p.handed(),
                 reused: resume,
                 retained: stays,
-                branch: common(prompt, &s.seq) + 1 < s.np,
+                branch: common(prompt, &s.seq) + 1 < s.np
+                    || st.swarm.as_ref().is_some_and(|d| !d.shadow && d.retain),
             });
             if stays {
                 // used just now: the last to go when room is needed
                 sess.clock += 1;
                 sess.shelf[i].used = sess.clock;
-                dec.unpark_copy(&sess.shelf[i].p, resume as u32)?;
+                let t = Instant::now();
+                dec.unpark_copy(
+                    &sess.shelf[i].p,
+                    resume as u32,
+                    st.swarm.as_mut().map(|d| &mut d.copy_gpu_us),
+                )?;
+                if let Some(d) = &mut st.swarm {
+                    d.copied(dec, resume, t);
+                }
                 sess.marks = sess.shelf[i].marks.clone();
             } else {
                 let s = sess.shelf.remove(i);
@@ -122,7 +160,15 @@ pub(super) fn resume(
         }
         None => match fork {
             Some((r, from)) => {
-                dec.seq_fork(from, r as u32)?;
+                let t = Instant::now();
+                dec.seq_fork_span(
+                    from,
+                    r as u32,
+                    st.swarm.as_mut().map(|d| &mut d.copy_gpu_us),
+                )?;
+                if let Some(d) = &mut st.swarm {
+                    d.copied(dec, r, t);
+                }
                 sess.marks = sess.away[from].as_ref().unwrap().marks.clone();
                 st.forked = true;
                 // its own checkpoint there: a later cut back must not depend on the other sequence

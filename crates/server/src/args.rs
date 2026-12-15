@@ -4,8 +4,8 @@
 pub const USAGE: &str = "\
 amd-engine-server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an OpenAI-compatible endpoint
 
-  amd-engine-server [--model FILE] [--host 127.0.0.1] [--port 8090] [--ctx 131072] [--seqs 1] [--kv-hot N]
-      [--device INDEX|NAME] [--host-expert-layers N] [--list-devices] [--ngram FILE] [--hash-weights] [--print-config]
+  amd-engine-server [--model FILE|DIR] [--host 127.0.0.1] [--port 8090] [--ctx 131072] [--seqs 1] [--kv-hot N]
+      [--device INDEX|NAME] [--host-expert-layers N] [--list-devices] [--print-config] [--ngram FILE] [--hash-weights]
       [--mmproj FILE [--image-min-tokens 1024] [--image-max-tokens 1024] [--image-strict-max] [--vision-reserve 256]]
       [--preload] [--idle-unload SECONDS] [--kv q8|f16] [--spec 2] [--margins 0.5,1[,m3] | --no-margins] [--call-margins 0.5,1,2 | --no-call-margins]
       [--suffix auto|K | --no-suffix] [--shortlist 40960] [--prefill f16|dense|split]
@@ -13,12 +13,13 @@ amd-engine-server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an O
       [--reasoning-budget N] [--no-tools-note] [--park 3] [--park-budget 4] [--host-cache-budget GIB]
 
 Model and endpoint
-  --model FILE         first shard of the model (…-00001-of-00002.gguf; the second lies beside it).
-                       Default: AMD_ENGINE_MODEL, else ./models/, the checkout's models/,
-                       ~/.local/share/amd-engine/ or ~/Downloads/
+  --model FILE|DIR     first shard or directory containing one compatible pair. Default:
+                       AMD_ENGINE_MODEL, then ./models/, the checkout's models/,
+                       ~/.local/share/amd-engine/,
+                       then the original filename in ~/Downloads/
   --ngram FILE         replace the host table (IQ4_NL or experimental BF16). Requires both base shards.
   --hash-weights       compute SHA-256 of the selected weights at startup for benchmarks
-  --print-config       print the host table and settings as JSON and exit without using the GPU
+  --print-config       print the selected model and settings as JSON and exit without using the GPU
   --host ADDR          address to listen on (127.0.0.1)
   --port N             port to listen on (8090)
   --ctx N              context in tokens: 65536, 98304, 131072 or 262144 (131072); 16384 and 32768
@@ -51,7 +52,7 @@ Model and endpoint
   --unload-timeout SEC maximum wait for POST /unload (0 or omitted waits indefinitely)
   --alias NAME         the model name in responses (amd-engine)
 
-Sampling defaults, for requests that leave the field out (else the model card's values)
+Sampling defaults, for requests that leave the field out (override the model profile)
   --temp N, --top-p N, --top-k N, --presence-penalty N
 
 Requests (both off by default)
@@ -72,16 +73,17 @@ Generation (the defaults are the measured configuration)
   --suffix auto|K      draft from an earlier occurrence of the last K tokens (auto); --no-suffix: never
   --shortlist N        static draft tokens (40960), rounded down in groups of 4096
                        0 for full vocabulary, otherwise at least 4096. Ignored with --spec 0
-  --prefill FORMAT     number format of the prompt pass: f16, dense or split (f16)
+  --prefill FORMAT     f16, dense or split. Defaults to f16.
   --round-log FILE     append one JSON line per generation round to FILE
 
   -h, --help           this text
   --version            the version
 
 Environment
-  AMD_ENGINE_MODEL     path of the model's first shard (see --model)
+  AMD_ENGINE_MODEL     path of the model's first shard or directory (see --model)
   AMD_ENGINE_NGRAM     optional host table, overridden by --ngram
   AMD_ENGINE_DEVICE    the card to open (see --device)
+  PF_F16               prefill format when --prefill is omitted
   PF_MAX_TOK           prompt tokens per prefill chunk, a multiple of 64 up to 2048.
                        Default 2048 on RX 7900 XTX with f16 and enough VRAM, otherwise 1024.
 
@@ -125,8 +127,8 @@ const VALUES: [&str; 32] = [
 ];
 /// Options without one.
 const FLAGS: [&str; 9] = [
-    "--print-config",
     "--hash-weights",
+    "--print-config",
     "--image-strict-max",
     "--no-tools-note",
     "--no-margins",
@@ -254,7 +256,7 @@ pub fn kv_hot(ctx: u32, value: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("--kv-hot {value}: expected a multiple of 1024 from 4096 to 261120"))
 }
 
-/// Validate against the mandatory resident planes before opening the model or device.
+/// Validate against the mandatory resident planes before opening the device.
 pub fn host_cache_budget(gib: &str, resident: u64) -> Result<u64, String> {
     let n = gib
         .parse::<u64>()
@@ -321,6 +323,7 @@ mod tests {
 
     #[test]
     fn known_and_unknown() {
+        assert!(check(&args("--print-config --list-devices")).is_err());
         for bad in [
             "--alias --preload",
             "--port 1 --port 2",

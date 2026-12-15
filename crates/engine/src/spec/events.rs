@@ -12,6 +12,19 @@ pub struct ParkAttempt {
     pub handed: bool,
     /// Logical charge including the end checkpoint, before thinning.
     pub requested_bytes: u64,
+    pub kv_bytes: u64,
+    pub checkpoint_bytes: u64,
+    pub slots_used: usize,
+    pub slot_limit: usize,
+    /// Incoming KV plus indispensable checkpoints and IDs, plus any retained source.
+    pub minimum_bytes: u64,
+    /// For host refusals these two values come from the failing allocation check.
+    pub failed_need_bytes: Option<u64>,
+    pub failed_free_bytes: Option<u64>,
+    pub host_before_bytes: u64,
+    pub host_after_bytes: u64,
+    pub host_peak_bytes: u64,
+    pub reserve_bytes: u64,
     pub before_bytes: u64,
     pub budget_bytes: u64,
     /// Did this attempt evict or thin a previously parked sequence?
@@ -20,6 +33,16 @@ pub struct ParkAttempt {
 }
 
 impl ParkAttempt {
+    pub(super) fn after_allocation(&mut self, dec: &Decoder, result: &Result<Parked>) {
+        let mem = dec.host_cache_memory();
+        self.host_after_bytes = mem.total_bytes;
+        self.host_peak_bytes = mem.park_peak_bytes;
+        if let Err(gpu::Error::OutOfBudget { need, free, .. }) = result {
+            self.failed_need_bytes = Some(*need);
+            self.failed_free_bytes = Some(*free);
+        }
+    }
+
     pub(super) fn record(
         mut self,
         st: &mut Stats,
@@ -59,6 +82,8 @@ impl Stats {
     /// Combine checkpoint and cache work in execution order. The first run's
     /// prefix, resume point and token counts still describe the user's prompt.
     pub fn append_cache(&mut self, next: &mut Self) {
+        self.pair_rounds += next.pair_rounds;
+        self.prefill_wait_s += next.prefill_wait_s;
         self.ckpts += next.ckpts;
         self.ckpt_s += next.ckpt_s;
         self.parked |= next.parked;

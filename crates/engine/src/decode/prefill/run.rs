@@ -137,6 +137,11 @@ impl<'g> Decoder<'g> {
         mtp: bool,
         images: &[(usize, &[f32])],
     ) -> Result<Option<gpu::Timings>> {
+        if gpu::window_prefill() {
+            return Err(gpu::Error::Missing(
+                "bulk prefill disabled, use text generation with quiet windows".into(),
+            ));
+        }
         assert!(
             images.is_empty() || self.vision(),
             "decoder built without vision"
@@ -241,7 +246,9 @@ impl<'g> Decoder<'g> {
 
     /// Whether a chunk of `n` tokens at `pos` fits: its padding to 64 tokens must end inside the context.
     pub fn prefill_fits(&self, pos: u32, n: u32) -> bool {
-        (1..=pf_max()).contains(&n) && pos as u64 + n.next_multiple_of(64) as u64 <= self.ctx as u64
+        !gpu::window_prefill()
+            && (1..=pf_max()).contains(&n)
+            && pos as u64 + n.next_multiple_of(64) as u64 <= self.ctx as u64
     }
 
     /// Whether a chunk with MTP cells can start at `pos`: the hidden row of `pos - 1` is at hand (empty
@@ -276,6 +283,11 @@ impl<'g> Decoder<'g> {
     /// Allocates the prefill scratch before the first chunk: a server's VRAM use is then fixed once it is loaded, and a card without room for
     /// it fails the load (`OutOfBudget`) instead of the first long prompt.
     pub fn prefill_alloc(&mut self) -> Result<()> {
+        if gpu::window_prefill() {
+            return Err(gpu::Error::Missing(
+                "bulk prefill disabled, use text generation with quiet windows".into(),
+            ));
+        }
         if self.pf.is_none() {
             self.pf = Some(Box::new(Prefill::new(
                 self.gpu,

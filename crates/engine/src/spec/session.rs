@@ -1,6 +1,7 @@
 //! What the decoder holds between requests: the live sequence, its checkpoints, parked sequences.
 
 use super::*;
+mod snapshot;
 
 /// What the decoder still holds from the last requests (TODO 7.0 / 7.6): give the same one to every
 /// [`generate_in`] call on a decoder and a request whose prompt starts like an earlier one only decodes
@@ -27,6 +28,9 @@ use super::*;
 /// decoder's and the parked one's (or a spare set once the parked one is back).
 #[derive(Default)]
 pub struct Session {
+    pub(super) hint: Option<swarm::Hint>,
+    /// The next generation continues the last one ([`Session::continue_swarm`]).
+    pub(super) continued: bool,
     /// Every token of the last sequence with a known id.
     pub(super) seq: Vec<u32>,
     /// The decoder holds the state of `seq[..fed]`.
@@ -56,6 +60,7 @@ pub struct Session {
 /// Checkpoint protection belongs to a conversation, including while it is parked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Marks {
+    pub(super) lease: Option<swarm::Lease>,
     /// Ends of the last two distinct prompts.
     pins: Vec<usize>,
     /// System and tool boundaries in that conversation.
@@ -67,9 +72,11 @@ impl Marks {
         self.pins
             .iter()
             .chain(&self.headers)
-            .chain([&end])
-            .filter(|&&l| l <= end)
-            .map(|&l| l as u32)
+            .copied()
+            .chain(self.fork_pin())
+            .chain([end])
+            .filter(|&l| l <= end)
+            .map(|l| l as u32)
             .collect()
     }
 }
@@ -151,6 +158,7 @@ impl Session {
         let mut k = vec![pin];
         k.extend(&hdrs);
         k.extend(&self.marks.pins);
+        k.extend(self.marks.fork_pin());
         (k, hdrs)
     }
 
@@ -217,7 +225,14 @@ impl Session {
         resume_at: Option<usize>,
     ) -> Result<ParkOutcome> {
         let fed = self.fed as u32;
+        let (held, reserve_bytes) = dec.start_park_measurement();
         let mut attempt = ParkAttempt {
+            host_before_bytes: held,
+            host_after_bytes: held,
+            host_peak_bytes: held,
+            reserve_bytes,
+            slots_used: self.shelf.len(),
+            slot_limit: limit,
             tokens: self.fed,
             handed: dec.parks_handed(fed),
             before_bytes: self.parked_bytes(),
@@ -236,7 +251,40 @@ impl Session {
         if let Some(r) = resume_at {
             keep_live.push(r as u32);
         }
-        let plan = match self.plan_park(dec, limit, keep, stays, &keep_live, &mut attempt) {
+        let plan = self.plan_park(dec, limit, keep, stays, &keep_live, &mut attempt);
+        if let (Some(h), Some(d)) = (&self.hint, &mut st.swarm) {
+            let now = Instant::now();
+            let live = self.marks.value(h, now);
+            // The plan has unique victims. A retained handed source makes
+            // another handed park impossible even with an empty shelf.
+            d.victim_us = plan.as_ref().map_or(0, |p| {
+                p.gone
+                    .iter()
+                    .map(|&i| self.shelf[i].marks.value(h, now).loss())
+                    .sum()
+            });
+            d.skip = swarm::skip(live, d.victim_us).or_else(|| {
+                (d.retain
+                    && attempt.handed
+                    && self
+                        .shelf
+                        .iter()
+                        .any(|s| Some(s.used) == keep && s.p.handed()))
+                .then_some("retain_source")
+            });
+            // With one seat and two returning long histories, dropping the
+            // worker merely moves the miss. Keep the control for that case.
+            if self.away.is_empty() && d.skip == Some("cheaper_replay") {
+                d.fallback = Some("both_return");
+                d.skip = None;
+            }
+            if !h.shadow
+                && let Some(reason) = d.skip
+            {
+                return Ok(attempt.record(st, ParkOutcome::Skipped, reason));
+            }
+        }
+        let plan = match plan {
             Ok(p) => p,
             Err(reason) => return Ok(attempt.record(st, ParkOutcome::Refused, reason)),
         };
@@ -251,6 +299,7 @@ impl Session {
         let result = dec.park_with(fed, donor, returning, |dec| {
             take_checkpoint(dec, st, self.fed, mtp_tok, plan.replace)
         });
+        attempt.after_allocation(dec, &result);
         let Some(mut p) = allow_host_refusal(result)? else {
             let reason = if dec.cache_refusals() > refusals {
                 "host_cache_budget"

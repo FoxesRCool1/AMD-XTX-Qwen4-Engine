@@ -206,6 +206,17 @@ pub(crate) unsafe fn choose(instance: &ash::Instance) -> Result<vk::PhysicalDevi
             &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut features),
         );
     }
+    if std::env::var_os("AMD_ENGINE_GPU_REPORT").is_some() {
+        eprintln!(
+            "subgroup default={} range={}..{} ops={:?} required={:?} full={}",
+            groups.subgroup_size,
+            sizes.min_subgroup_size,
+            sizes.max_subgroup_size,
+            groups.supported_operations,
+            sizes.required_subgroup_size_stages,
+            features.compute_full_subgroups
+        );
+    }
     let compute = vk::ShaderStageFlags::COMPUTE;
     if sizes.min_subgroup_size > 32
         || sizes.max_subgroup_size < 64

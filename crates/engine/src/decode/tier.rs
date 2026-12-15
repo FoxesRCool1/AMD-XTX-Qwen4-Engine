@@ -230,7 +230,8 @@ impl<'g> Decoder<'g> {
         let t0 = super::trace::mono();
         // TODO T3: the plain kernels while they are the same bits; a change of form drops the recordings
         let a = &mut self.k.attn;
-        let shallow = !a.shallow_off && crate::attn::shallow_next(a.shallow, self.kv_hot, pos + n);
+        let shallow =
+            !a.shallow_off && crate::attn::shallow_for_write(a.shallow, self.kv_hot, pos, n);
         // TODO DC5: the one-pass top-k up to 131,072 cells (exact there) also in the ring forms
         let one = a.topk_one_on && crate::attn::shallow_next(a.topk_one, 131072, pos + n);
         if shallow != a.shallow || one != a.topk_one {

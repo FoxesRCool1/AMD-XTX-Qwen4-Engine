@@ -17,7 +17,7 @@ use std::time::Instant;
 pub const HOST_ONLY: &[&str] = &["per_layer_token_embd.weight"];
 /// Tensors placed in the BAR heap.
 pub const BAR: &[&str] = &["token_embd.weight"];
-const STAGING: u64 = 64 << 20;
+pub const STAGING: u64 = 64 << 20;
 /// BAR bytes that must stay free after the weights for [`load`] to use that heap.
 const BAR_KEEP: u64 = 64 << 20;
 

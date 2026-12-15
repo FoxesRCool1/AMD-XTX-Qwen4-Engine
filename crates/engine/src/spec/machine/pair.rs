@@ -100,6 +100,8 @@ fn pair_round(
     let samples: Vec<u32> = outs.iter().map(|o| o.token).collect();
     a.round_end(dec, ra, &samples[..na], (0, false), trunk_s, us(tm), ha)?;
     b.round_end(dec, rb, &samples[na..], (na as u32, true), trunk_s, 0.0, hb)?;
+    a.st.pair_rounds += 1;
+    b.st.pair_rounds += 1;
     Ok(true)
 }
 
@@ -160,9 +162,22 @@ impl Duo {
         &mut self,
         dec: &mut Decoder,
         sess: &mut Session,
+        a: (&mut Gen<'_>, &mut Hooks<'_>),
+        b: (&mut Gen<'_>, &mut Hooks<'_>),
+    ) -> Result<()> {
+        self.step_scheduled(dec, sess, a, b, false).map(|_| ())
+    }
+
+    /// As in step, returning true only after a shared window completed. A and B
+    /// join at the same barrier, so a short remaining prefill may run early.
+    pub fn step_scheduled(
+        &mut self,
+        dec: &mut Decoder,
+        sess: &mut Session,
         (a, ha): (&mut Gen<'_>, &mut Hooks<'_>),
         (b, hb): (&mut Gen<'_>, &mut Hooks<'_>),
-    ) -> Result<()> {
+        siblings: bool,
+    ) -> Result<bool> {
         use Phase::*;
         assert!(a.phase() != Done && b.phase() != Done, "finish() it first");
         if (a.phase(), b.phase()) == (Rounds, Rounds) {
@@ -171,21 +186,23 @@ impl Duo {
                 if dec.pair_other().is_none() {
                     dec.pair_on(b.seq())?;
                 }
-                pair_round(dec, (a, ha), (b, hb))?;
+                return pair_round(dec, (a, ha), (b, hb));
             } else {
                 if dec.pair_other().is_none() {
                     dec.pair_on(a.seq())?;
                 }
-                pair_round(dec, (b, hb), (a, ha))?;
+                return pair_round(dec, (b, hb), (a, ha));
             }
-            return Ok(());
         }
         Self::unpair(dec, a, b)?;
         // who is next: the prompt that came first; a short answer before the other's prompt; a
         // long one in turn with it
+        let prompt_turn = |p: &Gen<'_>, g: &Gen<'_>| {
+            self.prompt_due(siblings, p.np.saturating_sub(p.pos), g.produced())
+        };
         let a_next = match (a.phase(), b.phase()) {
-            (Prompt, Rounds) => b.produced() >= self.long && self.since >= Self::ROUNDS,
-            (Rounds, Prompt) => a.produced() < self.long || self.since < Self::ROUNDS,
+            (Prompt, Rounds) => prompt_turn(a, b),
+            (Rounds, Prompt) => !prompt_turn(b, a),
             _ => a.started() <= b.started(),
         };
         let phases = if a_next {
@@ -198,13 +215,25 @@ impl Duo {
             (Prompt, Rounds) => 0,
             _ => self.since,
         };
-        if a_next {
+        let wait = (phases == (Prompt, Rounds)).then(Instant::now);
+        let result = if a_next {
             Self::turn(dec, sess, a, Some(b))?;
             Self::alone(dec, sess, a, ha, self.chunk)
         } else {
             Self::turn(dec, sess, b, Some(a))?;
             Self::alone(dec, sess, b, hb, self.chunk)
+        };
+        if let Some(t) = wait {
+            let other = if a_next { &mut b.st } else { &mut a.st };
+            other.prefill_wait_s += t.elapsed().as_secs_f64();
         }
+        result.map(|_| false)
+    }
+
+    fn prompt_due(&self, siblings: bool, remaining: usize, produced: usize) -> bool {
+        // Preserve chunk boundaries and the normal fairness quantum. Bound the
+        // earlier start to at most one standard 2K prefill's worth of work.
+        self.since >= Self::ROUNDS && (produced >= self.long || (siblings && remaining <= 2048))
     }
 
     /// Advances a generation that runs alone (the other resident sequence may hold a conversation,
@@ -237,4 +266,16 @@ impl Duo {
         self.since = Self::ROUNDS;
         Ok(done.finish(sess))
     }
+}
+
+#[test]
+fn short_sibling_prefill_respects_quantum_and_ordinary_priority() {
+    let mut duo = Duo::default();
+    assert!(duo.prompt_due(true, 2048, 0));
+    assert!(!duo.prompt_due(true, 2049, 0));
+    assert!(!duo.prompt_due(false, 128, Duo::LONG - 1));
+    assert!(duo.prompt_due(false, 4096, Duo::LONG));
+    duo.since = Duo::ROUNDS - 1;
+    assert!(!duo.prompt_due(true, 32, 0));
+    assert!(!duo.prompt_due(false, 4096, Duo::LONG));
 }

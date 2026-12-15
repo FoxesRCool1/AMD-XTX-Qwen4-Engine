@@ -327,7 +327,8 @@ impl AttnKernels {
             }
         }
         let (ring, win, sliced) = (self.ring, self.score_win, self.topk_sliced);
-        let mm = self.iq16.into_iter().chain(self.score_mm);
+        let scores = self.score_mm.into_iter().flatten();
+        let mm = self.iq16.into_iter().chain(scores);
         let ring = ring.into_iter().flatten().flatten();
         let one = [self.score, self.topk, self.topk_wide, self.combine];
         for k in ring

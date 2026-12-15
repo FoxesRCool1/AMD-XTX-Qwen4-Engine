@@ -159,3 +159,47 @@ fn protect_the_returning_conversation() {
         assert_eq!(p.thin, [(1, vec![2, 4])]);
     }
 }
+
+#[test]
+fn byte_boundaries_and_host_plane_ownership() {
+    // At most one handed sequence on the shelf, independent of byte capacity.
+    for source in [false, true] {
+        let shelf = [Entry {
+            bytes: 90,
+            ..e(1, 1, source)
+        }];
+        for incoming in [false, true] {
+            for stays in [false, true] {
+                let need = if stays { 130 } else { 40 };
+                for cap in [need - 1, need, need + 1] {
+                    let result = victims(&shelf, 2, cap, 40, Some(1), stays, incoming);
+                    assert_eq!(
+                        result.is_some(),
+                        cap >= need && !(stays && source && incoming)
+                    );
+                    assert_eq!(
+                        victims(&shelf, 1, cap, 40, Some(1), stays, incoming).is_some(),
+                        !stays && cap >= need
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shelf_floor_includes_protected_checkpoint_before_refusal() {
+    // At 90,027 fed tokens the 1 GiB cap is already smaller than the KV
+    // payload. The diagnostic must still include the pin as well as the end.
+    let slot = 66_213_888;
+    let base = 1_141_899_264 + 90_027 * 4;
+    let c = Candidate::new(base + 3 * slot, 1, false, vec![2048, 8192, 90027], &[2048]);
+    let floor = c.minimum(slot).bytes;
+    assert_eq!(floor, 1_274_687_148);
+    for cap in [floor - 1, floor, floor + 1] {
+        assert_eq!(
+            plan(&[], &c, 3, cap, None, false, slot).is_some(),
+            cap >= floor
+        );
+    }
+}

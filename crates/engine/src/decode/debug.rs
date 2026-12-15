@@ -23,6 +23,16 @@ pub struct Snapshots {
 }
 
 impl<'g> Decoder<'g> {
+    pub(super) fn free_debug_buffers(&mut self) {
+        for buf in [self.snap.take(), self.pf_sel.take()].into_iter().flatten() {
+            self.gpu.free(buf);
+        }
+        #[cfg(feature = "qsa-trace")]
+        if let Some(dump) = self.qsa.take() {
+            self.gpu.free(dump.buf);
+        }
+    }
+
     /// Debug / test: `len` bytes at `off` of the cache block of attention layer `i` (0..10 = layers 3, 7,
     /// …, 39; 10 = the MTP block), laid out as [`AttnCache`] describes.
     pub fn cache_read(&self, i: usize, off: u64, len: usize) -> Result<Vec<u8>> {

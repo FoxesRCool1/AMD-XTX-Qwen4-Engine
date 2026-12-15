@@ -1,7 +1,8 @@
 //! One job on the engine thread: its generation (two of them when the thinking budget closes the
 //! think block), its stream, its statistics.
 
-use super::{Options, failure, held::Held, marks::header_marks, request::gen_stats};
+mod report;
+use super::{Options, failure, held::Held, marks::header_marks, request::gen_stats, snapshot};
 use crate::budget::Track;
 use crate::rounds::write_rounds;
 use crate::tower::{self, Rows, Tower};
@@ -39,6 +40,9 @@ struct Inputs {
 
 /// A job that is being served. (The generation is declared before what it borrows.)
 pub(super) struct Run<'w> {
+    checkpoint: Option<serde_json::Value>,
+    pub(super) swarm_pair: Option<crate::worker::SwarmPair>,
+    pub(super) sibling_rounds: usize,
     pub(super) gen_: Option<Gen<'w>>,
     cells: Held<Vec<ImageCells<'w>>>,
     /// The prompt of the second generation: the first one's, the thinking, the forced close.
@@ -164,10 +168,17 @@ impl<'w> Run<'w> {
         };
         let track = req.think_budget.clone().map(Track::new);
         let n = req.max_tokens;
+        let checkpoint = match snapshot::restore(shop, &req) {
+            Ok(status) => status,
+            Err(e) => return Start::fatal(sink, failure(e)),
+        };
         let inputs = Held::new(Inputs { req, cancel, rows });
         // SAFETY: `inputs` goes into the `Run` below, behind everything that borrows from it
         let inp: &'w Inputs = unsafe { inputs.get() };
         let mut run = Box::new(Run {
+            checkpoint,
+            swarm_pair: inp.req.swarm_pair.as_deref().copied(),
+            sibling_rounds: 0,
             gen_: None,
             cells: Held::new(tower::cells(&inp.req.images, &inp.rows)),
             second: None,
@@ -207,6 +218,12 @@ impl<'w> Run<'w> {
         let (inp, cells): (&'w Inputs, &'w Vec<ImageCells<'w>>) =
             unsafe { (self.inputs.get(), self.cells.get()) };
         let sess = self.cold.as_mut().unwrap_or(&mut *shop.sess);
+        if self.first.is_some() {
+            // the forced close of a spent thinking budget: the same request, not a new one
+            sess.continue_swarm();
+        } else {
+            sess.set_swarm(inp.req.swarm.as_deref().cloned());
+        }
         if let Some(t) = opt.turn_start {
             sess.set_headers(&header_marks(prompt, t, opt.system_role));
         }
@@ -313,71 +330,11 @@ impl<'w> Run<'w> {
             }
             _ => {}
         }
+        if !cancelled() && !g.cancelled && !self.sink_stopped && self.second.is_none() {
+            snapshot::save(shop, &inp.req, &mut self.checkpoint)?;
+        }
         self.report(shop, g, other.is_some());
         Ok(true)
-    }
-
-    /// Answers the job with `g`'s statistics.
-    fn report(&mut self, shop: &mut Shop<'w, '_, '_>, mut g: Generated, shared: bool) {
-        // SAFETY: `self.inputs` is alive
-        let req = &unsafe { self.inputs.get() }.req;
-        let dec = &mut *shop.dec;
-        // blocks promoted into the slot cache during this request (a failed read leaves it unknown)
-        let promoted = match (dec.kv_hot().is_some(), dec.slot_promotions()) {
-            (true, Ok(p)) => {
-                let d = [0, 1].map(|g| p[g].saturating_sub(shop.promoted_last[g]));
-                shop.promoted_last = p;
-                Some(d)
-            }
-            _ => None,
-        };
-        let (tier, tier0) = (dec.tier_acc(), self.tier0);
-        if let Some(mut cold) = self.cold_park.take() {
-            // The cold reset preceded both stages of generation.
-            std::mem::swap(&mut g.stats.cache_events, &mut cold.cache_events);
-            g.stats.append_cache(&mut cold);
-        }
-        if let Some(f) = shop.round_log.as_mut() {
-            write_rounds(f, &req.prompt, self.seed, &g);
-        }
-        let s = &mut g.stats;
-        let session = SessionTimes {
-            resume: s.resume.as_str(),
-            ckpt_n: s.ckpts,
-            ckpt_s: s.ckpt_s,
-            flip_n: tier.flips - tier0.flips,
-            flip_s: tier.flip_s - tier0.flip_s,
-            tier_s: tier.tier_s - tier0.tier_s,
-            pre_resume_s: s.pre_resume_s,
-            pre_short_s: s.pre_short_s,
-            pre_join_s: s.pre_join_s,
-            park_refused: s.park_refused,
-            cache_events: std::mem::take(&mut s.cache_events),
-            cache_memory: Some(shop.sess.cache_memory(dec)),
-            evicted_n: s.evicted,
-            thinned_n: s.thinned,
-            // the counters are the sequence's: no difference across a switch or beside a second job
-            slot_promotions: promoted.filter(|_| !s.switched && !shared),
-            seq: s.seq,
-            switched: s.switched,
-            switch_s: s.switch_s,
-        };
-        if session.park_refused || s.evicted > 0 {
-            eprintln!(
-                "engine: sessions: the live sequence {}, {} parked released, {} checkpoints thinned",
-                if session.park_refused {
-                    "found no room and is lost"
-                } else {
-                    "was parked"
-                },
-                s.evicted,
-                s.thinned
-            );
-        }
-        let mut st = gen_stats(&g, req, shop.load_s, self.t_req, self.image, session);
-        st.queue_s = self.queue_s;
-        self.sink.take().unwrap().finish(Ok(st));
-        shop.load_s = 0.0;
     }
 
     /// Answers the job with a failure of the engine.

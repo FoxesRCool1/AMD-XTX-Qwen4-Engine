@@ -146,6 +146,10 @@ impl<'g> Decoder<'g> {
                         ),
                     }
                     r.barrier();
+                    #[cfg(feature = "qsa-trace")]
+                    if let (Some(d), Mixer::Attn(..)) = (&self.qsa, &l.mixer) {
+                        d.step(&mut r, &self.scratch.buffer, il / 4, &s.attn);
+                    }
                     if let (Some(sn), Mixer::Attn(..)) = (&self.snap, &l.mixer) {
                         r.copy(
                             &self.scratch.buffer,

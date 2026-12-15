@@ -24,13 +24,13 @@ impl Session {
         let len = self.fed as u32;
         let budget = attempt.budget_bytes;
         let slot = dec.checkpoint_bytes();
-        let base = dec.park_payload(len) + u64::from(len) * 4;
+        attempt.kv_bytes = dec.park_payload(len);
+        let base = attempt.kv_bytes + u64::from(len) * 4;
         let mut live = dec.checkpoints();
         let count = live.iter().filter(|&&l| l < len).count();
-        attempt.requested_bytes = base + (count + 1).min(CKPT_SLOTS) as u64 * slot;
-        if base + slot > budget {
-            return Err("shelf_budget");
-        }
+        attempt.checkpoint_bytes = (count + 1).min(CKPT_SLOTS) as u64 * slot;
+        attempt.requested_bytes = base + attempt.checkpoint_bytes;
+        attempt.minimum_bytes = base + slot;
         let mut replace = None;
         if !live.contains(&len) {
             if live.len() == CKPT_SLOTS {
@@ -63,8 +63,13 @@ impl Session {
                 )
             })
             .collect();
+        let retained = shelf.iter().find(|c| stays && Some(c.entry.used) == keep);
+        attempt.minimum_bytes =
+            incoming.minimum(slot).bytes + retained.map_or(0, |c| c.entry.bytes);
         let mut plan = plan(&shelf, &incoming, limit, budget, keep, stays, slot).ok_or(
-            if stays && limit < 2 {
+            if incoming.entry.handed && retained.is_some_and(|c| c.entry.handed) {
+                "handover_conflict"
+            } else if retained.is_some() && limit < 2 {
                 "shelf_count"
             } else {
                 "shelf_budget"

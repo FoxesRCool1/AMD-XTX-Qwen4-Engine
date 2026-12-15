@@ -2038,6 +2038,8 @@ async fn literal_tags_in_generated_tokens() {
     }
 }
 
+#[path = "lq2/capture.rs"]
+mod lq2;
 #[tokio::test]
 async fn chat_without_weights() {
     let r = transport("why</think>hello");

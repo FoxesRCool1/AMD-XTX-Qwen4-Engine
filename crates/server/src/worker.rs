@@ -55,7 +55,23 @@ pub struct ImageInput {
     pub px: ImagePixels,
 }
 
+/// Short-lived scheduling hint. Never used for cache lookup or admission.
+#[derive(Clone, Copy)]
+pub struct SwarmPair {
+    pub group: [u8; 64],
+    pub role: u8,
+}
+
+impl SwarmPair {
+    pub fn siblings(self, other: Self) -> bool {
+        self.group == other.group && self.role != other.role
+    }
+}
+
 pub struct GenRequest {
+    pub checkpoint: bool,
+    pub swarm_pair: Option<Box<SwarmPair>>,
+    pub swarm: Option<Box<engine::spec::swarm::Hint>>,
     pub cache_prompt: bool,
     pub prompt: Vec<u32>,
     /// The prompt's images, in order.
@@ -120,6 +136,11 @@ pub struct GenStats {
 /// Where a request's prompt started and what keeping the sessions cost it (TODO DC2).
 #[derive(Default, Clone, Debug)]
 pub struct SessionTimes {
+    pub checkpoint: Option<serde_json::Value>,
+    pub pair_rounds: usize,
+    pub sibling_rounds: usize,
+    pub prefill_wait_s: f64,
+    pub swarm: Option<engine::spec::swarm::Decision>,
     /// "live", "checkpoint", "parked" or "reset" (`engine::spec::Resume`); empty when unknown.
     pub resume: &'static str,
     /// State checkpoints taken (prompt, generation, before a park) and their seconds.

@@ -61,7 +61,7 @@ pub(super) async fn count_tokens(
         let _slot = slot;
         parse(&body)
             .and_then(|r| to_chat(&r))
-            .and_then(|r| prepare(&app, &r).map(|p| p.ids.len()))
+            .and_then(|r| prepare::tokenize_request(&app, &r, false).map(|p| p.ids.len()))
     })
     .await
     .unwrap_or_else(|e| Err(Failure::Internal(e.to_string()).into()));
@@ -228,6 +228,10 @@ fn to_chat(req: &Value) -> Result<Value, ApiError> {
         _ => {}
     }
     let thinking = &req["thinking"];
+    #[cfg(feature = "decision")]
+    if !req["thinking"].is_null() {
+        out["thinking"] = req["thinking"].clone();
+    }
     match str_of(thinking, "type") {
         "disabled" => out["chat_template_kwargs"]["enable_thinking"] = json!(false),
         "enabled" if out.get("thinking_budget_tokens").is_none() => {

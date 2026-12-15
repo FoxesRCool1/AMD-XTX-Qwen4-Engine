@@ -1,0 +1,44 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Portable reference for packed dense products. One output cell per lane.
+// The no-matrix text path uses quiet windows instead of bulk prefill.
+#include "common.glsl"
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x=16,local_size_y=16) in;
+layout(constant_id=0) const uint correction=0u;
+layout(push_constant, scalar) uniform P {
+    F16Buf a;
+    F16Buf b;
+    F32Buf c;
+    uint m;
+    uint n;
+    uint k;
+    uint stride;
+    F16Buf low_a;
+    F16Buf low_b;
+    uint steps;
+    uint plane;
+} p;
+
+uint origin(uint row) {
+    return (row / 64u) * (64u * p.k) + (row % 64u) * 16u;
+}
+
+void main() {
+    uint i=gl_GlobalInvocationID.x, j=gl_GlobalInvocationID.y;
+    uint z=gl_WorkGroupID.z;
+    uint steps=p.steps == 0u ? p.k/16u : p.steps;
+    uint a=origin(i)+z*steps*1024u, b=origin(j)+z*steps*1024u;
+    precise float hi=0.0, lo=0.0;
+    for (uint t=0u; t<steps; ++t) {
+        [[unroll]] for (uint q=0u; q<16u; ++q) {
+            float x=float(p.a.v[a+q]), y=float(p.b.v[b+q]);
+            hi=fma(x,y,hi);
+            if (correction==1u || correction==2u) lo=fma(float(p.low_a.v[a+q]),y,lo);
+            if (correction==1u || correction==3u) lo=fma(x,float(p.low_b.v[b+q]),lo);
+        }
+        a+=1024u;
+        b+=1024u;
+    }
+    p.c.v[z*p.plane+j*p.stride+i]=hi+lo/4096.0;
+}

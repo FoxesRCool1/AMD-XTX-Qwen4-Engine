@@ -47,6 +47,7 @@ fn headers_belong_to_the_chosen_prefix() {
 fn full_slot_table_keeps_headers_pins_and_resume() {
     let l: Vec<_> = (1..=CKPT_SLOTS as u32).collect();
     let m = Marks {
+        lease: None,
         pins: vec![3, 4],
         headers: vec![1, 2],
     };

@@ -25,7 +25,9 @@ pub mod kernels {
 }
 
 mod error;
+mod matrix;
 mod memory;
+pub use matrix::window_prefill;
 mod pick;
 pub use error::{Error, Result, lost};
 use error::{FAULT_EXT, VkCtx, check_lost, vk_error};
@@ -33,6 +35,8 @@ pub use memory::*;
 pub use pick::{DeviceInfo, devices, select_device, validate_device};
 mod exec;
 mod staging;
+#[cfg(feature = "transfer-profile")]
+mod transfer;
 pub use staging::*;
 mod record;
 pub use record::*;
@@ -96,6 +100,8 @@ pub struct Gpu {
     query_pool: vk::QueryPool,
     layout: vk::PipelineLayout,
     mem_props: vk::PhysicalDeviceMemoryProperties,
+    /// Physical device type reported by Vulkan, used for the shared RAM check.
+    pub integrated: bool,
     memory_types: [Option<u32>; 3],
     /// Nanoseconds per timestamp tick.
     pub ts_period_ns: f64,
@@ -104,6 +110,8 @@ pub struct Gpu {
     /// `/sys/bus/pci/devices/<address>` of this card (from `VK_EXT_pci_bus_info`): the kernel's VRAM
     /// counters, which bound [`Gpu::budget`] for the device heap.
     sysfs: Option<std::path::PathBuf>,
+    #[cfg(feature = "transfer-profile")]
+    transfers: std::cell::Cell<transfer::Transfers>,
     /// Host time spent in [`Gpu::run`] so far (TODO B4).
     clock: std::cell::Cell<HostClock>,
     /// Bytes held per heap ([`Gpu::held`], TODO B9).
@@ -204,10 +212,15 @@ impl Gpu {
                     pci.pci_domain, pci.pci_bus, pci.pci_device, pci.pci_function
                 ))
             });
-            if let Some((e, purpose)) = pick::REQUIRED.iter().find(|(e, _)| !has(e)) {
+            let required = pick::REQUIRED
+                .into_iter()
+                .filter(|(ext, _)| !window_prefill() || *ext != c"VK_KHR_cooperative_matrix")
+                .collect::<Vec<_>>();
+            if let Some((e, purpose)) = required.iter().find(|(e, _)| !has(e)) {
                 return Err(pick::missing(e, purpose, &name));
             }
-            let mut exts: Vec<_> = pick::REQUIRED.iter().map(|(e, _)| e.as_ptr()).collect();
+            matrix::check(&entry, &instance, pdev, driver.driver_id)?;
+            let mut exts: Vec<_> = required.iter().map(|(e, _)| e.as_ptr()).collect();
             let priority = has(c"VK_EXT_memory_priority");
             if priority {
                 exts.push(c"VK_EXT_memory_priority".as_ptr());
@@ -261,7 +274,9 @@ impl Gpu {
             if priority {
                 dci = dci.push_next(&mut fprio);
             }
-            dci = dci.push_next(&mut fcm);
+            if !window_prefill() {
+                dci = dci.push_next(&mut fcm);
+            }
             if fault {
                 dci = dci.push_next(&mut ffault);
             }
@@ -306,7 +321,7 @@ impl Gpu {
             };
             let memory_types = [find(Heap::Device), find(Heap::Bar), find(Heap::Host)];
             let fault = fault.then(|| ash::ext::device_fault::Device::new(&instance, &device));
-            Ok(Gpu {
+            let gpu = Gpu {
                 _entry: entry,
                 instance,
                 device,
@@ -317,16 +332,27 @@ impl Gpu {
                 query_pool,
                 layout,
                 mem_props,
+                integrated: props.device_type == vk::PhysicalDeviceType::INTEGRATED_GPU,
                 memory_types,
                 ts_period_ns: props.limits.timestamp_period as f64,
                 name,
                 priority,
                 sysfs,
+                #[cfg(feature = "transfer-profile")]
+                transfers: Default::default(),
                 clock: Default::default(),
                 held: Default::default(),
                 fault,
                 _single_thread: PhantomData,
-            })
+            };
+            if std::env::var_os("AMD_ENGINE_GPU_REPORT").is_some() {
+                eprintln!(
+                    "Vulkan device={:#x} type={:?} api={:#x}",
+                    props.device_id, props.device_type, props.api_version
+                );
+                gpu.report_heaps();
+            }
+            Ok(gpu)
         }
     }
 }

@@ -64,29 +64,7 @@ impl<'g> Decoder<'g> {
         let step = gpu.buffer(Heap::Bar, STEP_BYTES)?;
 
         let ab = AttnScratch::bytes(ctx);
-        let mut sizes: Vec<u64> = Vec::new();
-        sizes.extend(HcFusedScratch::BYTES);
-        sizes.extend(GdnScratch::BYTES);
-        sizes.extend(ab);
-        sizes.extend(MoeScratch::BYTES);
-        sizes.extend([
-            8192 * 4,
-            8192 * 4,
-            2048 * 4,
-            16,
-            16,
-            2048 * 4,
-            8192 * 4,
-            2048 * 4,
-            N_VOCAB as u64 * 4,
-            cand_bytes(N_VOCAB),
-            WIN_BYTES,
-            8192 * 4,
-            8192 * 4,
-            4 * 4096 * 4,
-        ]);
-        sizes.extend(HcScratch::BYTES);
-        let total: u64 = sizes.iter().map(|s| s.next_multiple_of(256)).sum();
+        let total = step_scratch(ab);
         let mut scratch = gpu.arena(Heap::Device, total)?;
         let mut a = |n: u64| scratch.alloc(n).map(|s| s.addr);
         let hcf = HcFusedScratch {
@@ -301,6 +279,8 @@ impl<'g> Decoder<'g> {
             span: false,
             skip: std::env::var("DECODE_SKIP").unwrap_or_default(),
             snap: None,
+            #[cfg(feature = "qsa-trace")]
+            qsa: None,
             sections: Vec::new(),
             res_final: 0,
             mtp,
@@ -357,4 +337,61 @@ impl<'g> Decoder<'g> {
         }
         Ok(d)
     }
+}
+
+fn step_scratch(ab: impl IntoIterator<Item = u64>) -> u64 {
+    let mut sizes: Vec<u64> = Vec::new();
+    sizes.extend(HcFusedScratch::BYTES);
+    sizes.extend(GdnScratch::BYTES);
+    sizes.extend(ab);
+    sizes.extend(MoeScratch::BYTES);
+    sizes.extend([
+        8192 * 4,
+        8192 * 4,
+        2048 * 4,
+        16,
+        16,
+        2048 * 4,
+        8192 * 4,
+        2048 * 4,
+        N_VOCAB as u64 * 4,
+        cand_bytes(N_VOCAB),
+        WIN_BYTES,
+        8192 * 4,
+        8192 * 4,
+        4 * 4096 * 4,
+    ]);
+    sizes.extend(HcScratch::BYTES);
+    sizes.iter().map(|s| s.next_multiple_of(256)).sum()
+}
+
+/// Requested bytes for the shared decoder and its resident seats prior to
+/// prefill, shortlist and host checkpoint allocations (text worker).
+pub fn text_buffers(ctx: u32, hot: u32, q8: bool, seqs: usize) -> Result<u64> {
+    let seats = seqs as u64;
+    let n = (0..N_LAYER).filter(|&i| !is_attn(i)).count() as u64;
+    let slots = crate::attn::seq_slots(ctx, hot, seqs);
+    let mut cache = AttnCache::bytes_hot(ctx, q8, hot);
+    if slots > 0 {
+        cache += AttnCache::slot_bytes(ctx, q8, slots);
+    }
+    let stores: u64 = GdnStore::BYTES
+        .iter()
+        .map(|b| b.next_multiple_of(256))
+        .sum();
+    let mut seat = n * (GdnState::BYTES.next_multiple_of(256) + stores)
+        + STORE_BYTES
+        + (N_LAYER as u64 - n + 1) * cache;
+    if seqs > 1 {
+        seat += seat::HOME
+            .iter()
+            .map(|b| b.next_multiple_of(256))
+            .sum::<u64>();
+    }
+    let mut total = STEP_BYTES + step_scratch(AttnScratch::bytes(ctx)) + seats * seat;
+    Scratch::alloc(ctx, MAX_COLS as u64, &mut |size| {
+        total += size.next_multiple_of(256);
+        Ok(0)
+    })?;
+    Ok(total + resident_host_bytes(ctx, hot, q8, seqs))
 }

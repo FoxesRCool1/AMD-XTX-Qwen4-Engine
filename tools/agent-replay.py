@@ -24,6 +24,7 @@ per request; `max_tokens` 1 unless a block decodes. Blocks (each on a fresh serv
      again, then both conversations again
   F  small appends (TODO TT3): at 64K and 245K a reply and a user message of 0 ... 48 words behind the
      live sequence, about 17 ... 70 new tokens (`timings.prompt_n` has the count)
+  H  SWARM v1 compact replay on a fresh loopback server. Use --agents 1 or 2 and --gen.
   G  several agents at once (TODO MA1): `--agents N` copies of the session on the same system part and
      tools, each with its own task line, seeds, turn sizes (G2c's, rotated) and tool results (its own
      part of `long250k.txt`), each on its own thread: the first request, then `--turns` scripted turns,
@@ -357,7 +358,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--url", default="http://127.0.0.1:18090")
     p.add_argument("--model", default="amd-engine")
-    p.add_argument("--block", choices="ABCDEFG", required=True)
+    p.add_argument("--block", choices="ABCDEFGH", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--ctx", type=int, default=262144)
@@ -370,6 +371,19 @@ def main():
     p.add_argument("--pause", type=lambda v: tuple(float(x) for x in v.split(",")), default=None,
                    help="block G: LO,HI seconds an agent waits after a reply")
     a = p.parse_args()
+    if a.block == "H":
+        from contextlib import redirect_stdout
+        url = urllib.parse.urlsplit(a.url)
+        if (url.scheme != "http" or url.hostname != "127.0.0.1" or url.path not in ("", "/")
+                or a.dry or a.agents not in (1, 2) or not 1 <= a.gen <= 262144):
+            p.error("H requires live loopback HTTP, one or two clients and a valid output cap")
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "multiagent"))
+        from swarm import Client, replay
+        args = argparse.Namespace(mode="compact", parent=100000, child=10000, width=a.agents,
+                                  output=a.gen, hints=False, append=True, order="CBA",
+                                  strict_parent=False)
+        with open(a.out, "x") as f, redirect_stdout(f):
+            sys.exit(replay(Client(url.port or 80), args))
     if a.block == "G":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # `python3 -I` leaves it out
         import replay_agents

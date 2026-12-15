@@ -7,7 +7,11 @@ use model::{
 };
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::{FileExt, symlink};
+use std::io::{Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file as symlink;
 use std::path::{Path, PathBuf};
 
 struct Folder(PathBuf);
@@ -75,8 +79,8 @@ fn fixture(path: &Path, split: [u32; 3], names: &[&str], ty: GgmlType, rows: u64
             .unwrap();
         if ty == GgmlType::BF16 {
             f.write_all(&0x3fc0u16.to_le_bytes()).unwrap();
-            f.write_all_at(&0xc000u16.to_le_bytes(), f.metadata().unwrap().len() - 2)
-                .unwrap();
+            f.seek(SeekFrom::End(-2)).unwrap();
+            f.write_all(&0xc000u16.to_le_bytes()).unwrap();
         }
     }
 }

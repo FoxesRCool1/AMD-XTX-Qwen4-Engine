@@ -19,7 +19,7 @@ pub struct AttnKernels {
     /// `pf_iq16` / `pf_attn_score` (TODO F6): the scores of a prefill round as one WMMA product,
     /// `[single f16 queries, split queries]`.
     pub(crate) iq16: [Kernel; 2],
-    pub(crate) score_mm: [Kernel; 2],
+    pub(crate) score_mm: Option<[Kernel; 2]>,
     pub(crate) topk: Kernel,
     /// `attn_topk_wide` (TODO Q7): the top-k of any number of blocks in one workgroup: the slow, simple
     /// form the sliced one is tested against.
@@ -141,10 +141,14 @@ impl AttnKernels {
                 gpu.kernel("pf_iq16", kernels::PF_IQ16, 32, &[0])?,
                 gpu.kernel("pf_iq16", kernels::PF_IQ16, 32, &[1])?,
             ],
-            score_mm: [
-                Self::score_mm_kernel(gpu, false, SCORE_MM_KT)?,
-                Self::score_mm_kernel(gpu, true, SCORE_MM_KT)?,
-            ],
+            score_mm: if gpu::window_prefill() {
+                None
+            } else {
+                Some([
+                    Self::score_mm_kernel(gpu, false, SCORE_MM_KT)?,
+                    Self::score_mm_kernel(gpu, true, SCORE_MM_KT)?,
+                ])
+            },
             topk,
             topk_wide: gpu.kernel("attn_topk_wide", kernels::ATTN_TOPK_WIDE, 32, &[])?,
             topk_sliced: [
@@ -250,7 +254,10 @@ impl AttnKernels {
         cols: u32,
         split: bool,
     ) {
-        let k = &self.score_mm[split as usize];
+        let k = &self
+            .score_mm
+            .as_ref()
+            .expect("cooperative scoring disabled")[split as usize];
         Self::record_score_mm_k(
             r,
             k,
@@ -297,16 +304,6 @@ impl AttnKernels {
                 pad: 0,
             },
         );
-    }
-
-    /// `pf_attn_score` with split or single-f16 queries and `kt` pairs of key tiles per workgroup.
-    pub fn score_mm_kernel(gpu: &Gpu, split: bool, kt: u32) -> Result<Kernel> {
-        gpu.kernel(
-            "pf_attn_score",
-            kernels::PF_ATTN_SCORE,
-            32,
-            &[split as u32, kt],
-        )
     }
 
     /// The indexer top-k of `cols` columns (column c at position `step word 0 + c`): scores

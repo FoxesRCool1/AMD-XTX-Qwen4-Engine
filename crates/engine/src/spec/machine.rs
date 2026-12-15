@@ -11,6 +11,7 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
+mod fork;
 mod gather;
 mod pair;
 pub use pair::Duo;
@@ -91,6 +92,7 @@ impl<'a> Gen<'a> {
         let t0 = Instant::now();
         assert!(!prompt.is_empty() && cfg.n > 0);
         cfg.depth.check();
+        let cfg = cfg.for_device()?;
         assert!(cfg.params.n_hist as usize <= crate::sample::MAX_HIST);
         let spec = cfg.depth.drafts() > 0;
         let mut st = Stats::default();
@@ -99,7 +101,8 @@ impl<'a> Gen<'a> {
         // TODO MA2: the resident sequence this request belongs to, before anything of the session is read
         let t = Instant::now();
         let headers = sess.next_headers.take();
-        st.switched = sess.route(dec, plan.ident(prompt), spec)?;
+        sess.advise(&mut st, dec);
+        st.switched = sess.route(dec, plan.ident(prompt), spec, &mut st)?;
         st.seq = dec.seq_active();
         st.switch_s = t.elapsed().as_secs_f64();
         // TODO C2 / C3 / C7: request-local suffix index, built over the prompt beside the prompt's GPU work
@@ -115,6 +118,7 @@ impl<'a> Gen<'a> {
             cfg.prefill,
         )?;
         sess.begin_prompt(start, headers);
+        sess.start_lease(&mut st, dec, start);
         // TODO DC9 / TT1: checkpoints that eviction keeps, and where the system part ends (a chunk ends
         // at each of these positions)
         let (keep, hdrs) = sess.keep(np - 1, cfg.ckpt_every);
@@ -181,15 +185,6 @@ impl<'a> Gen<'a> {
 
     fn gone(&self) -> bool {
         self.cfg.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
-    }
-
-    fn prompt_chunk(&self, pos: usize, cap: usize) -> usize {
-        let to_header = self
-            .hdrs
-            .iter()
-            .find(|&&h| h > pos)
-            .map_or(usize::MAX, |&h| h - pos);
-        self.ch.at(pos).min(to_header).min(cap.max(64))
     }
 
     /// Where the decoder's sequence stands for this generation: (length, the token at that position
@@ -357,6 +352,7 @@ impl<'a> Gen<'a> {
                 self.last_ck = pos;
             }
         }
+        self.fork_checkpoint(dec, sess, cap)?;
         if self.pos >= np - 1 {
             self.prompt_done(dec)?;
         }
@@ -378,6 +374,9 @@ impl<'a> Gen<'a> {
             sess.spec = self.spec;
             sess.np = self.np;
             sess.pin(self.np - 1);
+            if !self.cancelled {
+                sess.complete_lease(&mut self.st);
+            }
             let index = std::mem::take(&mut self.index);
             sess.keep_index(self.cfg.suffix.map(|_| index));
         }

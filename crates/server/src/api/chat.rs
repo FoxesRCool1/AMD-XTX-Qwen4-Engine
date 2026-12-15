@@ -119,6 +119,7 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
         ..
     } = prep;
     let prompt_len = ids.len();
+    let swarm = swarm::advice(&app, &req, prompt_len, cache_prompt && images.is_empty())?;
     // the request is accepted: its spans are the tokenizer cache of the next one
     if let Some(s) = spans {
         s.commit();
@@ -140,6 +141,10 @@ async fn chat_inner(app: Arc<App>, slot: Admission, body: Bytes) -> Result<Respo
     app.metrics.pending.fetch_add(1, Ordering::Relaxed);
     let job = Job {
         req: GenRequest {
+            checkpoint: app.config.get("native_checkpoint").is_some()
+                && req["native_checkpoint"] == true,
+            swarm_pair: swarm::pair(&req["swarm_pair"]).map(Box::new),
+            swarm: swarm.map(Box::new),
             cache_prompt,
             prompt: ids,
             images,

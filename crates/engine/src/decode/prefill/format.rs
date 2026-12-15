@@ -90,17 +90,20 @@ impl PrefillFormat {
 
 static PF_FORMAT: std::sync::OnceLock<PrefillFormat> = std::sync::OnceLock::new();
 
-/// Sets this process's format where `PF_F16` does not name one; before the first use, once.
+/// Pin a resolved command-line format before the first use, once.
 pub fn set_prefill_format(f: PrefillFormat) {
     PF_FORMAT.set(f).expect("the prefill format is already set");
 }
 
-/// The format of this process: `PF_F16` (`0` / `split`, `dense`, `1` / `f16`), else what
-/// [`set_prefill_format`] gave (the server: `f16`), else split (tests, gates, benchmarks).
+/// The server resolves CLI, environment and profile in that order. Standalone callers
+/// without a pinned format can still use `PF_F16` (`0` / `split`, `dense`, `1` / `f16`).
 pub fn prefill_format() -> PrefillFormat {
+    if let Some(&format) = PF_FORMAT.get() {
+        return format;
+    }
     match std::env::var("PF_F16") {
         Ok(v) => PrefillFormat::parse(&v).unwrap_or_else(|| panic!("PF_F16 = {v}")),
-        Err(_) => PF_FORMAT.get().copied().unwrap_or(PrefillFormat::Split),
+        Err(_) => PrefillFormat::Split,
     }
 }
 

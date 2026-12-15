@@ -2,6 +2,7 @@
 
 use super::*;
 mod limits;
+mod report;
 pub use limits::available_ram;
 
 impl Gpu {

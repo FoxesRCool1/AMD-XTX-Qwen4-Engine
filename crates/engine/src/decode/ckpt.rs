@@ -2,11 +2,21 @@
 
 use super::*;
 mod park;
+mod snapshot;
 
 /// Checkpoint slots per sequence ([`Decoder::checkpoint`]; 66 MB of host memory each).
 pub const CKPT_SLOTS: usize = 24;
+/// Upper bound for the active checkpoint tables in a loaded worker. Does
+/// not include the shelf or transient copies during a park.
+pub fn checkpoint_capacity(seqs: usize) -> u64 {
+    let attn = (0..N_LAYER).filter(|&i| is_attn(i)).count();
+    let states = (N_LAYER - attn) as u64 * GdnState::BYTES.next_multiple_of(256);
+    let slot = states + WIN_BYTES + 8192 * 4 + (attn + 1) as u64 * 8 * 128 * 2;
+    seqs as u64 * CKPT_SLOTS as u64 * slot
+}
+
 /// Host memory left free by checkpoints, parked sequences and the host blocks of a tiered cache.
-pub(super) const HOST_KEEP: u64 = 4 << 30;
+pub const HOST_KEEP: u64 = 4 << 30;
 
 /// One checkpoint: the copies of [`Decoder::ckpt_parts`] and the bookkeeping that goes with them.
 pub(super) struct Slot {
@@ -73,7 +83,9 @@ impl Parked {
 impl<'g> Decoder<'g> {
     /// All checkpoint buffers on this decoder have the same size, including parked ones.
     pub(crate) fn checkpoint_bytes(&self) -> u64 {
-        self.ckpt_parts().iter().map(|p| p.2).sum()
+        let bytes = self.ckpt_parts().iter().map(|p| p.2).sum::<u64>();
+        debug_assert_eq!(bytes * CKPT_SLOTS as u64, checkpoint_capacity(1));
+        bytes
     }
 
     /// Apply a committed parking plan. The other checkpoints remain resumable.
@@ -284,8 +296,36 @@ impl<'g> Decoder<'g> {
         Ok(())
     }
 
+    /// Optional timestamps for the copy commands themselves. Never change
+    /// queue ordering or submit anything after a failed recording.
+    pub(super) fn copy_span(
+        gpu: &Gpu,
+        us: Option<&mut f64>,
+        record: impl FnOnce(&mut gpu::Recorder<'_>),
+    ) -> Result<()> {
+        let Some(us) = us else {
+            return gpu.once(record);
+        };
+        let mut r = gpu.record_span()?;
+        record(&mut r);
+        let commands = r.finish()?;
+        if let Some(t) = gpu.run(&commands)? {
+            *us += t.total_us;
+        }
+        Ok(())
+    }
+
     pub(super) fn restore_slot(gpu: &Gpu, parts: &[(&Buffer, u64, u64)], s: &Slot) -> Result<()> {
-        gpu.once(|r| {
+        Self::restore_slot_span(gpu, parts, s, None)
+    }
+
+    pub(super) fn restore_slot_span(
+        gpu: &Gpu,
+        parts: &[(&Buffer, u64, u64)],
+        s: &Slot,
+        us: Option<&mut f64>,
+    ) -> Result<()> {
+        Self::copy_span(gpu, us, |r| {
             let mut o = 0;
             for (b, off, n) in parts {
                 r.copy(&s.buf, o, b, *off, *n);

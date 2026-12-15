@@ -21,10 +21,11 @@ pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The model's first shard as every runner and the server find it ([`gguf::locate`]); without one,
-/// the first place it is looked for.
+/// Use the server's discovery rules for the hashes. Remote runs can have no local model.
 pub fn default_model() -> PathBuf {
-    gguf::locate::model().unwrap_or_else(|| gguf::locate::model_candidates().swap_remove(0))
+    model::default_model()
+        .unwrap_or_else(|e| panic!("cannot identify benchmark weights: {e}"))
+        .unwrap_or_else(|| gguf::locate::model_candidates().swap_remove(0))
 }
 
 /// `date +%Y%m%d-%H%M%S`, for result file names.

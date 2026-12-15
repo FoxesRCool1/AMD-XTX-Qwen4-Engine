@@ -9,14 +9,23 @@ impl<'g> Decoder<'g> {
     /// and copy its host history. The state comes from the checkpoint at `len`,
     /// with no checkpoints of its own, as after [`Decoder::unpark`] + [`Decoder::restore`].
     pub fn seq_fork(&mut self, from: usize, len: u32) -> Result<()> {
+        self.seq_fork_span(from, len, None)
+    }
+
+    pub(crate) fn seq_fork_span(
+        &mut self,
+        from: usize,
+        len: u32,
+        us: Option<&mut f64>,
+    ) -> Result<()> {
         assert!(len > 0 && from != self.seat);
         let mut src = self.seats[from].take().expect("a resident sequence");
-        let r = self.fork_from(&mut src, len);
+        let r = self.fork_from(&mut src, len, us);
         self.seats[from] = Some(src);
         r
     }
 
-    fn fork_from(&mut self, src: &mut Seat<'g>, len: u32) -> Result<()> {
+    fn fork_from(&mut self, src: &mut Seat<'g>, len: u32, mut us: Option<&mut f64>) -> Result<()> {
         let c = self.cache_layout();
         let cell = AttnCache::cell_bytes(self.kv_q8);
         let (cells, pooled) = (u64::from(len) * cell, u64::from(len).div_ceil(4) * 256);
@@ -38,7 +47,7 @@ impl<'g> Decoder<'g> {
             }
         }
         let r = r.and_then(|_| {
-            self.gpu.once(|r| {
+            Self::copy_span(self.gpu, us.as_deref_mut(), |r| {
                 for (i, (dst, from)) in self.caches.iter().zip(&src.caches).enumerate() {
                     if via_host {
                         r.copy(&src.hosts[i], c.hk(), &self.hosts[i], c.hk(), cells);
@@ -66,7 +75,7 @@ impl<'g> Decoder<'g> {
         self.step_first = None;
         self.h_src = HSrc::Lost;
         r?;
-        Self::restore_slot(self.gpu, &self.ckpt_parts(), s)?;
+        Self::restore_slot_span(self.gpu, &self.ckpt_parts(), s, us)?;
         self.h_src = s.h_src;
         self.mtp_pos = s.mtp_pos;
         Ok(())

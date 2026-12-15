@@ -7,6 +7,9 @@ use super::*;
 pub struct Stats {
     /// Speculation rounds (draft + window) and plain steps of the generation phase.
     pub rounds: usize,
+    pub pair_rounds: usize,
+    pub prefill_wait_s: f64,
+    pub swarm: Option<swarm::Decision>,
     pub plain_steps: usize,
     /// Drafts offered to the trunk and drafts it confirmed.
     pub drafted: usize,

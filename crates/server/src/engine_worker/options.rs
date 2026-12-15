@@ -5,6 +5,7 @@ use engine::spec;
 use std::time::Duration;
 
 pub struct Options {
+    pub(crate) snapshot: Option<super::snapshot::Snapshot>,
     pub chunk: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// Cells of a sequence: up to 131072 on the card or 262144 (tiered K/V cache) — with several resident
     /// sequences what each of them has (`engine::decode::seq_room`).
@@ -52,6 +53,7 @@ impl Options {
     /// margin gate 0.5 / 1, shortlist 40,960.
     pub fn serving() -> Options {
         Options {
+            snapshot: None,
             chunk: Default::default(),
             ctx: 131072,
             hot: engine::attn::kv_hot(131072, true),

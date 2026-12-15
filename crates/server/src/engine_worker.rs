@@ -22,6 +22,8 @@ mod held;
 mod jobs;
 mod request;
 mod run;
+pub(crate) mod snapshot;
+mod uma;
 
 fn failure(e: gpu::Error) -> Failure {
     match e {
@@ -145,6 +147,7 @@ fn serve(
 ) -> Result<(), Failure> {
     let t_load = Instant::now();
     let g = Gpu::new().map_err(failure)?;
+    uma::check(&g, w, opt, special)?;
     let (dw, _) = engine::weights::load_experts(&g, &w.model, opt.reserve, opt.host_expert_layers)
         .map_err(failure)?;
     let mut dec = match Decoder::with_seqs(
@@ -176,8 +179,9 @@ fn serve(
             .set_shortlist(&ids, spec::SHORTLIST_RING)
             .map_err(failure);
     }
-    let _chunk = result.is_ok().then(|| dec.select_server_chunk());
-    if result.is_ok() {
+    let bulk = result.is_ok() && !gpu::window_prefill();
+    let _chunk = bulk.then(|| dec.select_server_chunk());
+    if bulk {
         result = dec.prefill_alloc().map_err(failure);
     }
     // the tower's scratch is the prefill scratch: after it exists
@@ -198,7 +202,11 @@ fn serve(
     // costs 0.4–1.0 ms per token (TODO L7). On its own thread: a cold table is 11.5 GB of reads.
     let mut pin = None;
     if result.is_ok() {
-        opt.chunk.store(engine::decode::pf_max(), Ordering::Relaxed);
+        if bulk {
+            opt.chunk.store(engine::decode::pf_max(), Ordering::Relaxed);
+        }
+        #[cfg(feature = "transfer-profile")]
+        g.report_transfers("load");
         loaded.store(true, Ordering::Release);
         eprintln!("engine: model loaded in {load_s:.2} s");
         if !waited {

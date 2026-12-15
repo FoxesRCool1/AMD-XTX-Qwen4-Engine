@@ -1,0 +1,146 @@
+//! Only a correction addressed to the exact active workflow may advance
+//! the parent head while its writer is busy. The same SQL compare-and-swap
+//! publishes the correction and the join, so only one of them can win.
+use super::*;
+use rusqlite::{Transaction, TransactionBehavior};
+
+impl Store {
+    pub fn save(&mut self, s: &State, kind: &str, data: Value, stable: bool) -> Result<()> {
+        ensure!(self._lock.is_some(), "read-only session");
+        let tx = self.db.unchecked_transaction()?;
+        self.head = self.append(tx, s, kind, data, stable)?;
+        Ok(())
+    }
+
+    fn append(
+        &self,
+        tx: Transaction<'_>,
+        s: &State,
+        kind: &str,
+        mut data: Value,
+        stable: bool,
+    ) -> Result<i64> {
+        if stable {
+            s.validate_commit()?;
+        }
+        let state = self.obj.put(serde_json::to_vec(s)?)?;
+        File::open(&self.obj.0)?.sync_all()?;
+        data["schema_version"] = json!(3);
+        data["recipe"] = json!(hash(context::system(s)));
+        data["snapshot_id"] = json!(fingerprint(&s.tree));
+        data["turn_id"] = json!(s.turn);
+        data["session_id"] = json!(self.id);
+        tx.execute("insert into events(branch,parent,kind,data,state,stable,created) values(?,?,?,?,?,?,?)",params![self.branch,self.head,kind,data.to_string(),state,stable,stamp() as i64])?;
+        let next = tx.last_insert_rowid();
+        // Publish only over the head we loaded. If another writer advanced
+        // it, the new event and report roll back together.
+        let moved = tx.execute(
+            "insert into heads values(?,?) on conflict(branch) do update
+             set head=excluded.head where heads.head=?",
+            params![self.branch, next, self.head],
+        )?;
+        ensure!(moved == 1, "stale session, reload the branch");
+        let mut report = s.status(&self.branch);
+        if kind == "workflow" {
+            report["workflow"] = json!(next);
+        } else if matches!(kind, "check_start" | "check_end")
+            && let Some(id) = self.workflow
+        {
+            report["workflow"] = json!(id);
+        }
+        if !stable {
+            report["last_completed"] = json!(Self::settled_id(&tx, self.head)?);
+        }
+        tx.execute(
+            "insert or replace into reports values(?,?,?)",
+            params![self.branch, next, report.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(next)
+    }
+
+    pub fn cancel(&self) -> Result<Value> {
+        fs::write(&self.cancel, "cancel")?;
+        Ok(json!({"requested":true}))
+    }
+
+    // A chat can own the session writer long after an interrupted workflow.
+    // Only the live coordinator holds this shorter lease.
+    pub(crate) fn workflow_lease(&self) -> Result<File> {
+        let file = File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(self.obj.0.parent().unwrap().join("workflow.lock"))?;
+        file.try_lock().context("workflow busy")?;
+        Ok(file)
+    }
+
+    pub fn correct(&mut self, arg: &str) -> Result<Value> {
+        let (id, text) = arg.split_once(' ').context("correct WORKFLOW TEXT")?;
+        let id = id.parse::<i64>()?;
+        let text = text.trim();
+        ensure!(!text.is_empty() && text.len() <= 8192, "invalid correction");
+        let writer = File::open(self.obj.0.parent().unwrap().join("workflow.lock"))
+            .context("no running workflow")?;
+        ensure!(
+            matches!(writer.try_lock(), Err(fs::TryLockError::WouldBlock)),
+            "no running workflow"
+        );
+        // Serialize with the final check and read the newest head, including
+        // a possible in-flight check_start. Discard its provisional evidence.
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        self.head = tx.query_row(
+            "select h.head from heads h join reports r on r.branch=h.branch and r.head=h.head
+             join active a on a.branch=h.branch where h.branch=? and json_extract(r.summary,'$.workflow')=?",
+            params![self.branch, id], |r| r.get(0)
+        ).optional()?.context("stale workflow")?;
+        let mut original = self.load(id, true)?;
+        if !original.pins.iter().any(|p| p == text) {
+            let next = tx.query_row("select max(seq)+1 from events", [], |r| r.get(0))?;
+            original.pins.push(text.to_owned());
+            original.pin_sources.insert(text.to_owned(), next);
+        }
+        self.head = self.append(
+            tx,
+            &original,
+            "correction",
+            json!({"workflow":id, "value":text}),
+            true,
+        )?;
+        Ok(json!({"corrected":id,"pins":original.pins,"status":original.status(&self.branch)}))
+    }
+
+    pub(crate) fn watch_workflow(&self) -> Result<impl Future<Output = Result<Value>> + use<>> {
+        let db = Connection::open(self.db.path().context("missing path")?)?;
+        let branch = self.branch.clone();
+        let id = self.head;
+        let cancel = self.cancel.clone();
+        Ok(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                ensure!(!cancel.exists(), "cancelled");
+                let active: Option<i64> = db.query_row(
+                    "select json_extract(summary,'$.workflow') from reports where branch=?",
+                    [&branch],
+                    |r| r.get(0),
+                )?;
+                ensure!(active == Some(id), "workflow superseded");
+            }
+        })
+    }
+}
+
+impl Store {
+    // Capture P's first completion after the other roles, before a tool
+    // follow-up can replace a full replay with a cheap live hit in /context.
+    pub(crate) fn parent_return(&self, after: i64) -> Result<Value> {
+        let data: String = self.db.query_row(
+            "select data from events where branch=? and seq>? and kind='reply' order by seq limit 1",
+            params![self.branch,after], |r| r.get(0))?;
+        let reply: Value = serde_json::from_str(&data)?;
+        let mut state = State::default();
+        context::observe(&mut state, &reply["usage"], &reply["timings"]);
+        Ok(state.context["cache"].take())
+    }
+}

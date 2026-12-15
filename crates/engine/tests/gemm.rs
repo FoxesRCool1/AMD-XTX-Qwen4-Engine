@@ -333,3 +333,104 @@ fn gemm_vs_reference() {
     }
     gm.destroy(&g);
 }
+
+#[test]
+#[ignore = "needs the GPU, also run with AMD_ENGINE_NO_WMMA=1"]
+fn tile_edges() {
+    let g = Gpu::new().unwrap();
+    if gpu::window_prefill() {
+        assert!(g.kernel("test", gpu::kernels::GEMM_F16, 32, &[]).is_err());
+    }
+    let gm = Gemm::new(&g, false).unwrap();
+    let mut st = Staging::new(&g, 1 << 20).unwrap();
+    let k = 64usize;
+    for (m, n) in [
+        (1, 1),
+        (3, 5),
+        (4, 3),
+        (5, 4),
+        (63, 65),
+        (64, 63),
+        (65, 64),
+        (127, 129),
+        (129, 127),
+        (260, 513),
+        (65, 1025),
+        (5, 2047),
+    ] {
+        let mp = pad(m) as usize;
+        let np = pad(n) as usize;
+        let stride = mp + if gpu::window_prefill() { 7 } else { 8 };
+        let plane = np * stride + if gpu::window_prefill() { 5 } else { 8 };
+        let a: Vec<_> = (0..m as usize * k)
+            .map(|i| f32_to_f16(((i * 19 + i / k) % 15) as f32 - 7.))
+            .collect();
+        let b: Vec<_> = (0..n as usize * k)
+            .map(|i| f32_to_f16(((i * 31 + i / k) % 17) as f32 - 8.))
+            .collect();
+        let ab = g.buffer(Heap::Device, w_bytes(m, k as u32)).unwrap();
+        let bb = g.buffer(Heap::Device, x_bytes(n, k as u32)).unwrap();
+        let cb = g.buffer(Heap::Device, 8 * plane as u64).unwrap();
+        st.upload(&g, &ab, 0, as_bytes(&tiles(&a, k))).unwrap();
+        st.upload(&g, &bb, 0, as_bytes(&tiles(&b, k))).unwrap();
+        st.flush(&g).unwrap();
+        g.once(|r| {
+            r.fill(&cb, 0, cb.size, 0xdeadbeef);
+            r.barrier();
+            gm.record_mul_seg(
+                r,
+                ab.addr,
+                m,
+                k as u32,
+                bb.addr,
+                0,
+                n,
+                cb.addr,
+                stride as u32,
+                2,
+                plane as u32,
+            );
+            r.barrier();
+        })
+        .unwrap();
+        let bits = download::<u32>(&g, &cb, 2 * plane);
+        for z in 0..2 {
+            for o in 0..plane {
+                let (i, j) = (o % stride, o / stride);
+                let got = bits[z * plane + o];
+                if j >= np || i >= mp {
+                    assert_eq!(got, 0xdeadbeef);
+                    continue;
+                }
+                let got = f32::from_bits(got);
+                if i >= m as usize || j >= n as usize {
+                    assert_eq!(got, 0.);
+                    continue;
+                }
+                let mut expected = 0.;
+                let mut scale = 0.;
+                for q in z * 32..z * 32 + 32 {
+                    let x = quant::f16_to_f32(a[i * k + q]);
+                    let y = quant::f16_to_f32(b[j * k + q]);
+                    expected += x * y;
+                    scale += (x * y).abs();
+                }
+                if gpu::window_prefill() {
+                    // Scalar FMAs on small integers are exact.
+                    assert_eq!(got, expected);
+                } else {
+                    // Same WMMA operand-relative bound as gemm_vs_reference.
+                    assert!(
+                        (got - expected).abs() / scale < 6e-6,
+                        "m={m} n={n} i={i} j={j} z={z} got={got} expected={expected}"
+                    );
+                }
+            }
+        }
+        g.free(cb);
+        g.free(bb);
+        g.free(ab);
+    }
+    gm.destroy(&g);
+    st.destroy(&g);
+}

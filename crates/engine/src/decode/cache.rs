@@ -19,6 +19,8 @@ pub struct HostCacheMemory {
     pub budget_bytes: Option<u64>,
     pub total_bytes: u64,
     pub peak_bytes: u64,
+    /// High-water mark during the latest park, including the end checkpoint.
+    pub park_peak_bytes: u64,
     pub resident_kv_bytes: u64,
     /// Unused full history planes and at most one returned packed payload.
     pub spare_kv_bytes: u64,
@@ -91,6 +93,11 @@ impl Decoder<'_> {
         }
     }
 
+    pub(crate) fn start_park_measurement(&mut self) -> (u64, u64) {
+        self.host_cache.park_peak_bytes = self.host_cache.total_bytes;
+        (self.host_cache.total_bytes, self.park_keep)
+    }
+
     pub(crate) fn cache_refusals(&self) -> u64 {
         self.host_cache.refusals
     }
@@ -148,6 +155,10 @@ impl Decoder<'_> {
             .buffer(Heap::Host, size)
             .map_err(|e| e.host_cache_allocation(size))?;
         self.host_cache.total_bytes += b.size;
+        self.host_cache.park_peak_bytes = self
+            .host_cache
+            .park_peak_bytes
+            .max(self.host_cache.total_bytes);
         self.host_cache.peak_bytes = self.host_cache.peak_bytes.max(self.host_cache.total_bytes);
         Ok(b)
     }
@@ -174,5 +185,7 @@ mod tests {
         assert!(h.check(one).is_err());
         assert_eq!(h.refusals, 1);
         h.check(8 * gib - 2 * one).unwrap();
+        h.check(8 * gib - 2 * one - 1).unwrap();
+        assert!(h.check(8 * gib - 2 * one + 1).is_err());
     }
 }
