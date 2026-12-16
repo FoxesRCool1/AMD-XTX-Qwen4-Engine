@@ -6,11 +6,12 @@
 </h1>
 
 <p align="center">
-  <strong>Run Qwen4-35B-A3B locally on a single AMD Radeon RX 7900 XTX.</strong>
+  <strong>Run Qwen4-35B-A3B locally on AMD Radeon GPUs.</strong>
 </p>
 
 <p align="center">
-  Up to 262,144 tokens of context on 24 GB of VRAM.<br>
+  Up to 262,144 tokens of context on a single RX 7900 XTX (24 GB).<br>
+  Support for other Radeon GPUs is experimental. See <a href="research/2026-12-12-prefill-r9700.md">R9700 results</a> and <a href="docs/setup.md#smaller-rdna3-cards">RDNA 3 setup</a>.<br>
   Built in Rust with Vulkan on Linux. Supports OpenAI and Anthropic chat APIs.
 </p>
 
