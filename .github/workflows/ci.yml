@@ -23,16 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      # The distribution's glslang 15.1 does not know GL_EXT_integer_dot_product (one kernel uses it):
-      # the release the kernels are developed with, from Khronos.
-      - name: glslang 16.6.0
-        run: |
-          mkdir -p "$HOME/glslang"
-          curl -sSfL https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz \
-            -o glslang.tar.gz
-          echo "2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce  glslang.tar.gz" | sha256sum --check
-          tar -xzf glslang.tar.gz -C "$HOME/glslang"
-          dirname "$(find "$HOME/glslang" -name glslangValidator -path '*bin*' | head -1)" >> "$GITHUB_PATH"
+      - run: bash tools/ci/glslang.sh
       - run: glslangValidator --version | head -1
       - name: toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
@@ -51,10 +42,60 @@ jobs:
         run: |
           cargo test --release --locked -p engine --example q91b
           python3 -m unittest discover -s tools/tune
+          python3 -B -m unittest discover -s tools/ci
       - name: tests
         run: cargo test --workspace --release --locked
       - name: Multi-agent release checks (model-free)
         run: python3 -m unittest discover -s tools/multiagent
+
+  rdna:
+    name: SPIR-V and offline RADV pipelines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TOOLS: ${{ github.workspace }}/.rdna-tools
+      REPORT: ${{ github.workspace }}/rdna-report
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash tools/ci/glslang.sh
+      - name: Install build and Vulkan loader dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bison flex ninja-build pkg-config python3-venv \
+            libelf-dev libexpat1-dev libudev-dev libvulkan1 libzstd-dev zlib1g-dev
+          python3 -m venv "$RUNNER_TEMP/build-env"
+          "$RUNNER_TEMP/build-env/bin/pip" install meson==1.9.1 Mako==1.3.10 packaging==25.0 PyYAML==6.0.3
+          echo "$RUNNER_TEMP/build-env/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v5
+        id: compilers
+        with:
+          path: .rdna-tools
+          key: rdna-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('tools/ci/build-rdna.sh', 'tools/ci/glslang.sh') }}
+      - name: Build pinned SPIRV-Tools, libdrm and Mesa
+        if: steps.compilers.outputs.cache-hit != 'true'
+        run: bash tools/ci/build-rdna.sh "$TOOLS"
+      - name: Validate every compute shader
+        run: |
+          glslangValidator --version
+          "$TOOLS/amdgpu_list_devices"
+          python3 -B tools/ci/rdna.py --tools "$TOOLS" --out "$REPORT"
+      - name: Build pipeline compiler
+        run: cargo build --locked --release -p gpu --example shaderstats
+      - name: Compile Navi 31 and Navi 33 pipelines
+        run: |
+          for chip in navi31 navi33; do
+            python3 -B tools/ci/rdna.py --tools "$TOOLS" --out "$REPORT" --chip "$chip"
+          done
+      - name: Compile GFX1201 pipelines (experimental)
+        continue-on-error: true
+        run: python3 -B tools/ci/rdna.py --tools "$TOOLS" --out "$REPORT" --chip gfx1201
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: radv-compiler-statistics
+          path: rdna-report/*.tsv
+          retention-days: 14
+          if-no-files-found: warn
 
   style:
     name: format, file length

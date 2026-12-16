@@ -187,13 +187,15 @@ def variants():
     return cases
 
 
-def screen(bindir, output, family="navi31"):
+def screen(bindir, output, family="navi31", *, shim=None):
     env = dict(
         os.environ,
         RADV_FORCE_FAMILY=family,
         AMD_ENGINE_DEVICE="0",
         RADV_DEBUG="shaderstats,nocache",
     )
+    if shim is not None:
+        env.update(shim)
     cases = variants()
     with output.open("w") as f:
         print(
@@ -207,9 +209,14 @@ def screen(bindir, output, family="navi31"):
                 str(w),
                 *map(str, spec),
             ]
-            text = subprocess.check_output(
-                cmd, stderr=subprocess.STDOUT, env=env, text=True, timeout=30
-            )
+            try:
+                text = subprocess.check_output(
+                    cmd, stderr=subprocess.STDOUT, env=env, text=True, timeout=30
+                )
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError(f"{family} {k} wave{w} {spec}: {exc.output}") from exc
+            if shim is not None and f"(RADV {family.upper()})" not in text:
+                raise RuntimeError(f"expected {family} for {k}, got {text}")
             stats = dict(re.findall(r"^([A-Za-z0-9 ]+):\s*(\d+)", text, re.MULTILINE))
             vg, sv, ss, sc, lds = [
                 int(stats[key])

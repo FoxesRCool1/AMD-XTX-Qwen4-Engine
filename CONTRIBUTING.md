@@ -35,6 +35,9 @@ Report the first failing check and the environment above. Stop after a GPU reset
 
 ## Changes
 
+- [Offline Radeon checks](tools/ci/README.md) validate SPIR-V and compile the tuning grid
+  on simulated Navi 31 and Navi 33 profiles. CI also reports experimental GFX1201 results.
+
 - `./check.sh` must pass: file length (`tools/lint-lines.sh`), `cargo fmt`, clippy without warnings,
   and the tests that need no GPU.
   During edits, `./check.sh --quick` keeps the style and Clippy checks and filters out 11 slow
