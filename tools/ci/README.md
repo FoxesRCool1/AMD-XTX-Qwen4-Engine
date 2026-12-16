@@ -25,7 +25,12 @@ for those checks.
 
 ## Reproduce the workflow
 
-Use an x86-64 Linux guest without `/dev/dri`. The loader can open a real
+CI runs each chip check in a transient service with `PrivateDevices=yes`.
+The compiler runs under the runner's user ID. This keeps virtual display
+devices out of the compiler even when the host exposes `/dev/dri`.
+Locally, the wrapper needs a user systemd instance. In an x86-64 Linux
+guest without `/dev/dri`, you can replace `bash tools/ci/screen.sh` with
+`python3 -B tools/ci/rdna.py` in the loop. The loader can open a real
 GPU if preloading fails. [Mesa 26 removed the null-device switch](https://docs.mesa3d.org/relnotes/26.0.0.html)
 that older scripts select with `RADV_FORCE_FAMILY`. This job also checks
 the actual device name on each compiler invocation.
@@ -43,6 +48,6 @@ python3 -B -m unittest discover -s tools/ci
 python3 -B tools/ci/rdna.py --tools target/rdna-tools --out target/rdna-report
 cargo build --release --locked -p gpu --example shaderstats
 for chip in navi31 navi33 gfx1201; do
-    python3 -B tools/ci/rdna.py --tools target/rdna-tools --out target/rdna-report --chip "$chip"
+    bash tools/ci/screen.sh --tools target/rdna-tools --out target/rdna-report --chip "$chip"
 done
 ```

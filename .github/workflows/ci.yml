@@ -84,11 +84,11 @@ jobs:
       - name: Compile Navi 31 and Navi 33 pipelines
         run: |
           for chip in navi31 navi33; do
-            python3 -B tools/ci/rdna.py --tools "$TOOLS" --out "$REPORT" --chip "$chip"
+            bash tools/ci/screen.sh --tools "$TOOLS" --out "$REPORT" --chip "$chip"
           done
       - name: Compile GFX1201 pipelines (experimental)
         continue-on-error: true
-        run: python3 -B tools/ci/rdna.py --tools "$TOOLS" --out "$REPORT" --chip gfx1201
+        run: bash tools/ci/screen.sh --tools "$TOOLS" --out "$REPORT" --chip gfx1201
       - uses: actions/upload-artifact@v7
         if: always()
         with:
