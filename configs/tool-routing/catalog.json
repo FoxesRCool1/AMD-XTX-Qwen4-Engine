@@ -1,0 +1,3173 @@
+{
+ "version": 1,
+ "servers": [
+  {
+   "name": "tickets",
+   "tools": [
+    {
+     "name": "find_tickets",
+     "description": "Search issues in the tracker by text and status.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string",
+        "enum": [
+         "open",
+         "closed",
+         "all"
+        ]
+       },
+       "limit": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "issue",
+      "bug",
+      "report",
+      "Fehlerbericht",
+      "Vorgang"
+     ],
+     "intents": [
+      "Welche offenen Tickets gibt es zum Login?",
+      "Find open issues about the login"
+     ],
+     "group": "tickets",
+     "idempotent": true
+    },
+    {
+     "name": "get_ticket",
+     "description": "Read one issue with description, comments and assignee.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "id"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "issue",
+      "details",
+      "Vorgang"
+     ],
+     "intents": [
+      "Was steht in Ticket 4711?",
+      "Show me issue 4711"
+     ],
+     "group": "tickets",
+     "idempotent": true
+    },
+    {
+     "name": "create_ticket",
+     "description": "Open a new issue in the tracker.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string"
+       },
+       "body": {
+        "type": "string"
+       },
+       "labels": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "title",
+       "body"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "file",
+      "report",
+      "anlegen",
+      "melden"
+     ],
+     "intents": [
+      "Leg ein Ticket für den Absturz an",
+      "File an issue for this crash"
+     ],
+     "group": "tickets",
+     "idempotent": false
+    },
+    {
+     "name": "close_ticket",
+     "description": "Close an issue with a reason.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer"
+       },
+       "reason": {
+        "type": "string",
+        "enum": [
+         "done",
+         "duplicate",
+         "wontfix"
+        ]
+       }
+      },
+      "required": [
+       "id"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "resolve",
+      "schließen",
+      "erledigt"
+     ],
+     "intents": [
+      "Schließe Ticket 12 als Duplikat",
+      "Close issue 12 as a duplicate"
+     ],
+     "group": "tickets",
+     "idempotent": false
+    },
+    {
+     "name": "assign_ticket",
+     "description": "Set the person responsible for an issue.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer"
+       },
+       "user": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "user"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "owner",
+      "zuweisen",
+      "verantwortlich"
+     ],
+     "intents": [
+      "Weise Ticket 9 der Frontend-Kollegin zu",
+      "Assign issue 9 to the frontend lead"
+     ],
+     "group": "tickets",
+     "idempotent": false
+    },
+    {
+     "name": "comment_ticket",
+     "description": "Add a comment to an issue.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer"
+       },
+       "body": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "body"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "reply",
+      "note",
+      "kommentieren"
+     ],
+     "intents": [
+      "Schreib einen Kommentar in Ticket 30",
+      "Add a comment to issue 30"
+     ],
+     "group": "tickets",
+     "idempotent": false
+    },
+    {
+     "name": "ticket_history",
+     "description": "List every status change of an issue with time and author.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "id"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "changelog",
+      "Verlauf"
+     ],
+     "intents": [
+      "Wer hat Ticket 5 wieder geöffnet?",
+      "Who reopened issue 5?"
+     ],
+     "group": "tickets",
+     "idempotent": true
+    }
+   ],
+   "results": {
+    "get_ticket": [
+     {
+      "args": {
+       "id": 381
+      },
+      "text": "#381 open, reported by Mara\nround_half_up in calc.py rounds 2.5 down to 2.\nExpected: halves are rounded away from zero, so 2.5 gives 3, 3.5 gives 4 and -2.5 gives -3. All other values keep rounding to the nearest integer.\nComment (Jonas): please do not change the function name."
+     }
+    ],
+    "find_tickets": [
+     {
+      "args": {},
+      "text": "#381 open: round_half_up rounds 2.5 to 2\n#402 closed: typo in README"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pulls",
+   "tools": [
+    {
+     "name": "list_pulls",
+     "description": "List pull requests.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "state": {
+        "type": "string",
+        "enum": [
+         "open",
+         "merged",
+         "closed"
+        ]
+       },
+       "author": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "merge",
+      "request",
+      "PR"
+     ],
+     "intents": [
+      "Welche Pull Requests sind offen?",
+      "Which pull requests are open?"
+     ],
+     "group": "pulls",
+     "idempotent": true
+    },
+    {
+     "name": "get_pull_diff",
+     "description": "Read the changed lines of a pull request.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "number": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "number"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "PR",
+      "patch",
+      "Änderungen"
+     ],
+     "intents": [
+      "Was ändert PR 88?",
+      "What does PR 88 change?"
+     ],
+     "group": "pulls",
+     "idempotent": true
+    },
+    {
+     "name": "pull_checks",
+     "description": "Show the CI results attached to a pull request.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "number": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "number"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "PR",
+      "status",
+      "pipeline"
+     ],
+     "intents": [
+      "Sind die Checks von PR 88 grün?",
+      "Did the checks on PR 88 pass?"
+     ],
+     "group": "pulls",
+     "idempotent": true
+    },
+    {
+     "name": "review_comments",
+     "description": "Read reviewer remarks on a pull request.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "number": {
+        "type": "integer"
+       },
+       "unresolved_only": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "number"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "feedback",
+      "Review",
+      "Anmerkungen"
+     ],
+     "intents": [
+      "Welche Review-Anmerkungen sind in PR 88 noch offen?",
+      "Which review remarks on PR 88 are unresolved?"
+     ],
+     "group": "pulls",
+     "idempotent": true
+    },
+    {
+     "name": "merge_pull",
+     "description": "Merge a pull request into its target branch.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "number": {
+        "type": "integer"
+       },
+       "method": {
+        "type": "string",
+        "enum": [
+         "merge",
+         "squash",
+         "rebase"
+        ]
+       }
+      },
+      "required": [
+       "number"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "zusammenführen"
+     ],
+     "intents": [
+      "Merge PR 88 per Squash",
+      "Squash and merge PR 88"
+     ],
+     "group": "pulls",
+     "idempotent": false
+    },
+    {
+     "name": "request_review",
+     "description": "Ask a person to review a pull request.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "number": {
+        "type": "integer"
+       },
+       "user": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "number",
+       "user"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "reviewer",
+      "anfragen"
+     ],
+     "intents": [
+      "Bitte das Backend-Team um ein Review von PR 88",
+      "Ask the backend team to review PR 88"
+     ],
+     "group": "pulls",
+     "idempotent": false
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "ci",
+   "tools": [
+    {
+     "name": "list_builds",
+     "description": "List recent CI pipeline runs with their result.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "branch": {
+        "type": "string"
+       },
+       "limit": {
+        "type": "integer"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "pipeline",
+      "job",
+      "Durchlauf"
+     ],
+     "intents": [
+      "Wie liefen die letzten Builds auf main?",
+      "How did the last builds on main go?"
+     ],
+     "group": "ci",
+     "idempotent": true
+    },
+    {
+     "name": "build_log",
+     "description": "Read the log output of one CI run.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "build": {
+        "type": "integer"
+       },
+       "tail": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "build"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "pipeline",
+      "output",
+      "Protokoll"
+     ],
+     "intents": [
+      "Zeig mir das Log von Build 1203",
+      "Show the log of build 1203"
+     ],
+     "group": "ci",
+     "idempotent": true
+    },
+    {
+     "name": "retry_build",
+     "description": "Start a failed CI run again.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "build": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "build"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute",
+      "network"
+     ],
+     "synonyms": [
+      "rerun",
+      "restart",
+      "pipeline",
+      "neu",
+      "starten"
+     ],
+     "intents": [
+      "Starte Build 1203 neu",
+      "Retry build 1203"
+     ],
+     "group": "ci",
+     "idempotent": false
+    },
+    {
+     "name": "cancel_build",
+     "description": "Stop a running CI job.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "build": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "build"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute",
+      "network"
+     ],
+     "synonyms": [
+      "abort",
+      "pipeline",
+      "abbrechen"
+     ],
+     "intents": [
+      "Brich den laufenden Build 1204 ab",
+      "Cancel the running build 1204"
+     ],
+     "group": "ci",
+     "idempotent": false
+    },
+    {
+     "name": "flaky_tests",
+     "description": "List tests that fail and pass without a code change.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "unstable",
+      "instabil",
+      "wackelig"
+     ],
+     "intents": [
+      "Welche Tests sind in letzter Zeit instabil?",
+      "Which tests have been flaky lately?"
+     ],
+     "group": "ci",
+     "idempotent": true
+    },
+    {
+     "name": "coverage_report",
+     "description": "Show line coverage by file from a CI run.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "build": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "Testabdeckung"
+     ],
+     "intents": [
+      "Wie hoch ist die Testabdeckung von src/auth?",
+      "What is the test coverage of src/auth?"
+     ],
+     "group": "ci",
+     "idempotent": true
+    }
+   ],
+   "results": {
+    "list_builds": [
+     {
+      "args": {},
+      "text": "5520 main failed 09:14\n5519 main passed 08:02\n5518 release passed 07:40"
+     }
+    ],
+    "build_log": [
+     {
+      "args": {
+       "build": 5512
+      },
+      "text": "FAIL test_slug (test_text.Slug)\nAssertionError: 'hello--world' != 'hello-world'\nslug('Hello  World') must collapse repeated spaces into one dash\nRan 4 tests, 1 failed"
+     },
+     {
+      "args": {
+       "build": 5520
+      },
+      "text": "step 7/9: docker push\nerror: registry answered 507, storage quota of project atlas exceeded\npipeline aborted"
+     }
+    ]
+   }
+  },
+  {
+   "name": "database",
+   "tools": [
+    {
+     "name": "list_tables",
+     "description": "List the tables of the connected database.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "schema": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "schema",
+      "Tabellen"
+     ],
+     "intents": [
+      "Welche Tabellen hat die Datenbank?",
+      "Which tables does the database have?"
+     ],
+     "group": "database",
+     "idempotent": true
+    },
+    {
+     "name": "describe_table",
+     "description": "Show columns, types and indexes of a table.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "table": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "table"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "schema",
+      "Spalten"
+     ],
+     "intents": [
+      "Welche Spalten hat die Tabelle orders?",
+      "Which columns does the orders table have?"
+     ],
+     "group": "database",
+     "idempotent": true
+    },
+    {
+     "name": "run_query",
+     "description": "Run a read-only SQL query and return the rows.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "sql": {
+        "type": "string"
+       },
+       "limit": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "sql"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "select",
+      "Abfrage"
+     ],
+     "intents": [
+      "Wie viele Bestellungen gab es gestern?",
+      "Count yesterday's orders with SQL"
+     ],
+     "group": "database",
+     "idempotent": true
+    },
+    {
+     "name": "explain_query",
+     "description": "Show the execution plan of a SQL statement without running it.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "sql": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "sql"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "performance",
+      "Ausführungsplan"
+     ],
+     "intents": [
+      "Warum ist diese Abfrage so langsam?",
+      "Why is this query slow?"
+     ],
+     "group": "database",
+     "idempotent": true
+    },
+    {
+     "name": "apply_migration",
+     "description": "Apply a schema migration to the database.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "file": {
+        "type": "string"
+       },
+       "dry_run": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "file"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write"
+     ],
+     "synonyms": [
+      "Schemaänderung"
+     ],
+     "intents": [
+      "Spiel die Migration 0042 ein",
+      "Apply migration 0042"
+     ],
+     "group": "database",
+     "idempotent": false
+    },
+    {
+     "name": "list_migrations",
+     "description": "Show which schema migrations are applied and which are pending.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "Schemaänderung",
+      "offen"
+     ],
+     "intents": [
+      "Welche Migrationen fehlen noch?",
+      "Which migrations are still pending?"
+     ],
+     "group": "database",
+     "idempotent": true
+    }
+   ],
+   "results": {
+    "run_query": [
+     {
+      "args": {},
+      "text": "count\n-----\n17\n(1 row)"
+     }
+    ],
+    "list_tables": [
+     {
+      "args": {},
+      "text": "customers\norders\ninvoices"
+     }
+    ],
+    "describe_table": [
+     {
+      "args": {
+       "table": "customers"
+      },
+      "text": "customers: id bigint primary key, email text unique, created timestamptz"
+     },
+     {
+      "args": {
+       "table": "orders"
+      },
+      "text": "orders: id bigint primary key, customer_id bigint references customers(id), status text"
+     }
+    ]
+   }
+  },
+  {
+   "name": "deploy",
+   "tools": [
+    {
+     "name": "deploy_service",
+     "description": "Roll out a service version to an environment.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       },
+       "environment": {
+        "type": "string",
+        "enum": [
+         "staging",
+         "production"
+        ]
+       }
+      },
+      "required": [
+       "service",
+       "version",
+       "environment"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute",
+      "network"
+     ],
+     "synonyms": [
+      "release",
+      "ausrollen"
+     ],
+     "intents": [
+      "Bring Version 2.3 vom Checkout auf Staging",
+      "Deploy checkout 2.3 to staging"
+     ],
+     "group": "deploy",
+     "idempotent": false
+    },
+    {
+     "name": "rollback_service",
+     "description": "Return a service to the version before.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       },
+       "environment": {
+        "type": "string",
+        "enum": [
+         "staging",
+         "production"
+        ]
+       }
+      },
+      "required": [
+       "service",
+       "environment"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute",
+      "network"
+     ],
+     "synonyms": [
+      "revert",
+      "zurückrollen"
+     ],
+     "intents": [
+      "Roll den Checkout in Produktion zurück",
+      "Roll back checkout in production"
+     ],
+     "group": "deploy",
+     "idempotent": false
+    },
+    {
+     "name": "service_status",
+     "description": "Show the deployed version and health of a service.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       },
+       "environment": {
+        "type": "string",
+        "enum": [
+         "staging",
+         "production"
+        ]
+       }
+      },
+      "required": [
+       "service"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "running",
+      "health",
+      "läuft"
+     ],
+     "intents": [
+      "Welche Version vom Checkout läuft in Produktion?",
+      "Which version of checkout runs in production?"
+     ],
+     "group": "deploy",
+     "idempotent": true
+    },
+    {
+     "name": "list_releases",
+     "description": "List past rollouts of a service with time and author.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       },
+       "limit": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "service"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "history",
+      "deployments"
+     ],
+     "intents": [
+      "Wann wurde der Checkout zuletzt ausgerollt?",
+      "When was checkout last deployed?"
+     ],
+     "group": "deploy",
+     "idempotent": true
+    },
+    {
+     "name": "scale_service",
+     "description": "Change the number of running instances.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       },
+       "replicas": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "service",
+       "replicas"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute",
+      "network"
+     ],
+     "synonyms": [
+      "replicas",
+      "hochfahren"
+     ],
+     "intents": [
+      "Erhöhe den Checkout auf vier Instanzen",
+      "Scale checkout to four replicas"
+     ],
+     "group": "deploy",
+     "idempotent": false
+    }
+   ],
+   "results": {
+    "service_status": [
+     {
+      "args": {
+       "service": "search"
+      },
+      "text": "search production: version 5.1.3, healthy, 6 of 6 instances ready"
+     }
+    ],
+    "list_releases": [
+     {
+      "args": {},
+      "text": "5.2.0 staging 2026-12-14 Mara\n5.1.3 production 2026-12-10 Jonas\n5.1.2 production 2026-12-01 Jonas"
+     }
+    ]
+   }
+  },
+  {
+   "name": "logs",
+   "tools": [
+    {
+     "name": "search_logs",
+     "description": "Search application log lines of running services.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       },
+       "service": {
+        "type": "string"
+       },
+       "since": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "errors",
+      "Laufzeit",
+      "Protokoll"
+     ],
+     "intents": [
+      "Welche Fehler loggt der Zahlungsdienst seit heute früh?",
+      "Which errors has the payment service logged since this morning?"
+     ],
+     "group": "logs",
+     "idempotent": true
+    },
+    {
+     "name": "tail_logs",
+     "description": "Read the newest log lines of a service.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       },
+       "lines": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "service"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "latest",
+      "live",
+      "aktuell"
+     ],
+     "intents": [
+      "Zeig die letzten 50 Logzeilen vom Worker",
+      "Show the last 50 log lines of the worker"
+     ],
+     "group": "logs",
+     "idempotent": true
+    },
+    {
+     "name": "log_volume",
+     "description": "Count log lines per service and day.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       },
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "amount",
+      "Menge"
+     ],
+     "intents": [
+      "Welcher Dienst schreibt am meisten Logs?",
+      "Which service writes the most logs?"
+     ],
+     "group": "logs",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "metrics",
+   "tools": [
+    {
+     "name": "query_metric",
+     "description": "Read a time series such as latency, error rate or memory.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "minutes": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "monitoring",
+      "graph",
+      "Messwert"
+     ],
+     "intents": [
+      "Wie hoch war die Latenz in der letzten Stunde?",
+      "What was the latency over the last hour?"
+     ],
+     "group": "metrics",
+     "idempotent": true
+    },
+    {
+     "name": "list_alerts",
+     "description": "List monitoring alerts.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "state": {
+        "type": "string",
+        "enum": [
+         "firing",
+         "resolved"
+        ]
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "alarm",
+      "Warnung"
+     ],
+     "intents": [
+      "Gibt es gerade aktive Alarme?",
+      "Are any alerts firing right now?"
+     ],
+     "group": "metrics",
+     "idempotent": true
+    },
+    {
+     "name": "silence_alert",
+     "description": "Mute a monitoring alert for a while.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "minutes": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "id",
+       "minutes"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "mute",
+      "stummschalten"
+     ],
+     "intents": [
+      "Schalte den Plattenalarm für eine Stunde stumm",
+      "Mute the disk alert for an hour"
+     ],
+     "group": "metrics",
+     "idempotent": false
+    },
+    {
+     "name": "slo_report",
+     "description": "Show the remaining error budget of a service.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "service"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "reliability",
+      "Fehlerbudget"
+     ],
+     "intents": [
+      "Wie viel Fehlerbudget hat der Checkout noch?",
+      "How much error budget does checkout have left?"
+     ],
+     "group": "metrics",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "docs_site",
+   "tools": [
+    {
+     "name": "search_docs",
+     "description": "Search the project's published documentation.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "manual",
+      "handbook",
+      "Handbuch",
+      "Doku"
+     ],
+     "intents": [
+      "Was sagt die Doku zur Konfiguration von Timeouts?",
+      "What do the docs say about configuring timeouts?"
+     ],
+     "group": "docs_site",
+     "idempotent": true
+    },
+    {
+     "name": "get_page",
+     "description": "Read one documentation page.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "manual",
+      "Seite"
+     ],
+     "intents": [
+      "Öffne die Doku-Seite zur Installation",
+      "Open the installation page of the docs"
+     ],
+     "group": "docs_site",
+     "idempotent": true
+    },
+    {
+     "name": "update_page",
+     "description": "Replace the content of a documentation page.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "content": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path",
+       "content"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write"
+     ],
+     "synonyms": [
+      "edit",
+      "manual",
+      "bearbeiten"
+     ],
+     "intents": [
+      "Aktualisiere die Doku-Seite zum Setup",
+      "Update the setup page in the docs"
+     ],
+     "group": "docs_site",
+     "idempotent": false
+    },
+    {
+     "name": "broken_links",
+     "description": "List dead links in the published documentation.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "404",
+      "kaputte",
+      "Links"
+     ],
+     "intents": [
+      "Gibt es tote Links in der Doku?",
+      "Are there dead links in the docs?"
+     ],
+     "group": "docs_site",
+     "idempotent": true
+    }
+   ],
+   "results": {
+    "search_docs": [
+     {
+      "args": {},
+      "text": "guide/plugins: Installing and limiting plugins\nguide/setup: First steps"
+     }
+    ],
+    "get_page": [
+     {
+      "args": {
+       "path": "guide/plugins"
+      },
+      "text": "# Plugins\nPut a plugin into plugins/. At most 24 plugins are loaded. The limit is fixed at build time."
+     }
+    ]
+   }
+  },
+  {
+   "name": "packages",
+   "tools": [
+    {
+     "name": "latest_version",
+     "description": "Look up the newest published version of a package.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "registry": {
+        "type": "string",
+        "enum": [
+         "crates",
+         "pypi",
+         "npm"
+        ]
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "dependency",
+      "release",
+      "Bibliothek"
+     ],
+     "intents": [
+      "Was ist die neueste Version von serde?",
+      "What is the newest version of serde?"
+     ],
+     "group": "packages",
+     "idempotent": true
+    },
+    {
+     "name": "package_info",
+     "description": "Read licence, size and description of a package.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "registry": {
+        "type": "string",
+        "enum": [
+         "crates",
+         "pypi",
+         "npm"
+        ]
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "dependency",
+      "license",
+      "Lizenz"
+     ],
+     "intents": [
+      "Welche Lizenz hat tokio?",
+      "Which licence does tokio have?"
+     ],
+     "group": "packages",
+     "idempotent": true
+    },
+    {
+     "name": "list_vulnerabilities",
+     "description": "List known security advisories for the project's dependencies.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "CVE",
+      "audit",
+      "Sicherheitslücken"
+     ],
+     "intents": [
+      "Haben unsere Abhängigkeiten bekannte Sicherheitslücken?",
+      "Do our dependencies have known vulnerabilities?"
+     ],
+     "group": "packages",
+     "idempotent": true
+    },
+    {
+     "name": "dependents",
+     "description": "Show which of the project's crates use a package.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "reverse",
+      "dependency",
+      "wer",
+      "nutzt"
+     ],
+     "intents": [
+      "Welche Crates hängen von rand ab?",
+      "Which crates depend on rand?"
+     ],
+     "group": "packages",
+     "idempotent": true
+    },
+    {
+     "name": "bump_dependency",
+     "description": "Raise a dependency to a given version in the manifest.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name",
+       "version"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write"
+     ],
+     "synonyms": [
+      "upgrade",
+      "aktualisieren"
+     ],
+     "intents": [
+      "Heb serde auf 1.0.220 an",
+      "Upgrade serde to 1.0.220"
+     ],
+     "group": "packages",
+     "idempotent": false
+    }
+   ],
+   "results": {
+    "list_vulnerabilities": [
+     {
+      "args": {},
+      "text": "1 advisory\ntime 0.3.36: RUSTSEC-2026-0009, denial of service through stack exhaustion. Fixed in 0.3.47."
+     }
+    ]
+   }
+  },
+  {
+   "name": "calendar",
+   "tools": [
+    {
+     "name": "list_events",
+     "description": "List appointments of a day.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "day": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "meeting",
+      "Termin"
+     ],
+     "intents": [
+      "Welche Termine habe ich morgen?",
+      "What meetings do I have tomorrow?"
+     ],
+     "group": "calendar",
+     "idempotent": true
+    },
+    {
+     "name": "create_event",
+     "description": "Add an appointment.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string"
+       },
+       "start": {
+        "type": "string"
+       },
+       "minutes": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "title",
+       "start",
+       "minutes"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "meeting",
+      "Termin",
+      "eintragen"
+     ],
+     "intents": [
+      "Trag morgen um zehn ein Treffen ein",
+      "Put a meeting in for ten tomorrow"
+     ],
+     "group": "calendar",
+     "idempotent": false
+    },
+    {
+     "name": "find_slot",
+     "description": "Find a time when several people are free.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "people": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "minutes": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "people",
+       "minutes"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "availability",
+      "freie",
+      "Zeit"
+     ],
+     "intents": [
+      "Wann haben wir alle drei eine halbe Stunde Zeit?",
+      "When are all three of us free for half an hour?"
+     ],
+     "group": "calendar",
+     "idempotent": true
+    },
+    {
+     "name": "cancel_event",
+     "description": "Remove an appointment.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "delete",
+      "absagen"
+     ],
+     "intents": [
+      "Sag das Treffen am Freitag ab",
+      "Cancel the Friday meeting"
+     ],
+     "group": "calendar",
+     "idempotent": false
+    }
+   ],
+   "results": {
+    "list_events": [
+     {
+      "args": {},
+      "text": "Donnerstag: 09:30 Planung, 14:15 Retro (Raum Elbe), 16:00 Gespräch mit dem Auditor"
+     }
+    ]
+   }
+  },
+  {
+   "name": "messages",
+   "tools": [
+    {
+     "name": "send_message",
+     "description": "Post a message to a team channel.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "channel": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "channel",
+       "text"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "chat",
+      "notify",
+      "schreiben"
+     ],
+     "intents": [
+      "Schreib dem Team, dass der Build wieder läuft",
+      "Tell the team channel that the build is fixed"
+     ],
+     "group": "messages",
+     "idempotent": false
+    },
+    {
+     "name": "search_messages",
+     "description": "Search past team chat messages.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       },
+       "channel": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "chat",
+      "history",
+      "Verlauf"
+     ],
+     "intents": [
+      "Was wurde im Chat über den Ausfall gesagt?",
+      "What was said in chat about the outage?"
+     ],
+     "group": "messages",
+     "idempotent": true
+    },
+    {
+     "name": "read_thread",
+     "description": "Read one chat thread.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "conversation",
+      "Unterhaltung"
+     ],
+     "intents": [
+      "Lies den Thread zur Migration",
+      "Read the thread about the migration"
+     ],
+     "group": "messages",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "email",
+   "tools": [
+    {
+     "name": "search_mail",
+     "description": "Search the mailbox.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "inbox",
+      "Postfach"
+     ],
+     "intents": [
+      "Such die Mail vom Hoster",
+      "Find the mail from the hosting provider"
+     ],
+     "group": "email",
+     "idempotent": true
+    },
+    {
+     "name": "draft_mail",
+     "description": "Save an email draft without sending it.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "to": {
+        "type": "string"
+       },
+       "subject": {
+        "type": "string"
+       },
+       "body": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "to",
+       "subject",
+       "body"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write"
+     ],
+     "synonyms": [
+      "compose",
+      "Entwurf"
+     ],
+     "intents": [
+      "Entwirf eine Mail an den Kunden",
+      "Draft a mail to the customer"
+     ],
+     "group": "email",
+     "idempotent": false
+    },
+    {
+     "name": "send_mail",
+     "description": "Send a saved email draft.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "draft": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "draft"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "deliver",
+      "abschicken"
+     ],
+     "intents": [
+      "Schick den Entwurf ab",
+      "Send that draft"
+     ],
+     "group": "email",
+     "idempotent": false
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "files_cloud",
+   "tools": [
+    {
+     "name": "find_document",
+     "description": "Search shared cloud documents.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "drive",
+      "Ablage",
+      "Freigabe"
+     ],
+     "intents": [
+      "Such das Dokument mit der Roadmap",
+      "Find the roadmap document"
+     ],
+     "group": "files_cloud",
+     "idempotent": true
+    },
+    {
+     "name": "read_document",
+     "description": "Read a shared cloud document as text.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "drive",
+      "open",
+      "Ablage"
+     ],
+     "intents": [
+      "Lies die Roadmap aus der Ablage",
+      "Read the roadmap from the shared drive"
+     ],
+     "group": "files_cloud",
+     "idempotent": true
+    },
+    {
+     "name": "share_document",
+     "description": "Give a person access to a cloud document.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "user": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "user"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "permission",
+      "freigeben"
+     ],
+     "intents": [
+      "Gib der Kollegin Zugriff auf die Roadmap",
+      "Share the roadmap with my colleague"
+     ],
+     "group": "files_cloud",
+     "idempotent": false
+    },
+    {
+     "name": "upload_file",
+     "description": "Copy a project file to the shared cloud folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "folder": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "drive",
+      "hochladen"
+     ],
+     "intents": [
+      "Lade den Bericht in die Ablage hoch",
+      "Upload the report to the shared folder"
+     ],
+     "group": "files_cloud",
+     "idempotent": false
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "profiler",
+   "tools": [
+    {
+     "name": "cpu_profile",
+     "description": "Sample where a program spends CPU time.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       },
+       "seconds": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute"
+     ],
+     "synonyms": [
+      "hotspot",
+      "flamegraph",
+      "langsam"
+     ],
+     "intents": [
+      "Wo verbrennt das Programm CPU-Zeit?",
+      "Where does the program spend CPU time?"
+     ],
+     "group": "profiler",
+     "idempotent": false
+    },
+    {
+     "name": "heap_profile",
+     "description": "Show which code allocates memory.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute"
+     ],
+     "synonyms": [
+      "leak",
+      "allocation",
+      "Speicherleck"
+     ],
+     "intents": [
+      "Wer belegt so viel Speicher?",
+      "Which code allocates so much memory?"
+     ],
+     "group": "profiler",
+     "idempotent": false
+    },
+    {
+     "name": "compare_profiles",
+     "description": "Compare two saved profiles.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "before": {
+        "type": "string"
+       },
+       "after": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "before",
+       "after"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "regression",
+      "vergleichen"
+     ],
+     "intents": [
+      "Vergleiche das Profil von gestern mit dem von heute",
+      "Compare yesterday's profile with today's"
+     ],
+     "group": "profiler",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "analysis",
+   "tools": [
+    {
+     "name": "find_references",
+     "description": "List every place that uses a function or type.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "symbol": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "symbol"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "usages",
+      "callers",
+      "Aufrufer",
+      "Verwendung"
+     ],
+     "intents": [
+      "Wo wird parse_date verwendet?",
+      "Where is parse_date used?"
+     ],
+     "group": "analysis",
+     "idempotent": true
+    },
+    {
+     "name": "project_map",
+     "description": "Outline modules, their size and how they depend on each other.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "depth": {
+        "type": "integer"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "architecture",
+      "overview",
+      "Struktur"
+     ],
+     "intents": [
+      "Gib mir einen Überblick über die Module",
+      "Give me an overview of the modules"
+     ],
+     "group": "analysis",
+     "idempotent": true
+    },
+    {
+     "name": "recent_changes",
+     "description": "Summarize commits by file for a period.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "days": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "git",
+      "log",
+      "history",
+      "Commits"
+     ],
+     "intents": [
+      "Was hat sich diese Woche in src/auth getan?",
+      "What happened in src/auth this week?"
+     ],
+     "group": "analysis",
+     "idempotent": true
+    },
+    {
+     "name": "dead_code",
+     "description": "List functions nobody calls.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "unused",
+      "ungenutzt"
+     ],
+     "intents": [
+      "Welche Funktionen werden nirgends benutzt?",
+      "Which functions are never used?"
+     ],
+     "group": "analysis",
+     "idempotent": true
+    },
+    {
+     "name": "complexity_report",
+     "description": "Rank functions by branching complexity.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "metrics",
+      "kompliziert"
+     ],
+     "intents": [
+      "Welche Funktionen sind am kompliziertesten?",
+      "Which functions are the most complex?"
+     ],
+     "group": "analysis",
+     "idempotent": true
+    },
+    {
+     "name": "git_blame",
+     "description": "Show who last changed a line and in which commit.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "line": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "path",
+       "line"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "author",
+      "annotate",
+      "Autor"
+     ],
+     "intents": [
+      "Wer hat Zeile 40 in server.rs zuletzt geändert?",
+      "Who last changed line 40 of server.rs?"
+     ],
+     "group": "analysis",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "containers",
+   "tools": [
+    {
+     "name": "list_containers",
+     "description": "List containers on this machine.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "all": {
+        "type": "boolean"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "docker",
+      "Container"
+     ],
+     "intents": [
+      "Welche Container laufen?",
+      "Which containers are running?"
+     ],
+     "group": "containers",
+     "idempotent": true
+    },
+    {
+     "name": "container_logs",
+     "description": "Read the output of one local container.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "lines": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "docker",
+      "output",
+      "Ausgabe"
+     ],
+     "intents": [
+      "Zeig die Ausgabe vom Container redis",
+      "Show the output of the redis container"
+     ],
+     "group": "containers",
+     "idempotent": true
+    },
+    {
+     "name": "start_container",
+     "description": "Start a local container from an image.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "image": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "image"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute"
+     ],
+     "synonyms": [
+      "docker",
+      "run",
+      "starten"
+     ],
+     "intents": [
+      "Starte lokal einen Postgres-Container",
+      "Start a local Postgres container"
+     ],
+     "group": "containers",
+     "idempotent": false
+    },
+    {
+     "name": "stop_container",
+     "description": "Stop a local container.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "execute"
+     ],
+     "synonyms": [
+      "docker",
+      "halt",
+      "beenden"
+     ],
+     "intents": [
+      "Stopp den Container redis",
+      "Stop the redis container"
+     ],
+     "group": "containers",
+     "idempotent": false
+    },
+    {
+     "name": "image_size",
+     "description": "Show the layers of a container image and their size.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "image": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "image"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "docker",
+      "layers",
+      "groß"
+     ],
+     "intents": [
+      "Warum ist das Image so groß?",
+      "Why is the image so big?"
+     ],
+     "group": "containers",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "hardware",
+   "tools": [
+    {
+     "name": "gpu_usage",
+     "description": "Read load, memory, temperature and power of the graphics card.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "VRAM",
+      "Grafikkarte",
+      "Auslastung"
+     ],
+     "intents": [
+      "Wie viel VRAM ist belegt?",
+      "How much VRAM is in use?"
+     ],
+     "group": "hardware",
+     "idempotent": true
+    },
+    {
+     "name": "disk_usage",
+     "description": "Show used and free disk space.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "storage",
+      "Speicherplatz",
+      "Festplatte"
+     ],
+     "intents": [
+      "Ist die Festplatte voll?",
+      "Is the disk full?"
+     ],
+     "group": "hardware",
+     "idempotent": true
+    },
+    {
+     "name": "process_list",
+     "description": "List processes by load.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "sort": {
+        "type": "string",
+        "enum": [
+         "cpu",
+         "memory"
+        ]
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "top",
+      "tasks",
+      "Prozesse"
+     ],
+     "intents": [
+      "Welcher Prozess lastet die CPU aus?",
+      "Which process is using all the CPU?"
+     ],
+     "group": "hardware",
+     "idempotent": true
+    },
+    {
+     "name": "temperatures",
+     "description": "Read temperature sensors.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "heat",
+      "thermal",
+      "Sensoren"
+     ],
+     "intents": [
+      "Wie heiß ist die CPU?",
+      "How hot is the CPU?"
+     ],
+     "group": "hardware",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "weather",
+   "tools": [
+    {
+     "name": "get_forecast",
+     "description": "Weather forecast for a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string"
+       },
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "city"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "rain",
+      "Wetter",
+      "Regen"
+     ],
+     "intents": [
+      "Regnet es morgen in Hamburg?",
+      "Will it rain in Hamburg tomorrow?"
+     ],
+     "group": "weather",
+     "idempotent": true
+    },
+    {
+     "name": "air_quality",
+     "description": "Current air quality of a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "city"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "pollution",
+      "Luft",
+      "Feinstaub"
+     ],
+     "intents": [
+      "Wie ist die Luft in Stuttgart?",
+      "How is the air in Stuttgart?"
+     ],
+     "group": "weather",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "money",
+   "tools": [
+    {
+     "name": "convert_currency",
+     "description": "Convert an amount between currencies at today's rate.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "amount": {
+        "type": "number"
+       },
+       "from": {
+        "type": "string"
+       },
+       "to": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "amount",
+       "from",
+       "to"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "exchange",
+      "Wechselkurs"
+     ],
+     "intents": [
+      "Wie viel Euro sind 50 Dollar?",
+      "How many euros is 50 dollars?"
+     ],
+     "group": "money",
+     "idempotent": true
+    },
+    {
+     "name": "list_invoices",
+     "description": "List invoices.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "status": {
+        "type": "string",
+        "enum": [
+         "open",
+         "paid",
+         "overdue"
+        ]
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "bill",
+      "Rechnung"
+     ],
+     "intents": [
+      "Welche Rechnungen sind überfällig?",
+      "Which invoices are overdue?"
+     ],
+     "group": "money",
+     "idempotent": true
+    },
+    {
+     "name": "cloud_costs",
+     "description": "Show cloud spending by service.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "month": {
+        "type": "string"
+       }
+      },
+      "required": [],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "billing",
+      "Kosten"
+     ],
+     "intents": [
+      "Was hat uns die Cloud letzten Monat gekostet?",
+      "What did the cloud cost us last month?"
+     ],
+     "group": "money",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "translate",
+   "tools": [
+    {
+     "name": "translate_text",
+     "description": "Translate text into another language.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "to": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "text",
+       "to"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "Übersetzung",
+      "Sprache"
+     ],
+     "intents": [
+      "Übersetze den Satz ins Französische",
+      "Translate the sentence into French"
+     ],
+     "group": "translate",
+     "idempotent": true
+    },
+    {
+     "name": "detect_language",
+     "description": "Tell which language a text is written in.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "text"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "identify",
+      "Sprache",
+      "erkennen"
+     ],
+     "intents": [
+      "In welcher Sprache ist dieser Text?",
+      "Which language is this text in?"
+     ],
+     "group": "translate",
+     "idempotent": true
+    },
+    {
+     "name": "missing_keys",
+     "description": "List interface texts without a translation.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "locale": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "locale"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "i18n",
+      "localization",
+      "fehlende",
+      "Übersetzungen"
+     ],
+     "intents": [
+      "Welche Übersetzungen fehlen für Spanisch?",
+      "Which strings lack a Spanish translation?"
+     ],
+     "group": "translate",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "secrets_admin",
+   "tools": [
+    {
+     "name": "list_secret_names",
+     "description": "List the names of stored secrets, never their values.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "environment": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "environment"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read"
+     ],
+     "synonyms": [
+      "vault",
+      "credentials",
+      "Zugangsdaten"
+     ],
+     "intents": [
+      "Welche Geheimnisse sind für Staging hinterlegt?",
+      "Which secrets are set for staging?"
+     ],
+     "group": "secrets_admin",
+     "idempotent": true
+    },
+    {
+     "name": "rotate_secret",
+     "description": "Replace a stored secret with a new random value.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "write",
+      "network"
+     ],
+     "synonyms": [
+      "renew",
+      "key",
+      "erneuern"
+     ],
+     "intents": [
+      "Erneuere den Schlüssel für den Mailversand",
+      "Rotate the mail delivery key"
+     ],
+     "group": "secrets_admin",
+     "idempotent": false
+    }
+   ],
+   "results": {}
+  },
+  {
+   "name": "browser",
+   "tools": [
+    {
+     "name": "open_page",
+     "description": "Load a web page and return its text.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "url"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read",
+      "network"
+     ],
+     "synonyms": [
+      "visit",
+      "website",
+      "Webseite"
+     ],
+     "intents": [
+      "Öffne die Startseite unserer App",
+      "Open our app's home page"
+     ],
+     "group": "browser",
+     "idempotent": true
+    },
+    {
+     "name": "take_screenshot",
+     "description": "Take a picture of a web page.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       },
+       "width": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "url"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read",
+      "network"
+     ],
+     "synonyms": [
+      "image",
+      "Bildschirmfoto"
+     ],
+     "intents": [
+      "Mach ein Bild von der Startseite",
+      "Take a picture of the home page"
+     ],
+     "group": "browser",
+     "idempotent": true
+    },
+    {
+     "name": "run_accessibility_audit",
+     "description": "Check a web page for accessibility problems.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "url"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read",
+      "network"
+     ],
+     "synonyms": [
+      "a11y",
+      "contrast",
+      "Barrierefreiheit"
+     ],
+     "intents": [
+      "Ist die Anmeldeseite barrierefrei?",
+      "Is the login page accessible?"
+     ],
+     "group": "browser",
+     "idempotent": true
+    },
+    {
+     "name": "measure_page_speed",
+     "description": "Measure loading time and layout shifts of a web page.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "url"
+      ],
+      "additionalProperties": false
+     },
+     "effects": [
+      "read",
+      "network"
+     ],
+     "synonyms": [
+      "lighthouse",
+      "performance",
+      "Ladezeit"
+     ],
+     "intents": [
+      "Wie schnell lädt die Startseite?",
+      "How fast does the home page load?"
+     ],
+     "group": "browser",
+     "idempotent": true
+    }
+   ],
+   "results": {}
+  }
+ ]
+}

@@ -133,9 +133,14 @@ impl Backend {
         Ok(ids)
     }
     pub async fn complete(&mut self, req: &Value) -> Result<Reply> {
-        self.complete_turn(req, false).await
+        self.complete_turn(req, false, None).await
     }
-    pub async fn complete_turn(&mut self, req: &Value, recover: bool) -> Result<Reply> {
+    pub async fn complete_turn(
+        &mut self,
+        req: &Value,
+        recover: bool,
+        admission: Option<tokio::sync::watch::Sender<bool>>,
+    ) -> Result<Reply> {
         if let Self::Replay(script) = self {
             return script.complete(req, recover).await;
         }
@@ -143,21 +148,43 @@ impl Backend {
         let sse = req["stream"] == true;
         let start = Instant::now();
         let mut body = self.request("/v1/chat/completions", req).await?;
+        if let Some(admit) = admission {
+            admit.send_replace(true);
+        }
         while let Some(frame) = body.frame().await {
             if let Ok(bytes) = frame?.into_data() {
                 let offset = decoder.text().len();
                 decoder.push(&bytes, sse, start.elapsed().as_millis() as u64)?;
                 if !recover && decoder.text().len() > offset && req["metadata"]["closing"] != true {
-                    events::emit(&req["metadata"], "text", || {
-                        json!(&decoder.text()[offset..])
-                    })
+                    events::emit(
+                        &req["metadata"],
+                        if req.get("h20_side").is_some() {
+                            "side_text"
+                        } else {
+                            "text"
+                        },
+                        || json!(&decoder.text()[offset..]),
+                    )
                     .await;
                 }
             }
         }
-        let r = decoder.finish(sse, recover)?;
+        // A live correction can arrive after streaming has begun. Account
+        // for the discarded generation before replanning on the new input.
+        let superseded =
+            req.get("h20_side").is_none() && req["metadata"]["closing"] != true && live::stale();
+        let r = decoder.finish_turn(sse, recover, superseded)?;
         if (!sse || recover) && !r.text.is_empty() && req["metadata"]["closing"] != true {
-            events::emit(&req["metadata"], "text", || json!(r.text)).await;
+            events::emit(
+                &req["metadata"],
+                if req.get("h20_side").is_some() {
+                    "side_text"
+                } else {
+                    "text"
+                },
+                || json!(r.text),
+            )
+            .await;
         }
         Ok(r)
     }

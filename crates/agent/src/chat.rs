@@ -37,13 +37,14 @@ impl Chat {
         self.opts.policy.control = Default::default();
         self.opts.policy.control.revision = self.engine.rev;
         self.opts.policy.skill = None;
+        self.prior_settings();
         let line = if command_line(line) {
             line.trim_start()
         } else {
             line
         };
         let mut data = self.dispatch(command, line, keep, collect).await?;
-        if self.opts.policy.control_tools {
+        if self.opts.policy.control_tools || self.opts.policy.route.on() {
             // The turn is already committed. A failed follow-up cannot undo it.
             match self
                 .engine
@@ -83,6 +84,9 @@ impl Chat {
         {
             return Ok(data);
         }
+        if let Some(data) = self.intent(cmd, arg, line).await? {
+            return Ok(data);
+        }
         let task = match cmd {
             "/plan" | "/review" | "/run" | "/resume" | "/draft" => Some(arg),
             "/submit" => previous.as_ref().map(|d| d.text.as_str()),
@@ -92,7 +96,8 @@ impl Chat {
         if let Some(text) =
             task.filter(|t| matches!(cmd, "/plan" | "/review") || !history::status_question(t))
         {
-            opts.policy.skill = self.skills.prompt(&self.root, opts.policy.trust, text)?;
+            let trust = self.opts.policy.trust;
+            self.opts.policy.skill = self.skills.prompt(&self.root, trust, text)?;
         }
         if command == "chat"
             && let Some(data) = self.action(cmd, arg, line).await?

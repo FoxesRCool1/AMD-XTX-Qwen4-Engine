@@ -81,6 +81,7 @@ impl Job<'_> {
         if s.task.is_empty() {
             s.task = task.into();
         }
+        s.anchor_pins();
         s.messages.push(json!({"role":"user","content":task}));
         db.save(s, "user", json!({"instruction":task}), false)?;
         let mut turn = group::Turn::default();
@@ -120,6 +121,7 @@ impl Job<'_> {
                     .await;
             }
             ensure!(remain > 0, "generation budget exhausted");
+            live::correct(self.db, s).await?;
             let mut local = context::system(s);
             if let Some(skill) = &opt.policy.skill {
                 local.push_str(skill);
@@ -138,7 +140,11 @@ impl Job<'_> {
                 messages.extend(s.messages.clone());
                 messages
             };
-            let mut req = json!({"model":"amd-engine","messages":messages,"tools":opt.policy.schemas_for(s),"tool_choice":"auto",
+            let tools = opt
+                .policy
+                .route
+                .request(&opt.policy, s, self.db, &config, round)?;
+            let mut req = json!({"model":"amd-engine","messages":messages,"tools":tools,"tool_choice":"auto",
                 "stream":opt.stream,"stream_options":{"include_usage":true},"seed":opt.seed,"max_tokens":remain.min(opt.per_call)});
             opt.configure(&mut req);
             // Only one controller owns this turn, including template previews.
@@ -157,6 +163,9 @@ impl Job<'_> {
             };
             let s = &mut *self.s;
             let db = &mut *self.db;
+            if live::correct(db, s).await? {
+                continue;
+            }
             if r.finish == "length" {
                 db.save(s, "discard", json!({"reason":"length"}), false)?;
                 return self
@@ -209,6 +218,9 @@ impl Job<'_> {
                 return self
                     .close(&budget, &config, round + 1, reason, &turn.recovery)
                     .await;
+            }
+            if let Some(question) = opt.policy.route.question() {
+                return self.ask(question);
             }
         }
         bail!("round limit")

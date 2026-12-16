@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 model = { path = "../model" }
 artifact = { path = "../artifact" }
+routing = { path = "../routing" }
+syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 base64 = "0.23"
 image = { version = "0.25", default-features = false, features = ["png","jpeg"] }
 anyhow = "1"
@@ -32,8 +35,9 @@ tower = {version="0.5",features=["util"]}
 workspace=true
 
 [features]
+h20-demo = []
 native = ["dep:server"]
-blink = ["dep:decision","decision/blink"]
+blink = ["dep:decision","decision/blink","routing/blink"]
 
 [dependencies.server]
 path = "../server"

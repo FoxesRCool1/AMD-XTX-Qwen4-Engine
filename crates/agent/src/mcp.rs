@@ -125,6 +125,7 @@ impl Client {
 }
 
 mod access;
+mod catalog;
 pub use access::{Loaded, safe_text};
 fn excerpt(obj: &workspace::Objects, v: Value) -> Result<Value> {
     let s = v["untrusted_text"].as_str().context("not text")?;

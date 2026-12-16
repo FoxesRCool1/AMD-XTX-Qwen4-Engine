@@ -10,16 +10,19 @@ impl Chat {
             )?));
         }
         if cmd == "/mcp" {
-            return Ok(Some(
-                self.mcp
-                    .command(arg, &self.root, &self.db.obj, &mut self.opts.policy)
-                    .await?,
-            ));
+            let out = self
+                .mcp
+                .command(arg, &self.root, &self.db.obj, &mut self.opts.policy)
+                .await;
+            // A failed start may still have dropped the old connection.
+            self.offer_tools().await?;
+            return Ok(Some(out?));
         }
         let opt = &self.opts;
         let s = &mut self.s;
         let db = &mut self.db;
         Ok(Some(match cmd {
+            "/live-plan" => live::latest(db, arg)?,
             "/help" => json!({"help":HELP.lines().collect::<Vec<_>>()}),
             "/context" if arg == "results" => {
                 let results=s.messages.iter().enumerate().filter(|(_,m)|m["role"]=="tool")
@@ -84,6 +87,7 @@ impl Chat {
                 self.opts = self.initial.clone();
                 self.skills = Default::default();
                 self.mcp = Default::default();
+                self.opts.policy.route.leave()?;
                 json!({"session":name,"branch":db.branch,"head":db.head,"status":db.status(s)})
             }
             "/undo" => {

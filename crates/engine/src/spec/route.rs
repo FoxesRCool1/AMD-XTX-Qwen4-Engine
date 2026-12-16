@@ -184,13 +184,14 @@ impl Session {
         prompt: &[u32],
         spec: bool,
         most: &mut usize,
+        limit: impl Fn(usize, &session::Marks) -> usize,
     ) -> Option<(usize, usize)> {
         (self.away.iter().enumerate())
             .filter_map(|(i, a)| {
                 let a = a.as_ref()?;
                 let (same, _) = shared(prompt, &a.seq, a.fed, a.np, a.spec == spec);
                 *most = (*most).max(same);
-                let r = dec.seq_checkpoint_at(i, same as u32)? as usize;
+                let r = dec.seq_checkpoint_at(i, limit(same, &a.marks) as u32)? as usize;
                 (r > 0).then_some((r, i))
             })
             .max()

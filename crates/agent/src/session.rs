@@ -5,6 +5,7 @@ mod collection;
 mod evidence;
 mod interactive;
 mod parts;
+mod pins;
 mod revisions;
 mod timing;
 mod workflow;
@@ -38,6 +39,7 @@ pub struct State {
     pub omitted: Vec<String>,
     pub messages: Vec<Value>,
     pub pins: Vec<String>,
+    pub book: pins::Pins,
     pub pin_sources: std::collections::BTreeMap<String, i64>,
     pub tests: Vec<Value>,
     pub attachments: Vec<Value>,
@@ -88,6 +90,7 @@ impl State {
     }
 }
 pub struct Store {
+    pub(crate) side_thread: live::side::Thread,
     db: Connection,
     pub(crate) timing: timing::Round,
     pub(crate) prefix: backend::Prefix,
@@ -112,6 +115,21 @@ pub fn name(s: &str) -> Result<()> {
     );
     Ok(())
 }
+/// Where a session of this project lives. Never inside the project.
+pub fn place(root: &Path, session: &str) -> Result<PathBuf> {
+    name(session)?;
+    let home = std::env::var_os("AMD_AGENT_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".local/state/amd-engine")
+        });
+    ensure!(home.is_absolute(), "set AMD_AGENT_HOME outside project");
+    let project = hash(root.as_os_str().as_encoded_bytes());
+    let path = home.join(&project).join(session);
+    ensure!(!path.starts_with(root), "store inside project");
+    Ok(path)
+}
 impl Store {
     pub fn open(
         root: &Path,
@@ -120,17 +138,7 @@ impl Store {
         projection: Projection,
         wait_for_idle: Option<Duration>,
     ) -> Result<(Self, State)> {
-        name(session)?;
-        let home = std::env::var_os("AMD_AGENT_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                    .join(".local/state/amd-engine")
-            });
-        ensure!(home.is_absolute(), "set AMD_AGENT_HOME outside project");
-        let project = hash(root.as_os_str().as_encoded_bytes());
-        let path = home.join(&project).join(session);
-        ensure!(!path.starts_with(root), "store inside project");
+        let path = place(root, session)?;
         let obj = Objects(path.join("objects"));
         let maintenance = matches!(projection, Projection::Collection | Projection::Preview);
         if maintenance {
@@ -243,11 +251,12 @@ impl Store {
             root: root.to_owned(),
             db,
             timing: Default::default(),
+            side_thread: Default::default(),
             prefix: Default::default(),
             staging: Default::default(),
             branch,
             head,
-            id: format!("{project}-{session}"),
+            id: format!("{}-{session}", hash(root.as_os_str().as_encoded_bytes())),
             obj,
             cancel: path.join("cancel"),
             workflow: None,
@@ -312,20 +321,6 @@ impl Store {
                 r.get(0)
             })?)
     }
-    pub fn pin(&mut self, s: &mut State, pin: &str) -> Result<()> {
-        if !s.pins.iter().any(|a| a == pin) {
-            s.pins.push(pin.into());
-            // Pin commands hold the exclusive session lease, outside any
-            // child workflow. Events are never deleted or renumbered.
-            let source =
-                self.db
-                    .query_row("select coalesce(max(seq),0)+1 from events", [], |row| {
-                        row.get(0)
-                    })?;
-            s.pin_sources.insert(pin.into(), source);
-        }
-        self.save(s, "/pin", json!({"value":pin}), true)
-    }
     // Retain the lease through worker teardown, even if the CLI cancels while saving.
     #[cfg(feature = "native")]
     pub fn checkpoint(&self) -> Result<(PathBuf, File)> {
@@ -341,6 +336,7 @@ impl Store {
         Ok(Self {
             root: self.root.clone(),
             timing: Default::default(),
+            side_thread: Default::default(),
             prefix: Default::default(),
             staging: Default::default(),
             db: Connection::open(self.db.path().context("missing path")?)?,
@@ -384,6 +380,7 @@ impl Store {
         tx.commit()?;
         self.head = id;
         self.branch = target.into();
+        self.side_thread = Default::default();
         Ok(s)
     }
 }

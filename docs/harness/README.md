@@ -327,6 +327,15 @@ Existing inline revisions stay readable. New revisions can share file
 maps, messages and evidence by hash. Use `agent recall` or the
 [verified history reader](../../tools/harness/session_state.py) to resolve them.
 
+### Live interaction
+
+[H20](h20.md) describes the versioned pin format, experimental live input,
+the opt-in single-worker side path, fixture tests and outstanding hardware
+checks. Read new sessions with this build or the updated history reader.
+The [R9700 follow-up](h20-r9700.md) covers replay parity, independent
+receipt ordering, live tool and decode demonstrations, resource recovery
+and the remaining acceptance failures.
+
 ### Round timings
 
 The [H19 measurements](h19.md) use the same local timing records available
@@ -493,6 +502,11 @@ is evaluated again. SQLite remains the source of messages, tool pairs and
 branch state. The file contains the exact prefix IDs, recurrent state,
 positions, KV including pooled keys and the matching MTP state. An existing
 live or parked conversation takes precedence.
+
+For greedy text requests with tools, batched prefill requires the same
+batch boundaries as a cold start. The disk file lacks that history, so a
+matching file reports `missing_prefill_plan` and the worker evaluates the
+prompt again. In-memory checkpoints keep the history.
 
 Treat `native.ckpt` next to `history.sqlite` as sensitive, unencrypted
 local data. The session writer replaces it atomically via a private sibling

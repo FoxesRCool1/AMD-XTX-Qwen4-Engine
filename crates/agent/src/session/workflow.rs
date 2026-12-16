@@ -19,6 +19,45 @@ impl Store {
         tx: Transaction<'_>,
         s: &State,
         kind: &str,
+        data: Value,
+        stable: bool,
+    ) -> Result<i64> {
+        let next = self.insert(&tx, self.head, s, kind, data, stable)?;
+        tx.commit()?;
+        Ok(next)
+    }
+
+    /// Archive and replacement are one publication. A failing second
+    /// write must not move either the stored or the in-memory head.
+    pub(crate) fn save_compaction(
+        &mut self,
+        old: &State,
+        next: &mut State,
+        stable: bool,
+        describe: impl FnOnce(i64, &mut State) -> Value,
+    ) -> Result<()> {
+        ensure!(self._lock.is_some(), "read-only session");
+        ensure!(
+            old.book.revision == next.book.revision,
+            "stale pin revision"
+        );
+        let start = Instant::now();
+        let tx = self.db.unchecked_transaction()?;
+        let archive = self.insert(&tx, self.head, old, "before_compact", Value::Null, true)?;
+        let info = describe(archive, next);
+        let head = self.insert(&tx, archive, next, "compact", info, stable)?;
+        tx.commit()?;
+        self.head = head;
+        self.timing.store += start.elapsed();
+        Ok(())
+    }
+
+    fn insert(
+        &self,
+        tx: &Transaction<'_>,
+        parent: i64,
+        s: &State,
+        kind: &str,
         mut data: Value,
         stable: bool,
     ) -> Result<i64> {
@@ -33,14 +72,14 @@ impl Store {
         data["snapshot_id"] = json!(fingerprint(&s.tree));
         data["turn_id"] = json!(s.turn);
         data["session_id"] = json!(self.id);
-        tx.execute("insert into events(branch,parent,kind,data,state,stable,created) values(?,?,?,?,?,?,?)",params![self.branch,self.head,kind,data.to_string(),state,stable,stamp() as i64])?;
+        tx.execute("insert into events(branch,parent,kind,data,state,stable,created) values(?,?,?,?,?,?,?)",params![self.branch,parent,kind,data.to_string(),state,stable,stamp() as i64])?;
         let next = tx.last_insert_rowid();
         // Publish only over the head we loaded. If another writer advanced
         // it, the new event and report roll back together.
         let moved = tx.execute(
             "insert into heads values(?,?) on conflict(branch) do update
              set head=excluded.head where heads.head=?",
-            params![self.branch, next, self.head],
+            params![self.branch, next, parent],
         )?;
         ensure!(moved == 1, "stale session, reload the branch");
         let mut report = s.status(&self.branch);
@@ -52,13 +91,12 @@ impl Store {
             report["workflow"] = json!(id);
         }
         if !stable {
-            report["last_completed"] = json!(Self::settled_id(&tx, self.head)?);
+            report["last_completed"] = json!(Self::settled_id(tx, parent)?);
         }
         tx.execute(
             "insert or replace into reports values(?,?,?)",
             params![self.branch, next, report.to_string()],
         )?;
-        tx.commit()?;
         Ok(next)
     }
 
@@ -101,8 +139,7 @@ impl Store {
         let mut original = self.load(id, true)?;
         if !original.pins.iter().any(|p| p == text) {
             let next = tx.query_row("select max(seq)+1 from events", [], |r| r.get(0))?;
-            original.pins.push(text.to_owned());
-            original.pin_sources.insert(text.to_owned(), next);
+            original.edit_pin("/pin", text, next)?;
         }
         self.head = self.append(
             tx,

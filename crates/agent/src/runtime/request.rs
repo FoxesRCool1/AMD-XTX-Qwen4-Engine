@@ -79,9 +79,19 @@ impl Job<'_> {
         s.counters.calls += 1;
         db.save(s, "request", meta, false)?;
         events::emit(&req["metadata"],"request",||json!({"input":ids.len(),"reserve":s.context["reserve"],"window":config["seq_ctx"],"estimated":config["estimated"],"role":opt.policy.role,"effort":opt.effort,"model":config["model_id"],"workspace":req["metadata"]["snapshot_id"]})).await;
+        let admission = (!closing)
+            .then(|| live::capture(db.head, &req, config))
+            .flatten();
+        if admission.is_some() && req["stream"] == true {
+            req["h20_admit"] = json!(true);
+        }
         db.timing.sent(db.head);
         let start = Instant::now();
-        let result = until(deadline, self.backend.complete_turn(&req, s.close_turns)).await;
+        let result = until(
+            deadline,
+            self.backend.complete_turn(&req, s.close_turns, admission),
+        )
+        .await;
         db.timing.stop_waiting(
             result
                 .as_ref()

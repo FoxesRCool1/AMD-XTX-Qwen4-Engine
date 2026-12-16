@@ -95,6 +95,9 @@ struct Ui {
     log: Log,
     notice: String,
     streamed: bool,
+    main_stream: bool,
+    side_stream: bool,
+    live_input: Option<tokio::sync::mpsc::Sender<io::Result<String>>>,
     metrics: Value,
     context: Value,
     rev: i64,
@@ -172,7 +175,16 @@ impl Screen {
     async fn drive(&mut self, chat: &mut Chat, line: &str) -> Result<Value> {
         let cancel = chat.db.cancel.clone();
         let (feed, mut rx) = events::Feed::new(self.ui.rev);
-        let op = events::FEED.scope(feed, chat.execute("chat", line, None, false));
+        let (sender, mut input) = tokio::sync::mpsc::channel(32);
+        let live = live::accepts(line);
+        self.ui.live_input = live.then_some(sender);
+        let op = events::FEED.scope(feed, async {
+            if live {
+                live::execute(chat, line, &mut input).await
+            } else {
+                chat.execute("chat", line, None, false).await
+            }
+        });
         tokio::pin!(op);
         loop {
             tokio::select! {
@@ -184,6 +196,10 @@ impl Screen {
                 result=self.tick()=>{
                     result?;
                     if self.ui.stop {
+                        if let Some(tx)=&self.ui.live_input {
+                            let _=tx.try_send(Ok("/stop".into()));
+                            self.ui.queue.clear();
+                        }
                         fs::write(&cancel,"cancel")?;
                         self.ui.stop=false;
                         self.ui.notice="Stopping".into();
@@ -295,6 +311,7 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str) -> Result<()>
             );
         }
         let result = screen.drive(&mut chat, &line).await;
+        screen.ui.live_input = None;
         if result.is_err() {
             chat.recover()?;
         }

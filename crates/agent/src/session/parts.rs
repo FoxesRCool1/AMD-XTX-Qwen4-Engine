@@ -4,7 +4,7 @@
 use super::*;
 
 const LISTS: [&str; 2] = ["messages", "tests"];
-const FIELDS: [&str; 5] = ["task", "context", "cache", "omitted", "attachments"];
+const FIELDS: [&str; 6] = ["book", "task", "context", "cache", "omitted", "attachments"];
 
 // A growing array of all prior hashes would itself cost O(history)
 // bytes on every append. Store one backwards link per new item instead.
@@ -110,9 +110,10 @@ impl Store {
             .context("unknown revision")?;
         ensure!(!retired, "revision {id} expired by retention");
         ensure!(!stable || ok, "not a completed commit");
-        let (s, refs) = parts::read(&self.obj, &key).with_context(|| {
+        let (mut s, refs) = parts::read(&self.obj, &key).with_context(|| {
             format!("cannot read revision {id}, use tree and restore an intact revision")
         })?;
+        s.migrate_pins();
         if ok {
             s.validate_commit()?;
         }

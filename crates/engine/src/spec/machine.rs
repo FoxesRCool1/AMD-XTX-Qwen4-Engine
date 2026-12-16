@@ -15,6 +15,8 @@ mod fork;
 mod gather;
 mod pair;
 pub use pair::Duo;
+#[cfg(test)]
+mod replay;
 mod round;
 mod settings;
 mod solo;
@@ -40,6 +42,8 @@ pub struct Gen<'a> {
     cfg: Settings<'a>,
     plan: images::Plan<'a>,
     spec: bool,
+    private_side: bool,
+    side_tool: Option<u32>,
     np: usize,
     st: Stats,
     drafts_log: Vec<(u32, Vec<u32>)>,
@@ -53,6 +57,7 @@ pub struct Gen<'a> {
     keep: Vec<usize>,
     hdrs: Vec<usize>,
     ch: Chunks,
+    match_prefill: bool,
     /// Prompt phase: the next position to decode, the last checkpoint, PLE rows gathered ahead.
     pos: usize,
     last_ck: usize,
@@ -98,31 +103,20 @@ impl<'a> Gen<'a> {
         let mut st = Stats::default();
         let np = prompt.len();
         let plan = images::Plan::new(prompt, cfg.images);
-        // TODO MA2: the resident sequence this request belongs to, before anything of the session is read
         let t = Instant::now();
-        let headers = sess.next_headers.take();
+        let next = std::mem::take(&mut sess.next);
         sess.advise(&mut st, dec);
         st.switched = sess.route(dec, plan.ident(prompt), spec, &mut st)?;
         st.seq = dec.seq_active();
         st.switch_s = t.elapsed().as_secs_f64();
         // TODO C2 / C3 / C7: request-local suffix index, built over the prompt beside the prompt's GPU work
         let index_job = cfg.suffix.map(|_| sess.index_for(prompt));
-        let start = begin(
-            dec,
-            sess,
-            &mut st,
-            prompt,
-            &plan,
-            spec,
-            cfg.park,
-            cfg.prefill,
-        )?;
-        sess.begin_prompt(start, headers);
+        let (start, ch, match_prefill) = begin(dec, sess, &mut st, prompt, &plan, &cfg, next)?;
         sess.start_lease(&mut st, dec, start);
-        // TODO DC9 / TT1: checkpoints that eviction keeps, and where the system part ends (a chunk ends
-        // at each of these positions)
-        let (keep, hdrs) = sess.keep(np - 1, cfg.ckpt_every);
+        let (keep, hdrs) = sess.keep(np - 1, cfg.ckpt_every > 0 || match_prefill);
         let mut g = Gen {
+            private_side: sess.private_side,
+            side_tool: None,
             w,
             prompt,
             cfg,
@@ -139,7 +133,8 @@ impl<'a> Gen<'a> {
             region: suffix::Region::Answer,
             keep,
             hdrs,
-            ch: Chunks::new(np, dec.ctx as usize),
+            ch,
+            match_prefill,
             pos: start,
             last_ck: start,
             ahead: None,
@@ -236,7 +231,7 @@ impl<'a> Gen<'a> {
         let (np, prompt) = (self.np, self.prompt);
         // The next request's history will differ from this sequence somewhere after the prompt: keep the
         // state of this point (unless the request resumed exactly here from a checkpoint).
-        if dec.checkpoint_at(np as u32 - 1) != Some(np as u32 - 1) {
+        if !self.private_side && dec.checkpoint_at(np as u32 - 1) != Some(np as u32 - 1) {
             let tok = self.spec.then(|| prompt[np - 1]);
             checkpoint(dec, &mut self.st, np - 1, tok, &self.keep)?;
         }
@@ -279,8 +274,6 @@ impl<'a> Gen<'a> {
             (self.cancelled, self.cut, self.phase) = (true, true, Phase::Done);
             return Ok(());
         }
-        // Prefill chunks first (TODO 7.1), of any size (7.7). A chunk with MTP cells needs the hidden
-        // row of the position before it: after a window (a resumed sequence) one quiet step comes first.
         let left = np - 1 - pos;
         let chunk = self.prompt_chunk(pos, cap);
         let fits = cfg.prefill && dec.prefill_fits(pos as u32, chunk as u32);
@@ -313,9 +306,13 @@ impl<'a> Gen<'a> {
                 self.ahead = Some((next.0, next.1, v));
             }
             self.pos += chunk;
+            sess.marks.chunks.push(pos..self.pos);
             let pos = self.pos;
+            // Save the last full batch before a partial tail. An append can
+            // still use it even if the usual checkpoint interval is longer.
+            let before_tail = self.match_prefill && self.ch.at(pos, &self.hdrs) == np - 1 - pos;
             if self.plan.due(cfg.ckpt_every, pos, self.last_ck, np)
-                || (self.hdrs.contains(&pos) && pos < np - 1)
+                || (cfg.ckpt_every > 0 && pos < np - 1 && (self.hdrs.contains(&pos) || before_tail))
             {
                 checkpoint(dec, &mut self.st, pos, None, &self.keep)?;
                 self.last_ck = pos;
@@ -324,7 +321,7 @@ impl<'a> Gen<'a> {
             if spec {
                 dec.draft(prompt[pos], pos as u32, 0)?;
             }
-            if cfg.prompt_window && !want_chunk && left > MAX_COLS {
+            if cfg.prompt_window && !want_chunk && left > MAX_COLS && !self.crosses_header(pos) {
                 let ids = &prompt[pos..pos + MAX_COLS];
                 gather::window(self.w, &prompt[..pos], ids, &mut self.window_ple);
                 dec.window_quiet(ids, pos as u32, &self.window_ple)?;
@@ -341,7 +338,9 @@ impl<'a> Gen<'a> {
                 self.pos += 1;
             }
             let pos = self.pos;
-            if self.plan.due(cfg.ckpt_every, pos, self.last_ck, np) {
+            if self.plan.due(cfg.ckpt_every, pos, self.last_ck, np)
+                || (cfg.ckpt_every > 0 && self.hdrs.contains(&pos) && pos < np - 1)
+            {
                 checkpoint(
                     dec,
                     &mut self.st,

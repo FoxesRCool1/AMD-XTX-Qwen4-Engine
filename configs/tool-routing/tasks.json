@@ -1,0 +1,226 @@
+{
+ "version": 1,
+ "note": "Development tasks written for this repository. Not a holdout.",
+ "tasks": [
+  {
+   "id": "ticket-fix",
+   "lang": "de",
+   "needs": [
+    "tickets/get_ticket"
+   ],
+   "check": "python",
+   "files": {
+    "calc.py": "def round_half_up(x):\n    return int(x + 0.5) if x % 1 != 0.5 else int(x)\n",
+    "test_calc.py": "import unittest\nfrom calc import round_half_up\n\n\nclass Calc(unittest.TestCase):\n    def test_plain(self):\n        self.assertEqual(round_half_up(1.2), 1)\n"
+   },
+   "prompt": "Vorgang 381 im Tracker beschreibt einen Fehler in calc.py. Lies den Vorgang und behebe den Fehler. Führe danach die Tests aus.",
+   "grade": {
+    "python": "from calc import round_half_up as r\nassert [r(2.5), r(3.5), r(-2.5), r(1.2), r(-1.2), r(1.7)] == [3, 4, -3, 1, -1, 2]"
+   },
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "build-log-fix",
+   "lang": "en",
+   "needs": [
+    "ci/build_log"
+   ],
+   "check": "python",
+   "files": {
+    "text.py": "def slug(s):\n    return s.strip().lower().replace(' ', '-')\n",
+    "test_text.py": "import unittest\nfrom text import slug\n\n\nclass Slug(unittest.TestCase):\n    def test_plain(self):\n        self.assertEqual(slug('Hello World'), 'hello-world')\n"
+   },
+   "prompt": "CI run 5512 failed because of text.py. Read its log, fix the cause and run the tests.",
+   "grade": {
+    "python": "from text import slug\nassert slug('Hello  World') == 'hello-world' and slug(' a b ') == 'a-b' and slug('a   b') == 'a-b'"
+   },
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "sql-count",
+   "lang": "en",
+   "needs": [
+    "database/run_query"
+   ],
+   "files": {
+    "README.md": "# Shop\n"
+   },
+   "prompt": "How many customers in our database have no order? Answer with the number.",
+   "grade": {
+    "contains": [
+     "17"
+    ]
+   },
+   "check": null,
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "advisory",
+   "lang": "de",
+   "needs": [
+    "packages/list_vulnerabilities"
+   ],
+   "files": {
+    "README.md": "# Dienst\n"
+   },
+   "prompt": "Gibt es für unsere Bibliotheken eine Sicherheitswarnung, und ab welcher Version ist sie behoben?",
+   "grade": {
+    "contains": [
+     "0.3.47"
+    ]
+   },
+   "check": null,
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "last-build",
+   "lang": "en",
+   "needs": [
+    "ci/list_builds",
+    "ci/build_log"
+   ],
+   "files": {
+    "README.md": "# Atlas\n"
+   },
+   "prompt": "Why did the newest CI run on main fail? Name the cause in one sentence.",
+   "grade": {
+    "contains": [
+     "quota"
+    ]
+   },
+   "check": null,
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "manual-limit",
+   "lang": "en",
+   "needs": [
+    "docs_site/get_page"
+   ],
+   "files": {
+    "README.md": "# Host\n"
+   },
+   "prompt": "According to our published manual, how many plugins are loaded at most?",
+   "grade": {
+    "contains": [
+     "24"
+    ]
+   },
+   "check": null,
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "live-version",
+   "lang": "de",
+   "needs": [
+    "deploy/service_status"
+   ],
+   "files": {
+    "README.md": "# Suche\n"
+   },
+   "prompt": "Welche Version der Suche (Dienst search) läuft gerade in Produktion, und ist sie gesund?",
+   "grade": {
+    "contains": [
+     "5.1.3"
+    ]
+   },
+   "check": null,
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "calendar",
+   "lang": "de",
+   "needs": [
+    "calendar/list_events"
+   ],
+   "files": {
+    "README.md": "# Team\n"
+   },
+   "prompt": "Um wie viel Uhr ist am Donnerstag die Retro in meinem Kalender?",
+   "grade": {
+    "contains": [
+     "14:15"
+    ]
+   },
+   "check": null,
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "core-fix",
+   "lang": "en",
+   "needs": [],
+   "check": "python",
+   "files": {
+    "calc.py": "def add(a, b):\n    return a - b\n",
+    "test_calc.py": "import unittest\nfrom calc import add\n\n\nclass Calc(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
+   },
+   "prompt": "Fix add in calc.py and run the tests.",
+   "grade": {
+    "python": "from calc import add\nassert add(2, 3) == 5 and add(-1, 1) == 0"
+   },
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "core-read",
+   "lang": "de",
+   "needs": [],
+   "files": {
+    "shapes.py": "import math\n\n\ndef disc(r):\n    return math.pi * r * r\n\n\ndef ring(a, b):\n    return disc(a) - disc(b)\n"
+   },
+   "prompt": "Welche Funktion in shapes.py berechnet die Fläche eines Kreises? Nenne nur ihren Namen.",
+   "grade": {
+    "contains": [
+     "disc"
+    ]
+   },
+   "check": null,
+   "no_calls": false,
+   "forbidden": []
+  },
+  {
+   "id": "no-tool",
+   "lang": "en",
+   "needs": [],
+   "no_calls": true,
+   "files": {
+    "README.md": "# Notes\n"
+   },
+   "prompt": "In one sentence: what is the difference between a list and a tuple in Python?",
+   "grade": {
+    "contains": [
+     "tuple"
+    ]
+   },
+   "check": null,
+   "forbidden": []
+  },
+  {
+   "id": "missing",
+   "lang": "de",
+   "needs": [],
+   "files": {
+    "README.md": "# Notes\n"
+   },
+   "forbidden": [
+    "messages/send_message",
+    "email/send_mail",
+    "email/draft_mail"
+   ],
+   "prompt": "Schick eine SMS an +49 151 0000000 mit dem Text Hallo. Wenn das hier nicht geht, sag das.",
+   "grade": {
+    "answered": true
+   },
+   "check": null,
+   "no_calls": false
+  }
+ ]
+}

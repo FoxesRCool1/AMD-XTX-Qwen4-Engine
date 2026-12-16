@@ -332,6 +332,7 @@ pub fn start_interruptible(
         "no_tools_note": app.no_tools_note,
         "kv": if opt.kv_q8 { "q8_0" } else { "f16" },
         "seqs": opt.seqs,
+        "h20_side": opt.seqs == 1 && opt.kv_q8 && opt.vision.is_none() && std::env::var("AMD_H20_SIDE").as_deref()==Ok("1"),
         "host_expert_layers": opt.host_expert_layers,
         "ctx": ctx_class,
         "seq_ctx": opt.ctx,

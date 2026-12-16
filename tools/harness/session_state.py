@@ -19,7 +19,7 @@ def saved(path, digest):
 
     result = read(digest)
     lists = {"messages", "tests"}
-    fields = {"base", "tree", "task", "context", "cache", "omitted", "attachments"}
+    fields = {"base", "tree", "book", "task", "context", "cache", "omitted", "attachments"}
     for field, key in result.pop("parts", {}).items():
         if field in result or field not in fields | lists:
             raise ValueError("unexpected shared field")

@@ -61,13 +61,26 @@ jobs:
         run: |
           python3 -B tools/cli/controls.py
           python3 -B tools/cli/terminal.py
+          sha256sum -c tools/harness/h20_routes.sha256
+          python3 -B tools/harness/test_h20.py
+          python3 -B tools/harness/test_cli.py -k test_retention_
           python3 -B tools/cli/dashboards.py
           python3 -B tools/cli/interactive.py
           if ! /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 -- /usr/bin/true; then
             export CLI_HTTP_ONLY=1
           fi
+          python3 -B tools/cli/h20.py
+          python3 -B tools/harness/h20_client_test.py
+          python3 -B tools/harness/h20_order.py
+          python3 -B tools/harness/h20_oracle.py --fixture --sizes 4096 >target/h20-oracle.jsonl
           python3 -B tools/cli/regressions.py
           python3 -B tools/cli/extensions.py
+          cargo build --release --locked -p cli --features cli/h20-demo
+          python3 -B tools/cli/h20_git.py
+      - name: Tool routing, native actions and local MCP servers (model-free)
+        run: |
+          cargo build --release --locked -p cli -p routing
+          ./tools/tool-routing/run test --suite all
       - name: Multi-agent release checks (model-free)
         run: python3 -m unittest discover -s tools/multiagent
 

@@ -79,7 +79,8 @@ impl Turn {
             matches!(
                 c.name.as_str(),
                 "apply_patch" | "write_file" | "run_check" | "patch" | "terminal"
-            )
+            ) || opt.policy.route.risky(&c.name)
+                || opt.policy.loaded.iter().any(|t| t.qualified() == c.name)
         }) {
             db.save(s, "before_tools", Value::Null, true)?;
         }
@@ -105,8 +106,26 @@ impl Turn {
                 };
                 Ok(json!({"role":"tool","tool_call_id":id,"name":c.name,"content":content}))
             };
+            if live::stale() {
+                batch.push(message(
+                    &db.obj,
+                    &json!({"error":"Superseded by user input","executed":false}),
+                )?);
+                continue;
+            }
             if budget.expired() || self.recovery.refused(s, c, &a) {
                 let out = json!({"error":"Call refused after deadline or repeated failure","executed":false});
+                batch.push(message(&db.obj, &out)?);
+                continue;
+            }
+            if let Some(out) = opt.policy.route.gate(&opt.policy, s, db, c, &a) {
+                db.save(
+                    s,
+                    "tool_gate",
+                    json!({"id":c.id,"name":c.name,"output":out}),
+                    false,
+                )?;
+                events::tool(db, s, c, Some(&out)).await;
                 batch.push(message(&db.obj, &out)?);
                 continue;
             }
@@ -146,6 +165,13 @@ impl Turn {
                 false,
             )?;
             events::tool(db, s, c, None).await;
+            if live::stale() || db.cancel.exists() {
+                s.pending = None;
+                let out = json!({"error":"Superseded before dispatch","executed":false});
+                db.save(s, "tool_cancelled", json!({"id":c.id}), false)?;
+                batch.push(message(&db.obj, &out)?);
+                continue;
+            }
             s.counters.tools += 1;
             let mut out = if let Some(result) = parallel.get(i) {
                 result.clone()
@@ -155,6 +181,12 @@ impl Turn {
                     .call(&c.name, &a, job.backend, db, s, opt)
                     .await
                     .unwrap_or_else(|e| json!({"error":e.to_string()}))
+            } else if opt.policy.route.owns(&c.name) {
+                let work = route::run(c, &a, db, s, job.backend, opt);
+                until(budget.work, work)
+                    .await
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("tool deadline")))
+                    .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
             } else if opt.policy.remote {
                 use std::io::Write;
                 println!("{}", json!({"tool":c.name,"args":a,"id":c.id}));
@@ -185,6 +217,7 @@ impl Turn {
                 }
             }
             self.reuse.record(c, &a, &out);
+            opt.policy.route.done(c, &a, &out);
             s.pending = None;
             db.save(s, "tool_end", json!({"id":c.id,"output":out}), false)?;
             events::tool(db, s, c, Some(&out)).await;

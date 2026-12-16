@@ -87,3 +87,20 @@ pub(super) fn report(direct: bool, data: &Value) {
         })
     );
 }
+
+/// Build features and the metadata of a reachable engine.
+pub(super) async fn doctor(kind: &str, backend: &Backend, opts: &Options) -> Result<()> {
+    let config = tokio::time::timeout(Duration::from_secs(5), backend.config())
+        .await?
+        .unwrap_or(Value::Null);
+    let mode = if opts.experiments.shadow_enabled() {
+        "shadow"
+    } else {
+        "disabled"
+    };
+    println!(
+        "{}",
+        json!({"schema":1,"backend":kind,"engine":config,"sandbox_installed":Path::new("/usr/bin/bwrap").exists(),"controller":mode,"native_build":cfg!(feature="native"),"blink_build":cfg!(feature="blink")})
+    );
+    Ok(())
+}

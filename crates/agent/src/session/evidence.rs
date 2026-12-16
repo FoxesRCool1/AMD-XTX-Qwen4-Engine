@@ -27,6 +27,24 @@ impl Store {
     }
 
     pub(crate) fn status(&self, state: &State) -> Value {
+        self.status_during(state, None)
+    }
+    /// `own` is the read-only call that asks. Its own record is not an open effect.
+    /// Any other pending call still leaves the state unverified.
+    pub(crate) fn status_during(&self, state: &State, own: Option<&str>) -> Value {
+        let settle = |s: &State| {
+            let mut s = s.clone();
+            s.pending = None;
+            s
+        };
+        let asks = |s: &State| own.is_some() && s.pending.as_deref() == own;
+        let settled;
+        let state = if asks(state) {
+            settled = settle(state);
+            &settled
+        } else {
+            state
+        };
         let mut report = state.status(&self.branch);
         if report["current"] != true {
             if !report["check"].is_null() {
@@ -36,7 +54,10 @@ impl Store {
         }
         let check = &report["check"];
         let valid = || -> Option<()> {
-            let actual = self.load(self.head, false).ok()?;
+            let mut actual = self.load(self.head, false).ok()?;
+            if asks(&actual) {
+                actual = settle(&actual);
+            }
             let saved = actual.status(&self.branch);
             if saved["current"] != true
                 || saved["check"] != *check

@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic bilingual families. Expand each template on every value in its group. Pair each contextual phrase with and without a merge target. No independent human validation.",
+  "development": ["Wie weit bist du?", "What would change?", "Abbruch!", "Switch to Q8.", "Push danach auch noch.", "Do something else next."],
+  "calibration": ["Fortschritt?", "Which is safer?", "Stop running.", "Change the current branch.", "Also verify this build.", "Afterwards write a separate guide."],
+  "test": [
+    ["status", ["Wie läuft {x}?", "Is {x} done?", "Hast du {x} schon getestet?", "Any progress on {x}?", "Status von {x}?", "Ist {x} fertig?"],["pytest","CMake","CI","Vulkan","Cargo","Q8","HIP","Node","Rust","Blink"]],
+    ["side", ["Warum verwendest du {x}?", "What is the alternative to {x}?", "Does {x} cost memory?", "Wäre {x} schneller?", "Erkläre {x}.", "How does {x} work?"],["WMMA","Q8","Vulkan","GDN","Q4","HIP","MTP","KV","ROCm","Blink"]],
+    ["steer", ["Bitte verwende ab jetzt nur {x}.", "Use {x} instead.", "Switch this task to {x}.", "Ändere das Ziel auf {x}.", "Nimm stattdessen {x}.", "Could you please fix {x}?"],["alpha","beta","gamma","delta","core","bench","release","setup","export","docs"]],
+    ["append", ["Teste denselben Build danach noch bei {x}.", "Also test this build at {x}.", "Check this result at {x} too.", "Prüfe das Ergebnis zusätzlich bei {x}.", "Teste danach auch {x}."],["1K","2K","4K","8K","16K","24K","32K","64K","96K","128K"]],
+    ["queue", ["Danach bitte unabhängig davon {x} lesen.", "As a separate task, review {x}.", "Als nächster Auftrag bitte {x} prüfen.", "Queue a separate review of {x}.", "After this, independently inspect {x}."],["README","LICENSE","CONTRIBUTING","CHANGELOG","Cargo.toml","docs","tests","examples","Dockerfile","Makefile"]],
+    ["stop", ["Stop{x}", "Stopp{x}", "Cancel this task{x}", "Alles anhalten{x}", "Halt sofort{x}", "Warte, falscher Branch{x}", "Stop everything{x}", "Bitte abbrechen{x}", "Stopp alles{x}", "Stop now{x}"],["","!","." ]]
+  ],
+  "context": ["Push das auch.", "Push danach auch noch.", "Auch pushen.", "Please push it too.", "Push the result.", "Dann bitte pushen.", "Push that as well.", "Push it afterwards.", "Push the merge too.", "Und dann pushen.", "Also push that.", "Push das Ergebnis.", "Ach ja, push danach auch noch.", "Push the commit too.", "Anschließend pushen.", "Push danach.", "Bitte auch pushen.", "Push it next.", "Push it after that.", "Pushen bitte.", "Bitte danach pushen.", "Und push das.", "Push it as well.", "Danach auch pushen.", "Push the new result.", "Dann pushen.", "Push this too.", "Auch das pushen.", "Finally push it.", "Push it too."],
+  "ambiguous": ["Mach das", "Okay", "Die zweite?", "Ship it?", "Ja", "weiter?"],
+  "mixed": ["Wie weit bist du und teste danach auch 32K.", "Status and also test this build at 4K."]
+}

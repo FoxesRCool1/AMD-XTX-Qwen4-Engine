@@ -197,6 +197,8 @@ impl Job<'_> {
             opt.experiments = Default::default();
             opt.policy.edit = edit;
             opt.policy.role = Some(name.into());
+            // Roles keep their fixed tools. A shared selection would mix their rights.
+            opt.policy.route = Default::default();
             opt.policy.check = None;
             opt.tokens = (opt.tokens / 10) * share;
             opt.rounds = (opt.rounds / 10) * share;

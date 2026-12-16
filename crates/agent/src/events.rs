@@ -66,7 +66,17 @@ pub async fn step(chat: &mut chat::Chat, line: &str, seq: &mut u64) -> Result<()
         println!("{e}");
     };
     let result = {
-        let work = FEED.scope(feed, chat.execute("chat", line, None, false));
+        let work = FEED.scope(feed, async {
+            if live::accepts(line)
+                && let Some(mut input) = chat.lines.rx.take()
+            {
+                let out = live::execute(chat, line, &mut input).await;
+                chat.lines.rx = Some(input);
+                out
+            } else {
+                chat.execute("chat", line, None, false).await
+            }
+        });
         tokio::pin!(work);
         loop {
             tokio::select! {
@@ -107,6 +117,8 @@ pub fn metrics(r: &wire::Reply, wall: f64) -> Value {
     let n = &r.usage["completion_tokens"];
     let confirmed = t["predicted_n"] == *n;
     json!({"output":n,"input":r.usage["prompt_tokens"],"used":r.usage["total_tokens"],
+        "h20":t["h20"],"prefix":t["prefix_n"],"prefill_tokens":t["prompt_n"],
+        "queue_ms":t["queue_ms"],"prompt_ms":t["prompt_ms"],"server_first_ms":t["ttft_ms"],
         "cached":r.usage["prompt_tokens_details"]["cached_tokens"],
         "decode":rate(n,seconds("predicted_ms").filter(|_|confirmed)),
         "prefill":rate(&t["prompt_n"],seconds("prompt_ms")),

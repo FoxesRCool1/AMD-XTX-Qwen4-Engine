@@ -41,6 +41,7 @@ struct Inputs {
 
 /// A job that is being served. (The generation is declared before what it borrows.)
 pub(super) struct Run<'w> {
+    pub(super) h20: Option<serde_json::Value>,
     checkpoint: Option<serde_json::Value>,
     pub(super) swarm_pair: Option<crate::worker::SwarmPair>,
     pub(super) sibling_rounds: usize,
@@ -127,7 +128,9 @@ impl<'w> Run<'w> {
         // still own their host buffers and can be resumed by later requests.
         let (mut cold, mut cold_park) = (None, None);
         let mut keep = (spec::Config::CKPT_EVERY, spec::Config::CKPT_GEN, shop.park);
-        if !req.cache_prompt {
+        if req.side().is_some() {
+            keep = (0, 0, 0);
+        } else if !req.cache_prompt {
             let mut stats = Box::<spec::Stats>::default();
             if let Err(e) = shop
                 .sess
@@ -173,6 +176,7 @@ impl<'w> Run<'w> {
         // SAFETY: `inputs` goes into the `Run` below, behind everything that borrows from it
         let inp: &'w Inputs = unsafe { inputs.get() };
         let mut run = Box::new(Run {
+            h20: None,
             checkpoint,
             swarm_pair: inp.req.swarm_pair.as_deref().copied(),
             sibling_rounds: 0,
@@ -223,10 +227,35 @@ impl<'w> Run<'w> {
         }
         if let Some(t) = opt.turn_start {
             sess.set_headers(&header_marks(prompt, t, opt.system_role));
+            if inp.req.scope.is_some() {
+                // A cold replay must split at the same fork as the resident
+                // prompt. Keep the final header split on both paths. Neither
+                // cold nor private requests publish intermediate checkpoints.
+                // Leave room for a short edit to the end of the user turn.
+                // A fork too close to the header misses such rewrites and
+                // forces a restore from a distant periodic checkpoint.
+                const TAIL: usize = 32;
+                let mut turns = prompt.iter().enumerate().rev().filter(|&(_, &id)| id == t);
+                if let Some((at, _)) = turns.next() {
+                    if !inp.req.cache_prompt
+                        && let Some((prior, _)) = turns.next()
+                    {
+                        sess.side_boundary(prior.saturating_sub(TAIL));
+                    }
+                    sess.side_boundary(at.saturating_sub(TAIL));
+                }
+            }
+        }
+        if inp.req.match_prefill {
+            sess.match_prefill();
         }
         let cfg = Settings {
             n,
-            depth: opt.depth,
+            depth: if inp.req.side().is_some() {
+                spec::Depth::Off
+            } else {
+                opt.depth
+            },
             params: self.params,
             eog: shop.eog,
             first_logits: false,
@@ -237,13 +266,21 @@ impl<'w> Run<'w> {
             park: self.keep.2,
             cancel: Some(&*inp.cancel),
             round_log: shop.round_log.is_some(),
-            suffix: opt.suffix,
+            suffix: if inp.req.side().is_some() {
+                None
+            } else {
+                opt.suffix
+            },
             images: cells,
         };
-        self.gen_ = Some(match beside {
+        let mut generation = match beside {
             Some(o) => Gen::start_beside(shop.w, shop.dec, sess, o, prompt, cfg)?,
             None => Gen::start(shop.w, shop.dec, sess, prompt, cfg)?,
-        });
+        };
+        if let Some(token) = inp.req.scope.as_ref().and_then(|s| s.tool_start) {
+            generation.exclude_side_tool(token);
+        }
+        self.gen_ = Some(generation);
         Ok(())
     }
 

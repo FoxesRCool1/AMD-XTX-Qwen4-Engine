@@ -5,7 +5,7 @@ use std::io::{self, BufRead};
 use tokio::sync::mpsc;
 
 pub struct Lines {
-    rx: Option<mpsc::Receiver<io::Result<String>>>,
+    pub(crate) rx: Option<mpsc::Receiver<io::Result<String>>>,
     pending: Option<String>,
 }
 
@@ -152,10 +152,15 @@ impl Job<'_> {
         if exp.draft_context {
             draft.prepared = Some(messages.clone());
         }
-        let mut req = json!({"model":"amd-engine","messages":messages,"tools":self.opt.policy.schemas_for(self.s),
+        let mut req = json!({"model":"amd-engine","messages":messages,"tools":self.opt.policy.shown(self.s),
             "tool_choice":"auto","max_tokens":1,"temperature":0,"seed":self.opt.seed,
             "amd_decision":{"mode":"disabled"}});
-        effort(&mut req, self.opt.effort.as_deref());
+        self.opt.configure(&mut req);
+        let mut projected = self.s.clone();
+        projected.anchor_pins();
+        projected
+            .book
+            .render(req["messages"].as_array_mut().unwrap())?;
         let mut ids = self.backend.tokens(&req).await?;
         let config = self.opt.settings.limit(self.backend.config().await?)?;
         let reserve = self.opt.per_call.min(self.opt.tokens) as usize

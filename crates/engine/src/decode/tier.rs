@@ -47,6 +47,9 @@ fn retained_prefix(prefix: u32, hot: u32, pos: u32, n: u32) -> u32 {
 }
 
 impl Tier {
+    pub(super) fn invalidate_after(&mut self, at: u32) {
+        self.m = self.m.min(at);
+    }
     pub(super) fn covers(groups: &[Tier; 2], len: u32) -> bool {
         groups.iter().all(|t| t.lo == 0 && t.hi >= len)
     }

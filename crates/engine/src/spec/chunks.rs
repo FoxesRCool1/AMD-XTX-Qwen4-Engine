@@ -1,6 +1,7 @@
 //! Prefill chunks of a prompt: their sizes, and how far they reach near the context's end.
 
 use crate::decode::pf_max;
+use std::ops::Range;
 
 /// Text chunks below this many cells are left to quiet windows and steps. A chunk of 16 … 60 cells
 /// costs about 45 ms whatever its size (it reads nearly every routed expert), a quiet window about
@@ -24,6 +25,7 @@ pub(super) fn chunk_min() -> usize {
 }
 
 /// The chunks of a prompt of `np` tokens in a context of `ctx` cells, at most `pf` cells each.
+#[derive(Clone, Copy)]
 pub(super) struct Chunks {
     np: usize,
     pf: usize,
@@ -42,8 +44,12 @@ impl Chunks {
     }
 
     /// Cells of the chunk at `pos` ([`len`]).
-    pub(super) fn at(&self, pos: usize) -> usize {
-        len(pos, self.np, self.pf, self.ctx)
+    pub(super) fn at(&self, pos: usize, headers: &[usize]) -> usize {
+        let to_header = headers
+            .iter()
+            .find(|&&h| h > pos)
+            .map_or(usize::MAX, |&h| h - pos);
+        len(pos, self.np, self.pf, self.ctx).min(to_header)
     }
 
     /// The fewest cells for which the chunk of `n` cells at `pos` goes through prefill: [`CHUNK_MIN`]
@@ -70,6 +76,34 @@ impl Chunks {
     /// How far chunks reach from `start` ([`end`]).
     pub(super) fn end(&self, start: usize) -> usize {
         end(start, self.np, self.pf, self.ctx)
+    }
+}
+
+/// TR10. A token match alone does not make a prefill checkpoint interchangeable
+/// with a cold start. Even the last, partial batch can differ when extended.
+pub(super) struct Cold<'a> {
+    pub chunks: Chunks,
+    pub headers: &'a [usize],
+}
+
+impl Cold<'_> {
+    /// End of the last identical, complete batch. Stop at any gap (quiet
+    /// steps or generated tokens), changed header, or differently sized batch.
+    pub(super) fn limit(&self, same: usize, stored: &[Range<usize>]) -> usize {
+        let mut ch = self.chunks;
+        let mut pos = 0;
+        for batch in stored {
+            if batch.start != pos || batch.end > same {
+                break;
+            }
+            let n = ch.at(pos, self.headers);
+            if batch.len() != n || n < ch.min(pos, n) || !fits(pos, n, ch.ctx) {
+                break;
+            }
+            ch.served(pos, n);
+            pos += n;
+        }
+        pos
     }
 }
 
@@ -108,6 +142,60 @@ fn end(start: usize, np: usize, pf: usize, ctx: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reuse_stops_before_a_changed_batch_even_if_tokens_match() {
+        let chunks = Chunks {
+            np: 2641,
+            pf: 1024,
+            ctx: 65536,
+            half_end: None,
+        };
+        let plan = Cold {
+            chunks,
+            headers: &[1300],
+        };
+        let full = [0..1024, 1024..1300, 1300..2324, 2324..2640];
+        assert_eq!(plan.limit(2640, &full), 2640);
+        assert_eq!(plan.limit(1900, &full), 1300);
+        assert_eq!(plan.limit(2640, &[]), 0);
+        let no_header = Cold {
+            chunks,
+            headers: &[],
+        };
+        assert_eq!(no_header.limit(2640, &full), 1024);
+        // A shorter last batch cannot be extended in place. A later
+        // matching end cannot repair an earlier split or a decode gap.
+        for tail in [vec![2324..2600, 2600..2640], vec![2325..2600, 2600..2640]] {
+            let mut stored = full[..3].to_vec();
+            stored.extend(tail);
+            assert_eq!(plan.limit(2640, &stored), 2324);
+        }
+    }
+
+    #[test]
+    fn reuse_preserves_small_scratch_tail_arithmetic() {
+        let plan = |np| Cold {
+            chunks: Chunks {
+                np,
+                pf: 1024,
+                ctx: 65536,
+                half_end: None,
+            },
+            headers: &[],
+        };
+        let tail = chunk_min().saturating_sub(1);
+        if tail == 0 {
+            return;
+        }
+        let end = 1024 + tail;
+        assert_eq!(plan(end + 1).limit(end, &[0..1024, 1024..end]), end);
+        let end = 2048 + tail;
+        assert_eq!(
+            plan(end + 1).limit(end, &[0..1024, 1024..2048, 2048..end]),
+            2048
+        );
+    }
 
     #[test]
     fn small_scratch_keeps_short_tail_on_prefill() {

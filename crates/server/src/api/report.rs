@@ -67,6 +67,9 @@ pub(super) fn timings(s: &GenStats) -> Value {
                 .collect::<serde_json::Map<_, _>>()
         }),
     });
+    if let Some(stats) = &s.session.h20 {
+        fields["h20"] = stats.clone();
+    }
     fields["sibling_rounds"] = json!(s.session.sibling_rounds);
     fields["pair_rounds"] = json!(s.session.pair_rounds);
     fields["prefill_wait_ms"] = json!(s.session.prefill_wait_s * 1e3);

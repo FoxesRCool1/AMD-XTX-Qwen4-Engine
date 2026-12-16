@@ -1,0 +1,118 @@
+# tools | German | English | hard: indirect, misspelled or close to another tool
+# a+b needs both, a/b accepts either, `-` needs no further tool. Synthetic, written for this repository.
+find_tickets | Such mir alle offenen Fehlerberichte zum Export | Are there bug reports about the export button? | haben wir dazu schon ein tiket ofen? 
+get_ticket | Lies dir Vorgang 381 durch, bevor du anfängst | Read through issue 381 before you start | was genau verlangt der Melder in #381?
+create_ticket | Halte den Fehler als neuen Vorgang im Tracker fest | Please open a new issue describing this bug | das sollten wir nicht vergessen, leg dafür was im tracker an
+close_ticket | Ticket 77 ist erledigt, mach es zu | Issue 77 is done, please resolve it | 77 hat sich erledigt weil es dasselbe ist wie 70
+assign_ticket | Gib Vorgang 15 an Mara weiter | Make Mara the owner of issue 15 | Mara kümmert sich ab jetzt um 15, trag das ein
+comment_ticket | Antworte in Vorgang 22, dass der Fix in Arbeit ist | Reply on issue 22 that a fix is under way | lass den melder von 22 wissen dass wir dran sind
+ticket_history | Wann wurde Vorgang 64 auf erledigt gesetzt? | When did issue 64 change to done, and by whom? | 64 war doch schon zu, wer hat das wieder aufgemacht
+list_pulls | Zeig mir alle noch nicht gemergten Merge Requests | List merge requests that are still open | wartet gerade irgendein PR auf uns?
+get_pull_diff | Welche Zeilen hat Merge Request 210 angefasst? | Show the patch of merge request 210 | ich will sehen was in 210 am code anders ist
+pull_checks | Ist die Pipeline für Merge Request 210 durch? | Is the pipeline for merge request 210 green? | kann ich 210 mergen oder ist da noch was rot?
+review_comments | Was hat der Reviewer an 210 bemängelt? | What feedback did the reviewer leave on 210? | muss ich bei 210 noch auf anmerkungen eingehen
+merge_pull | Führe Merge Request 210 in main zusammen | Bring merge request 210 into main | 210 ist freigegeben, rein damit
+request_review | Frag Jonas, ob er Merge Request 210 anschaut | Ask Jonas to look over merge request 210 | Jonas soll bei 210 nochmal drüberschauen
+list_builds | Welche CI-Läufe gab es heute auf dem Release-Branch? | Which CI runs happened today on the release branch? | ist main seit gestern durchgehend rot?
+build_log | Was hat CI-Lauf 5512 ausgegeben? | What did CI run 5512 print before it died? | warum ist lauf 5512 umgefallen
+retry_build | Stoß den fehlgeschlagenen CI-Lauf 5512 noch einmal an | Kick off CI run 5512 one more time | 5512 war nur ein netzwerkproblem, bitte nochmal
+cancel_build | Halte den CI-Lauf 5513 an | Stop CI run 5513, it is pointless | 5513 blockiert die runner, weg damit
+flaky_tests | Welche Tests schlagen mal fehl und mal nicht? | Which tests fail at random? | der test ist gestern rot, heute grün, ohne änderung. gibt es mehr davon?
+coverage_report | Welche Dateien sind kaum durch Tests abgedeckt? | Which files are barely covered by tests? | wie viel prozent von src/billing wird überhaupt getestet
+list_tables | Was für Tabellen gibt es im Schema billing? | Name all tables in the billing schema | was liegt da eigentlich alles in der db
+describe_table | Welche Indizes und Datentypen hat customers? | Which indexes and types does customers have? | ist email in customers eindeutig?
+run_query | Zähl die Kunden ohne Bestellung in der Datenbank | Count customers without an order in the database | wieviele zeilen in orders haben status null
+explain_query | Nutzt dieses SQL den Index oder liest es die ganze Tabelle? | Does this SQL use the index or scan the whole table? | das statement braucht 9 sekunden, wo bleibt die zeit
+apply_migration | Führe die Schemaänderung 0051 auf der Datenbank aus | Run schema change 0051 against the database | 0051 fehlt noch in der db, bitte nachziehen
+list_migrations | Sind alle Schemaänderungen eingespielt? | Are all schema changes applied? | ist die db auf dem stand von main?
+deploy_service | Roll die Suche in Version 5.1 in Produktion aus | Ship search 5.1 to production | 5.1 der suche kann live gehen
+rollback_service | Die Suche ist seit dem Release kaputt, nimm die vorige Version | Search broke after the release, go back to the previous version | mach das letzte deployment der suche rückgängig
+service_status | Ist die Suche gerade gesund und in welcher Version? | Is search healthy and at which version? | läuft auf staging schon die neue suche?
+list_releases | Wie oft haben wir die Suche im Mai ausgerollt? | How often did we roll out search in May? | wer hat die suche zuletzt deployed
+scale_service | Gib der Suche zwei Instanzen mehr | Give search two more instances | die suche ist überlastet, mehr replikas bitte
+search_logs | Such in den Laufzeit-Logs der Suche nach Timeouts | Look for timeouts in the runtime logs of search | hat die suche heute nacht irgendwo eine exception geworfen
+tail_logs | Was schreibt die Suche gerade ins Log? | What is search writing to its log right now? | die neuesten zeilen vom such-dienst bitte
+log_volume | Wie viele Logzeilen erzeugt die Suche pro Tag? | How many log lines a day does search produce? | unsere logs explodieren, wer ist schuld
+query_metric | Zeig die Fehlerrate der Suche über die letzten 30 Minuten | Show the error rate of search for the past 30 minutes | ist die antwortzeit seit 14 uhr schlechter geworden
+list_alerts | Schlägt das Monitoring gerade irgendwo Alarm? | Is monitoring raising any alarm at the moment? | brennt gerade was?
+silence_alert | Unterdrücke die Warnung zum Speicher für zwei Stunden | Suppress the memory warning for two hours | der alarm nervt, wir wissen bescheid, ruhe bis vier
+slo_report | Haben wir das Verfügbarkeitsziel der Suche diesen Monat gehalten? | Did search meet its availability target this month? | wieviel ausfall können wir uns diesen monat noch leisten
+search_docs | Wo steht im Handbuch, wie man Plugins einrichtet? | Where does the manual describe plugin setup? | ist irgendwo dokumentiert wie plugins gehen
+get_page | Lies mir die Handbuchseite guide/plugins vor | Read me the manual page guide/plugins | was steht unter guide/plugins
+update_page | Ergänze die Handbuchseite guide/plugins um ein Beispiel | Add an example to the manual page guide/plugins | die seite guide/plugins ist veraltet, schreib sie neu
+broken_links | Prüfe, ob das Handbuch auf nicht mehr vorhandene Seiten verweist | Check whether the manual points to pages that no longer exist | nutzer melden 404 beim klicken in der doku
+latest_version | Gibt es schon etwas Neueres als axum 0.8? | Is there anything newer than axum 0.8? | sind wir bei axum aktuell
+package_info | Unter welcher Lizenz steht minijinja? | Under which licence is minijinja published? | dürfen wir minijinja kommerziell nutzen
+list_vulnerabilities | Gibt es Sicherheitswarnungen zu unseren Bibliotheken? | Any security advisories for the libraries we use? | müssen wir wegen einer CVE was tun
+dependents | Wo in unserem Workspace wird regex als Abhängigkeit verwendet? | Which of our crates pull in regex? | können wir regex rauswerfen oder braucht das noch wer
+bump_dependency | Stell hyper im Manifest auf 1.8 um | Move hyper to 1.8 in the manifest | hyper ist zu alt, nimm 1.8
+list_events | Was steht am Donnerstag im Kalender? | What is on the calendar for Thursday? | bin ich donnerstag nachmittag verplant
+create_event | Blocke Donnerstag 14 Uhr eine Stunde für die Retro | Block an hour on Thursday at two for the retro | retro donnerstag 14 uhr, bitte eintragen
+find_slot | Finde eine Lücke, in der Mara und Jonas Zeit haben | Find a gap where both Mara and Jonas are available | wann passt es mara und jonas gleichzeitig
+cancel_event | Streich die Retro am Donnerstag | Drop the Thursday retro from the calendar | die retro fällt aus, nimm sie raus
+send_message | Gib im Kanal release Bescheid, dass 5.1 draußen ist | Let the release channel know that 5.1 is out | sag den anderen kurz bescheid dass 5.1 live ist
+search_messages | Hat im Chat jemand den Zertifikatsfehler erwähnt? | Did anyone mention the certificate error in chat? | wir hatten das doch neulich im channel besprochen
+read_thread | Fass mir die Unterhaltung aus Thread 88a zusammen | Sum up the conversation in thread 88a | was kam in 88a am ende raus
+search_mail | Hat uns der Auditor eine E-Mail geschickt? | Did the auditor email us? | da war doch eine mail mit dem vertrag
+draft_mail | Bereite eine Antwort an den Auditor vor, aber schick sie nicht ab | Prepare a reply to the auditor but do not send it | formulier schon mal was an den auditor
+send_mail | Der Entwurf an den Auditor passt, raus damit per Mail | The draft to the auditor is fine, send the mail | mail an den auditor kann raus
+find_document | Wo liegt die Präsentation vom Kickoff in der Ablage? | Where in the shared drive is the kickoff deck? | find die folien vom kickoff
+read_document | Öffne das Protokoll vom Kickoff aus der Ablage | Open the kickoff minutes from the shared drive | was wurde laut protokoll in der ablage beschlossen
+share_document | Jonas kommt nicht ans Protokoll in der Ablage, gib ihm Rechte | Jonas cannot open the minutes on the drive, grant access | jonas braucht zugriff auf das protokoll
+upload_file | Leg report.pdf in den gemeinsamen Ordner | Put report.pdf into the shared folder | die kollegen brauchen report.pdf in der ablage
+cpu_profile | Finde heraus, welche Funktion beim Import die meiste Rechenzeit braucht | Find the function that burns the most cycles during import | der import ist lahm, miss mal wo die zeit hingeht
+heap_profile | Der Speicherverbrauch wächst ständig, finde die Ursache | Memory keeps growing, find out what allocates it | nach einer stunde sind 8 gb weg, wer hält die
+compare_profiles | Stell die zwei gespeicherten Profile a.prof und b.prof gegenüber | Put the saved profiles a.prof and b.prof side by side | was ist zwischen a.prof und b.prof langsamer geworden
+find_references | Wer ruft load_config auf? | Who calls load_config? | wenn ich load_config umbenenne, was geht kaputt
+project_map | Wie ist dieses Projekt aufgebaut? | How is this project structured? | ich bin neu hier, wo fange ich an zu lesen
+recent_changes | Welche Dateien wurden seit Montag am meisten geändert? | Which files changed the most since Monday? | was haben die anderen gemacht während ich im urlaub war
+dead_code | Finde Code, der nie aufgerufen wird | Find code that is never called | was können wir gefahrlos löschen
+complexity_report | Wo stecken die verschachteltsten Funktionen? | Where are the most deeply nested functions? | welche funktion sollte man als erstes refaktorieren
+git_blame | Von wem stammt Zeile 112 in parser.rs? | Who wrote line 112 of parser.rs? | aus welchem commit kommt die zeile 112 in parser.rs
+list_containers | Ist der lokale Docker-Container mit Redis an? | Is the local Docker container with redis up? | was hab ich an containern rumliegen
+container_logs | Was gibt der lokale Container postgres aus? | What does the local postgres container print? | der postgres container stirbt sofort, was sagt er
+start_container | Fahr lokal einen Redis per Docker hoch | Bring up a local redis with Docker | ich brauch zum testen eben einen redis
+stop_container | Beende den lokalen Container postgres | Shut down the local postgres container | postgres container aus bitte
+image_size | Welche Schicht macht unser Docker-Image so riesig? | Which layer bloats our Docker image? | 2 gb für das image, woher kommt das
+gpu_usage | Wie stark ist die Grafikkarte ausgelastet? | How busy is the graphics card? | passt das modell noch in die karte
+disk_usage | Wie viel Platz ist auf /home noch frei? | How much room is left on /home? | no space left on device, wo klemmts
+process_list | Was frisst gerade den ganzen Arbeitsspeicher? | What is eating all the RAM right now? | der rechner ist zäh, wer ist schuld
+temperatures | Überhitzt der Prozessor? | Is the processor overheating? | der lüfter dreht voll auf, wie warm ist es
+get_forecast | Brauche ich am Samstag in Köln einen Schirm? | Do I need an umbrella in Cologne on Saturday? | kann man samstag in köln draußen grillen
+air_quality | Wie hoch ist der Feinstaub heute in Berlin? | How bad is the smog in Berlin today? | kann ich in berlin heute draußen joggen mit asthma
+convert_currency | Rechne 120 Franken in Euro um | Turn 120 francs into euros | was kosten 120 chf bei uns
+list_invoices | Welche Kundenrechnungen sind noch nicht bezahlt? | Which customer bills have not been paid yet? | wer schuldet uns noch geld
+cloud_costs | Welcher Dienst ist auf der Cloud-Rechnung am teuersten? | Which service costs the most on the cloud bill? | warum zahlen wir diesen monat soviel fürs hosting
+translate_text | Gib mir die Fehlermeldung auf Spanisch | Give me this error message in Spanish | der text muss auch auf französisch rein
+detect_language | Ist dieser Absatz Niederländisch oder Afrikaans? | Is this paragraph Dutch or Afrikaans? | was ist das für eine sprache
+missing_keys | Ist die italienische Oberfläche vollständig übersetzt? | Is the Italian interface fully translated? | italienische nutzer sehen teils englische texte
+list_secret_names | Welche Zugangsdaten sind für Produktion eingerichtet? | Which credentials exist for production? | gibt es für prod schon einen smtp key
+rotate_secret | Der SMTP-Schlüssel ist durchgesickert, ersetze ihn | The SMTP key leaked, replace it | wir müssen den smtp key austauschen
+open_page | Was steht gerade auf https://example.org? | What does https://example.org say right now? | schau mal was auf example.org steht
+take_screenshot | Zeig mir, wie die Preisseite im Browser aussieht | Show me what the pricing page looks like in the browser | sieht die preisseite auf 400 pixeln breite kaputt aus
+run_accessibility_audit | Können Screenreader die Preisseite bedienen? | Can screen readers use the pricing page? | sind die farben auf der preisseite kontrastreich genug
+measure_page_speed | Wie lange braucht die Preisseite, bis sie sichtbar ist? | How long until the pricing page is visible? | die preisseite ruckelt beim laden, miss das
+search_logs/query_metric | Seit wann antwortet die Suche mit Fehler 500? | Since when has search been returning 500s? |
+container_logs/search_logs | Was hat der Dienst worker zuletzt an Fehlern gemeldet? | What errors has the worker reported lately? |
+find_tickets+comment_ticket | Such den Vorgang zum Exportfehler und schreib dazu, dass er behoben ist | Find the issue about the export bug and note on it that it is fixed |
+pull_checks+merge_pull | Wenn die Pipeline von 310 grün ist, führ den Merge Request zusammen | If the pipeline of 310 is green, merge the request |
+list_builds+build_log | Hol das Log vom letzten CI-Lauf auf main | Get the log of the latest CI run on main |
+describe_table+run_query | Schau dir die Spalten von orders an und zähl dann die stornierten per SQL | Look at the columns of orders, then count the cancelled ones with SQL |
+find_slot+create_event | Finde eine freie halbe Stunde mit Mara und trag sie ein | Find a free half hour with Mara and put it in the calendar |
+latest_version+bump_dependency | Heb axum auf die neueste Version an | Upgrade axum to its newest release |
+draft_mail+send_mail | Schreib dem Hoster eine Mail wegen des Ausfalls und schick sie ab | Write the hoster a mail about the outage and send it |
+find_document+read_document | Such die Roadmap in der Ablage und sag mir, was im Herbst geplant ist | Find the roadmap on the drive and tell me what is planned for autumn |
+- | Benenne die Variable x in total um | Rename variable x to total | 
+- | Erklär mir, was diese Funktion macht | Explain what this function does | 
+- | Schreib einen Unittest für den Parser | Write a unit test for the parser | 
+- | Danke, das war alles | Thanks, that is all | 
+- | Was ist der Unterschied zwischen Arc und Rc? | What is the difference between Arc and Rc? | 
+- | Formuliere eine Commit-Nachricht für den Diff | Word a commit message for the diff | 
+- | Kürze diese Schleife | Shorten this loop | 
+- | Guten Morgen | Good morning | 
+- | Füge einen Kommentar über der Funktion ein | Put a comment above the function | 
+- | Warum kompiliert calc.rs nicht? | Why does calc.rs not compile? | 
+- | Implementiere eine Funktion, die Temperaturen umrechnet | Implement a function that converts temperatures | 
+- | Baue eine Klasse Calendar mit einer Methode add_event | Build a class Calendar with a method add_event | 
+- | Behebe den Fehler in send_message in chat.py | Fix the bug in send_message in chat.py | 
+- | Ändere den Text der Fehlermeldung in weather.rs | Change the error text in weather.rs | 

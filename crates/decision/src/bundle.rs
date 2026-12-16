@@ -35,7 +35,7 @@ struct Manifest {
 pub struct Bundle {
     meta: Manifest,
     weights: Vec<f32>,
-    encoder: Encoder,
+    encoder: std::sync::Arc<Encoder>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -111,9 +111,9 @@ impl Bundle {
             meta: m,
             weights,
             encoder: if ngram {
-                Encoder::Ngram
+                Encoder::Ngram.into()
             } else {
-                Encoder::blink(assets)?
+                Encoder::shared(assets)?
             },
         })
     }

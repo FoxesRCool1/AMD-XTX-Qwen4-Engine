@@ -1,6 +1,33 @@
 //! Where the system part of a prompt ends: the positions that get a chunk end and a kept checkpoint
 //! ([`super::Session::set_headers`], TODO DC9 / TT1).
 
+/// Consumed together before routing can switch or clear the live sequence.
+#[derive(Default)]
+pub(super) struct Incoming {
+    pub headers: Option<Vec<usize>>,
+    pub match_prefill: bool,
+    pub side: Option<usize>,
+}
+
+impl super::Session {
+    /// Where the system part of the next prompt ends: `marks` = the positions of its message starts
+    /// that can be such a point, ascending — the server passes the prompt's second `<|im_start|>`
+    /// (the template's own system block with the tool list ends there) and the first one that opens
+    /// a turn other than `system`. A prompt chunk ends at each and its checkpoint is kept, so a new
+    /// conversation, a compacted or a rewritten history on the same system part resumes behind it
+    /// (TODO DC9, TT1). A mark closer than [`MIN`] tokens to the one before (or to the
+    /// prompt's start) is left out: the chunk that would end there costs more than the tokens.
+    pub fn set_headers(&mut self, marks: &[usize]) {
+        self.next.headers = Some(points(marks, min()));
+    }
+
+    /// For the next text prompt, reuse only complete batches with the same
+    /// boundaries as a fresh prefill. This can require re-reading the tail.
+    pub fn match_prefill(&mut self) {
+        self.next.match_prefill = true;
+    }
+}
+
 /// A header position gets its chunk end and its checkpoint only this many tokens behind the one
 /// before it (TODO TT1). The cut costs one more prefill chunk on the pass that first reads the header
 /// (about 40–60 ms whatever its size); a resume behind it saves 1,024 tokens (0.2 s) or more. Without

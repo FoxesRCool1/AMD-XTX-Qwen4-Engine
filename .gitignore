@@ -28,3 +28,4 @@ bench/results/NR*/llama/
 
 # Local controller assets, development data and checkpoints
 /runs/decision/
+/runs/tool-routing/

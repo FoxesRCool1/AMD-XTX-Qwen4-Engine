@@ -32,18 +32,23 @@ pub(super) fn resume(
     prompt: &[u32],
     spec: bool,
     park: usize,
+    cold: Option<&chunks::Cold<'_>>,
 ) -> Result<usize> {
     let np = prompt.len();
     // Positions whose state can be kept: the common prefix with what the decoder holds, and never the
     // last prompt token (its step produces the first prediction). `r_live` = where the live sequence
     // can be resumed inside it.
     let same = common(prompt, &sess.seq[..sess.fed]).min(np - 1);
+    // Keep prefix_n about token identity. Only cache_n is limited by the
+    // arithmetic that produced each candidate's checkpoints.
+    let limit = |n, m: &session::Marks| cold.map_or(n, |c| c.limit(n, &m.chunks));
+    let usable = limit(same, &sess.marks);
     let r_live = if sess.spec != spec {
         0
-    } else if sess.fed > 0 && sess.fed <= same {
+    } else if sess.fed > 0 && sess.fed <= usable {
         sess.fed
     } else {
-        dec.checkpoint_at(same as u32).map_or(0, |c| c as usize)
+        dec.checkpoint_at(usable as u32).map_or(0, |c| c as usize)
     };
     // The same for the parked sequences: is one of them the better start?
     let mut shared = if sess.spec == spec { same } else { 0 };
@@ -64,14 +69,14 @@ pub(super) fn resume(
         .filter_map(|s| {
             let c = common(prompt, &s.seq).min(np - 1);
             shared = shared.max(c);
-            let r = s.p.checkpoint_at(c as u32)? as usize;
+            let r = s.p.checkpoint_at(limit(c, &s.marks) as u32)? as usize;
             (r >= r_live + SWAP_MIN || (r > r_live && s.marks.preferred(sess.hint.as_ref(), now)))
                 .then_some((r, s.used))
         })
         .max();
     // ... or another resident sequence (TODO MA2): its prefix is copied on the card and it stays
     // as it is. A parked sequence that reaches as far comes first: it leaves the shelf for it.
-    let fork = (sess.fork_source(dec, prompt, spec, &mut shared)).filter(|&(r, i)| {
+    let fork = (sess.fork_source(dec, prompt, spec, &mut shared, limit)).filter(|&(r, i)| {
         (r >= r_live + SWAP_MIN
             || (r > r_live
                 && sess.away[i]
@@ -175,7 +180,7 @@ pub(super) fn resume(
                 checkpoint(dec, st, r, None, &[r])?;
                 (r, r)
             }
-            None => (same, r_live),
+            None => (usable, r_live),
         },
     };
     if st.parked || st.park_refused || st.unparked || st.forked {
@@ -186,7 +191,7 @@ pub(super) fn resume(
         dec.reset()?;
         0
     } else {
-        // later checkpoints are no prefixes of this prompt (none exist when resuming at the end)
+        // Drop later checkpoints even if their tokens matched but their cuts differed.
         dec.checkpoint_trim(same as u32, false);
         if (st.unparked && stays) || st.forked {
             // the copy left the decoder at the checkpoint
@@ -230,35 +235,55 @@ pub(super) fn resume(
 
 /// The start of [`generate_in`]: [`resume`], a reset when an image cell lies where no chunk
 /// reaches from that start, the image cells placed, and the prompt added to the draft shortlist,
-/// each timed into `st` (TODO DC2). Returns the first position to decode.
-#[allow(clippy::too_many_arguments)]
+/// each timed into `st` (TODO DC2). Return the start and its prefill plan.
 pub(super) fn begin(
     dec: &mut Decoder,
     sess: &mut Session,
     st: &mut Stats,
     prompt: &[u32],
     plan: &images::Plan<'_>,
-    spec: bool,
-    park: usize,
-    prefill: bool,
-) -> Result<usize> {
+    cfg: &Settings<'_>,
+    next: header::Incoming,
+) -> Result<(usize, Chunks, bool)> {
     let (np, t) = (prompt.len(), Instant::now());
-    let mut start = resume(dec, sess, st, plan.ident(prompt), spec, park)?;
-    let ch = Chunks::new(np, dec.ctx as usize);
+    let mut ch = Chunks::new(np, dec.ctx as usize);
+    let match_prefill = next.match_prefill && cfg.prefill && cfg.images.is_empty();
+    let cold = match_prefill.then_some(chunks::Cold {
+        chunks: ch,
+        headers: next.headers.as_deref().unwrap_or_default(),
+    });
+    let spec = cfg.depth.drafts() > 0;
+    let mut start = resume(
+        dec,
+        sess,
+        st,
+        plan.ident(prompt),
+        spec,
+        cfg.park,
+        cold.as_ref(),
+    )?;
     // image cells that no chunk reaches from this start: the prompt is decoded from its beginning
-    if start > 0 && prefill && (ch.end(start)..np - 1).any(|c| plan.is_image(c)) {
+    if start > 0 && cfg.prefill && (ch.end(start)..np - 1).any(|c| plan.is_image(c)) {
         dec.reset()?;
         (start, st.reused, st.resume) = (0, 0, Resume::Reset);
     }
     st.pre_resume_s = t.elapsed().as_secs_f64();
-    plan.place(dec, start, np, prefill);
+    plan.place(dec, start, np, cfg.prefill);
     let t = Instant::now();
     // whatever is in the context is likely to be produced again: make it draftable
     for &tok in prompt {
         dec.shortlist_add(tok);
     }
     st.pre_short_s = t.elapsed().as_secs_f64();
-    Ok(start)
+    sess.begin_prompt(start, next);
+    if match_prefill {
+        // Restore the half-chunk state too. It decides which arithmetic
+        // a short tail after a 1024-token chunk must use.
+        for batch in &sess.marks.chunks {
+            ch.served(batch.start, batch.len());
+        }
+    }
+    Ok((start, ch, match_prefill))
 }
 
 #[cfg(test)]

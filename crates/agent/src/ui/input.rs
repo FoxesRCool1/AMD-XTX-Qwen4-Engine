@@ -67,7 +67,7 @@ impl Ui {
             self.show_dashboard(dashboard::View::Role(role.to_owned()));
             return;
         }
-        if self.busy(&line) {
+        if self.submit_live(&line, correct) || self.busy(&line) {
             return;
         }
         if line == "/copy" {
@@ -156,7 +156,7 @@ impl Ui {
         if self.history.len() >= 256 {
             self.history.pop_front();
         }
-        if !line.is_empty() && !private_command(&line) {
+        if !line.is_empty() && !private_command(&line) && self.live_input.is_none() {
             self.history.push_back(line.clone());
         }
         self.submit(line, correct);

@@ -22,5 +22,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 workspace = true
 
 [features]
+h20-demo = ["agent/h20-demo"]
 native = ["agent/native"]
 blink = ["agent/blink"]

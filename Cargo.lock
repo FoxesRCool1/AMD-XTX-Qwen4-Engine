@@ -25,12 +25,15 @@ dependencies = [
  "image",
  "libc",
  "model",
+ "proc-macro2",
  "regex",
+ "routing",
  "rusqlite",
  "serde",
  "serde_json",
  "server",
  "sha2",
+ "syn 2.0.119",
  "tokio",
  "tower",
  "unicode-segmentation",
@@ -1576,6 +1579,17 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "routing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "decision",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

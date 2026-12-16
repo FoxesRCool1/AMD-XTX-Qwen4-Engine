@@ -169,3 +169,11 @@ fn prefix_replay_and_eviction_are_independent() {
     assert!(!cache::estimate(&s.context["cache"], 1000, 600, 590, 2.).defer);
     assert!(!cache::estimate(&Value::Null, 1000, 995, 100, 2.).defer);
 }
+
+#[test]
+fn h20_pin_changes_leave_system_prefix_intact() {
+    let mut state = State::default();
+    let before = system(&state);
+    state.pins.push("Keep Q8".into());
+    assert_eq!(before, system(&state));
+}

@@ -13,18 +13,20 @@ from pathlib import Path
 if __package__:
     from .compaction_cases import CompactionCases
     from .experiment_cases import ExperimentCases
+    from .pin_cases import PinCases
     from .history_cases import HistoryCases
     from .session_state import saved
     from .swarm_cases import SwarmCases
 else:
     from compaction_cases import CompactionCases
     from experiment_cases import ExperimentCases
+    from pin_cases import PinCases
     from history_cases import HistoryCases
     from session_state import saved
     from swarm_cases import SwarmCases
 
 
-class TestAgent(CompactionCases, ExperimentCases, HistoryCases, SwarmCases, unittest.TestCase):
+class TestAgent(CompactionCases, ExperimentCases, HistoryCases, PinCases, SwarmCases, unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -6,13 +6,22 @@ fn boundary(pos: usize, next: usize, at: usize, np: usize) -> bool {
 }
 
 impl Gen<'_> {
+    /// The final prefill slice can include a short editable tail before
+    /// the generation header. Replay it from the real rendered text.
+    pub const SIDE_TAIL_MAX: u32 = 64;
+
+    pub fn side_ready(&self) -> bool {
+        self.phase == Phase::Prompt
+            && self.np - self.pos <= Self::SIDE_TAIL_MAX as usize
+            && self.pos > 0
+            && self.hdrs.last() == Some(&self.pos)
+    }
+
+    pub(super) fn crosses_header(&self, pos: usize) -> bool {
+        self.hdrs.iter().any(|&h| h > pos && h < pos + MAX_COLS)
+    }
     pub(super) fn prompt_chunk(&self, pos: usize, cap: usize) -> usize {
-        let to_header = self
-            .hdrs
-            .iter()
-            .find(|&&h| h > pos)
-            .map_or(usize::MAX, |&h| h - pos);
-        self.ch.at(pos).min(to_header).min(cap.max(64))
+        self.ch.at(pos, &self.hdrs).min(cap.max(64))
     }
 
     pub(super) fn fork_checkpoint(

@@ -19,10 +19,14 @@ mod control;
 mod controls;
 mod events;
 mod experiments;
+mod extend;
 mod history;
+mod intent;
+mod live;
 mod mcp;
 mod media;
 mod replay;
+mod route;
 mod runtime;
 mod session;
 mod skills;
@@ -87,6 +91,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         experiments: Default::default(),
         attachments: vec![],
     };
+    let mut setup = route::Setup::default();
     let mut keep = None;
     let mut collect = false;
     let mut native = Vec::<String>::new();
@@ -184,6 +189,8 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
                 task.extend(args);
                 break;
             }
+            "--direct-intents" => intent::widen(),
+            x if setup.option(x, &mut val)? => {}
             x if x.starts_with('-') => bail!("unknown option {x}"),
             _ => task.push(a),
         }
@@ -218,6 +225,10 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         "--attach needs run, chat or resume"
     );
     let root = Path::new(root).canonicalize()?;
+    opts.policy.route = route::Shared::open(&setup, &opts.policy)?;
+    if command == "catalog" {
+        return route::catalog(&root, session, &task, &opts);
+    }
     let status_only = matches!(command, "status" | "correct")
         || (command == "btw" && history::status_question(&task))
         || (command == "run"
@@ -274,19 +285,7 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         _ => bail!("unknown backend"),
     };
     if command == "doctor" {
-        let config = tokio::time::timeout(Duration::from_secs(5), backend.config())
-            .await?
-            .unwrap_or(Value::Null);
-        let mode = if opts.experiments.shadow_enabled() {
-            "shadow"
-        } else {
-            "disabled"
-        };
-        println!(
-            "{}",
-            json!({"schema":1,"backend":kind,"engine":config,"sandbox_installed":Path::new("/usr/bin/bwrap").exists(),"controller":mode,"native_build":cfg!(feature="native"),"blink_build":cfg!(feature="blink")})
-        );
-        return Ok(());
+        return controls::doctor(kind, &backend, &opts).await;
     }
     let (mut db, mut s) = session_store.context("missing session")?;
     if opts.policy.remote {
@@ -300,9 +299,9 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         media::attach(&mut db, &mut s, path)?;
     }
     let interactive = screen.enabled(json_mode);
-    let lines = experiments::Lines::new(
-        !interactive && command == "chat" && opts.experiments.draft_prefill && backend.is_native(),
-    )?;
+    let draft = opts.experiments.draft_prefill && backend.is_native();
+    let read = draft || (screen.events && live::enabled());
+    let lines = experiments::Lines::new(!interactive && command == "chat" && read)?;
     let mut chat = chat::Chat {
         db,
         s,

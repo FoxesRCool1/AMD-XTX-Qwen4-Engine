@@ -117,6 +117,11 @@ pub(super) fn restore(shop: &mut Shop<'_, '_, '_>, req: &GenRequest) -> gpu::Res
             shop.dec.snapshot_bytes(n)
         }) {
             Err(reason) => json!({"load":reason}),
+            // The disk format has no batch history. Avoid copying a payload
+            // that a greedy tool request would immediately discard in resume.
+            Ok(_) if req.match_prefill && !gpu::window_prefill() => {
+                json!({"load":"missing_prefill_plan"})
+            }
             Ok(source) => {
                 let (n, bytes) = (source.n, source.bytes);
                 let mut reason = "budget";

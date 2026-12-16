@@ -316,7 +316,7 @@ impl<'g> Decoder<'g> {
         Ok(t)
     }
 
-    /// Reads the logits of the last step (before the penalties, which are off unless `n_hist > 0`).
+    /// Reads the logits of the last step after in-place sampler penalties.
     pub fn logits(&self) -> Result<Vec<f32>> {
         let mut b = vec![0u8; N_VOCAB as usize * 4];
         self.gpu.download(

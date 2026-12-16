@@ -10,6 +10,30 @@ def response(content):
 
 
 class CompactionCases:
+    def test_retention_revocation_survives_failed_replacement(self):
+        replay = self.root / "replay"
+        self.call("pin", "Use Q8 for KV.")
+        replay.write_text(json.dumps([response("detail " * 400)]))
+        self.call("run", "--replay", replay, "review first")
+        self.call("unpin", "Use Q8 for KV.")
+        replay.write_text(json.dumps([response("ok")]))
+        self.call("run", "--replay", replay, "then reconsider")
+        original = self.call("recall")
+        head = self.revision("status")
+        self.assertEqual(original["pins"], [])
+        with self.db() as db:
+            db.execute("""CREATE TRIGGER lose_compaction BEFORE INSERT ON events
+                        WHEN NEW.kind = 'compact'
+                        BEGIN SELECT RAISE(ABORT, 'fixture interruption'); END""")
+        self.assertIn(b"fixture interruption", self.rejected("compact", "--replay", replay))
+        self.assertEqual(self.revision("status"), head)
+        self.assertEqual(self.call("recall"), original)
+        with self.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE kind='before_compact'").fetchone()[0], 0)
+            db.execute("DROP TRIGGER lose_compaction")
+        self.call("compact", "--replay", replay)
+        self.assertEqual(self.call("recall")["pins"], [])
+
     def test_decision_archive_survives_later_rewrites_and_gc(self):
         decision = "Decision: retain the existing cursor."
         text = f"{'one ' * 500}\n{decision}\n{'two ' * 500}"

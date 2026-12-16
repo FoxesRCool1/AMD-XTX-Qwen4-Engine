@@ -2,6 +2,12 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::sync::Arc;
+#[cfg(feature = "blink")]
+use std::{
+    path::PathBuf,
+    sync::{Mutex, Weak},
+};
 
 pub const SCHEMA: &str = include_str!("../../../configs/decision/features.json");
 pub const MODEL: &str = "728507cfe6788644c6186c18d883c3804468cd14fa317d938a596c12b34df88d";
@@ -124,6 +130,30 @@ impl Encoder {
                 (normalize(v), n, n > 256)
             }
         }
+    }
+    /// The normalized vector of one text, its token count and whether the middle was cut.
+    pub fn embed(&self, text: &str) -> (Vec<f32>, usize, bool) {
+        self.field(text)
+    }
+    /// One table per process and directory, however many consumers it has.
+    #[cfg(feature = "blink")]
+    pub fn shared(base: &Path) -> Result<Arc<Self>> {
+        static OPEN: Mutex<Vec<(PathBuf, Weak<Encoder>)>> = Mutex::new(Vec::new());
+        let mut open = OPEN.lock().map_err(|_| "encoder lock")?;
+        if let Some(e) = open
+            .iter()
+            .find_map(|(p, e)| (p == base).then(|| e.upgrade())?)
+        {
+            return Ok(e);
+        }
+        let e = Arc::new(Self::blink(base)?);
+        open.retain(|(_, e)| e.strong_count() > 0);
+        open.push((base.into(), Arc::downgrade(&e)));
+        Ok(e)
+    }
+    #[cfg(not(feature = "blink"))]
+    pub fn shared(_: &Path) -> Result<Arc<Self>> {
+        Err("blink feature required".into())
     }
     pub fn encode(&self, input: &Input) -> Result<Features> {
         let prev = input.previous.as_deref().unwrap_or("");

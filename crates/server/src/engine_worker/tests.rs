@@ -53,10 +53,12 @@ fn budget_refusal_unloads_and_next_job_retries() {
     for _ in 0..2 {
         tx.send(Command::Gen(Job {
             req: GenRequest {
+                scope: None,
                 checkpoint: false,
                 swarm_pair: None,
                 swarm: None,
                 cache_prompt: false,
+                match_prefill: false,
                 prompt: vec![1],
                 images: vec![],
                 max_tokens: 1,

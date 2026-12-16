@@ -1,0 +1,116 @@
+{
+ "tickets": {
+  "get_ticket": [
+   {
+    "args": {
+     "id": 381
+    },
+    "text": "#381 open, reported by Mara\nround_half_up in calc.py rounds 2.5 down to 2.\nExpected: halves are rounded away from zero, so 2.5 gives 3, 3.5 gives 4 and -2.5 gives -3. All other values keep rounding to the nearest integer.\nComment (Jonas): please do not change the function name."
+   }
+  ],
+  "find_tickets": [
+   {
+    "args": {},
+    "text": "#381 open: round_half_up rounds 2.5 to 2\n#402 closed: typo in README"
+   }
+  ]
+ },
+ "database": {
+  "run_query": [
+   {
+    "args": {},
+    "text": "count\n-----\n17\n(1 row)"
+   }
+  ],
+  "list_tables": [
+   {
+    "args": {},
+    "text": "customers\norders\ninvoices"
+   }
+  ],
+  "describe_table": [
+   {
+    "args": {
+     "table": "customers"
+    },
+    "text": "customers: id bigint primary key, email text unique, created timestamptz"
+   },
+   {
+    "args": {
+     "table": "orders"
+    },
+    "text": "orders: id bigint primary key, customer_id bigint references customers(id), status text"
+   }
+  ]
+ },
+ "packages": {
+  "list_vulnerabilities": [
+   {
+    "args": {},
+    "text": "1 advisory\ntime 0.3.36: RUSTSEC-2026-0009, denial of service through stack exhaustion. Fixed in 0.3.47."
+   }
+  ]
+ },
+ "ci": {
+  "list_builds": [
+   {
+    "args": {},
+    "text": "5520 main failed 09:14\n5519 main passed 08:02\n5518 release passed 07:40"
+   }
+  ],
+  "build_log": [
+   {
+    "args": {
+     "build": 5512
+    },
+    "text": "FAIL test_slug (test_text.Slug)\nAssertionError: 'hello--world' != 'hello-world'\nslug('Hello  World') must collapse repeated spaces into one dash\nRan 4 tests, 1 failed"
+   },
+   {
+    "args": {
+     "build": 5520
+    },
+    "text": "step 7/9: docker push\nerror: registry answered 507, storage quota of project atlas exceeded\npipeline aborted"
+   }
+  ]
+ },
+ "docs_site": {
+  "search_docs": [
+   {
+    "args": {},
+    "text": "guide/plugins: Installing and limiting plugins\nguide/setup: First steps"
+   }
+  ],
+  "get_page": [
+   {
+    "args": {
+     "path": "guide/plugins"
+    },
+    "text": "# Plugins\nPut a plugin into plugins/. At most 24 plugins are loaded. The limit is fixed at build time."
+   }
+  ]
+ },
+ "deploy": {
+  "service_status": [
+   {
+    "args": {
+     "service": "search"
+    },
+    "text": "search production: version 5.1.3, healthy, 6 of 6 instances ready"
+   }
+  ],
+  "list_releases": [
+   {
+    "args": {},
+    "text": "5.2.0 staging 2026-12-14 Mara\n5.1.3 production 2026-12-10 Jonas\n5.1.2 production 2026-12-01 Jonas"
+   }
+  ]
+ },
+ "calendar": {
+  "list_events": [
+   {
+    "args": {},
+    "text": "Donnerstag: 09:30 Planung, 14:15 Retro (Raum Elbe), 16:00 Gespräch mit dem Auditor"
+   }
+  ]
+ }
+}

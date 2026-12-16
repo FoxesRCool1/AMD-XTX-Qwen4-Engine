@@ -17,6 +17,7 @@ pub struct Policy {
     pub loaded: Vec<mcp::Loaded>,
     pub edit_handles: bool,
     pub repo_tools: bool,
+    pub route: route::Shared,
     pub remote: bool,
     pub pair_group: Option<String>,
     pub role: Option<String>,
@@ -78,6 +79,22 @@ impl Policy {
             });
         }
         schemas
+    }
+    /// What the last request of this turn showed, or would show without routing.
+    pub fn shown(&self, s: &State) -> Vec<Value> {
+        let routed = self.route.shown(self);
+        routed.unwrap_or_else(|| self.schemas_for(s))
+    }
+    /// Explicitly enabled tools that only the main agent may see.
+    fn extras(&self) -> Vec<Value> {
+        let mut list = vec![];
+        if self.role.is_none() && !self.remote {
+            if self.control_tools {
+                list.extend(control::native::schemas());
+            }
+            list.extend(self.loaded.iter().map(mcp::Loaded::function));
+        }
+        list
     }
     fn schemas(&self) -> Vec<Value> {
         let external = &[
@@ -141,20 +158,20 @@ impl Policy {
             }
             schemas.push(json!({"type":"function","function":{"name":name,"description":desc,"parameters":{"type":"object","properties":props,"required":required,"additionalProperties":false}}}));
         }
-        if self.role.is_none() && !self.remote {
-            if self.control_tools {
-                schemas.extend(control::native::schemas());
-            }
-            schemas.extend(self.loaded.iter().map(mcp::Loaded::function));
-        }
+        schemas.extend(self.extras());
         schemas
+    }
+    fn external(&self, name: &str) -> bool {
+        !self.remote && self.role.is_none() && self.loaded.iter().any(|t| t.qualified() == name)
     }
     pub fn validate(&self, c: &Call) -> Result<Value> {
         let a: Value = serde_json::from_str(&c.arguments)?;
-        if !self.remote
-            && self.role.is_none()
-            && self.loaded.iter().any(|t| t.qualified() == c.name)
-        {
+        // A routed call is checked against its schema at the gate, as feedback for the model.
+        if self.route.declared(&c.name)? {
+            ensure!(a.is_object(), "expected object");
+            return Ok(a);
+        }
+        if self.external(&c.name) {
             mcp::safe_text(&a.to_string())?;
             ensure!(a.is_object(), "expected object");
             return Ok(a);
@@ -325,8 +342,7 @@ pub async fn execute(
     a: &Value,
     staging: &mut check::Staging,
 ) -> Result<Value> {
-    if !policy.remote
-        && policy.role.is_none()
+    if policy.external(&c.name)
         && let Some(t) = policy.loaded.iter().find(|t| t.qualified() == c.name)
     {
         return t.invoke(obj, a).await;

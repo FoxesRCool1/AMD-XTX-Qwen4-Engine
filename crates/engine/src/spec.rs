@@ -39,6 +39,8 @@ pub use depth::Depth;
 mod accept;
 pub use accept::{Verdict, column_draws, commit_draws, verdict};
 mod session;
+mod side;
+pub use side::SideStart;
 mod shelf;
 pub mod suffix;
 pub mod swarm;

@@ -67,6 +67,52 @@ impl Ui {
             }
         }
     }
+    pub(super) fn submit_live(&mut self, line: &str, correct: bool) -> bool {
+        let Some(tx) = self.live_input.as_ref() else {
+            return false;
+        };
+        let cmd = line.split_whitespace().next().unwrap_or("");
+        if chat::command_line(line)
+            && !matches!(
+                cmd,
+                "/btw"
+                    | "/steer"
+                    | "/append"
+                    | "/status"
+                    | "/stop"
+                    | "/cancel"
+                    | "/side-cancel"
+                    | "/pin"
+                    | "/pin-id"
+                    | "/unpin"
+                    | "/unpin-id"
+                    | "/proceed"
+                    | "/before"
+                    | "/live-plan"
+                    | "/withdraw"
+                    | "/queue"
+            )
+            || line == "/queue"
+        {
+            return false;
+        }
+        let text = if correct {
+            format!("/steer {line}")
+        } else {
+            line.to_string()
+        };
+        if tx.try_send(Ok(text)).is_err() {
+            self.replace(line.to_string());
+            self.notice = "Live inbox full. Draft kept.".into();
+        } else {
+            if matches!(line, "/stop" | "/cancel") {
+                self.queue.clear();
+            }
+            self.notice = "Received".into();
+        }
+        self.dirty = true;
+        true
+    }
     pub(super) fn receive(&mut self, e: Value) {
         if e["branch"]
             .as_str()
@@ -126,18 +172,37 @@ impl Ui {
         match e["event"].as_str().unwrap_or("") {
             "request" => {
                 self.context = d.clone();
+                self.main_stream = false;
                 self.streamed = false;
                 self.notice = format!(
                     "Generating · {} · Esc stop",
                     e["branch"].as_str().unwrap_or("-")
                 );
             }
+            "live" => {
+                self.log.add(
+                    "· ",
+                    &format!("#{} {}", d["id"], d["text"].as_str().unwrap_or("")),
+                );
+                self.side_stream = false;
+                self.streamed = false;
+            }
+            "side_text" => {
+                if !self.side_stream {
+                    self.log.add("Side › ", "");
+                }
+                self.log.append(d.as_str().unwrap_or(""));
+                self.side_stream = true;
+                self.streamed = false;
+            }
             "text" => {
+                self.side_stream = false;
                 let text = d.as_str().unwrap_or("");
                 if !self.streamed {
                     self.log.add("  ", "");
                 }
                 self.log.append(text);
+                self.main_stream = true;
                 self.streamed = true;
             }
             "usage" => {
@@ -221,8 +286,12 @@ impl Ui {
                     self.dirty = true;
                     return;
                 }
+                if let Some(state) = data["live"]["outcome"].as_str() {
+                    self.log
+                        .add("· ", &format!("Job {} · {state}", data["live"]["job"]));
+                }
                 if let Some(a) = data["answer"].as_str() {
-                    if !self.streamed {
+                    if !(self.main_stream || line.starts_with("/btw ") && self.side_stream) {
                         self.log.add("  ", a);
                     }
                     let status = &data["status"];
@@ -268,6 +337,8 @@ impl Ui {
                 self.log.add("! ", &format!("{e:#}"))
             }
         }
+        self.side_stream = false;
+        self.main_stream = false;
         self.streamed = false;
         self.dirty = true;
     }

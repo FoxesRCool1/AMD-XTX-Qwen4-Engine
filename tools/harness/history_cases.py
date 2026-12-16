@@ -62,63 +62,6 @@ class HistoryCases:
         self.assertEqual(self.call("recall")["messages"][1]["content"], "A" * 800)
         self.assertEqual(self.call("recall")["pins"], ["use Vulkan"])
 
-    def test_retention_across_automatic_compactions(self):
-        (self.project / "data.py").write_text("x" * 5000)
-        seen = []
-        fact = "I selected MAPLE-472."
-
-        def reply(req):
-            i = len(seen)
-            seen.append(req["messages"])
-            if i % 2:
-                call = {"id": str(i), "function": {
-                    "name": "read_range", "arguments": '{"path":"data.py"}'}}
-                choice = {"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
-            else:
-                choice = {"message": {"content": fact if i == 0 else "Inspected."},
-                          "finish_reason": "stop"}
-            return {"choices": [choice], "usage": {"completion_tokens": 10}}
-
-        # A truncated active preview can now fit beside the next full read.
-        # Run enough turns to force at least five reductions even then.
-        turns = ["Choose a codename."] + [f"Inspect data.py again, iteration {i}." for i in range(13)]
-        commands = ["/pin Keep the project isolated.", *turns, "/context", "/recall", "/recall compact"]
-        output = subprocess.check_output(
-            self.cmd("chat", "--per-call", "64", *self.endpoint(reply, 11200)),
-            input="\n".join(commands) + "\n", text=True, env=self.env, timeout=15,
-        )
-        ctx, history, archived = [json.loads(s)["data"] for s in output.splitlines()[-3:]]
-        self.assertEqual(len(seen), 1 + 2 * (len(turns) - 1))
-        for messages in seen[1:]:
-            self.assertIn(fact, [m.get("content") for m in messages])
-            self.assertIn("Keep the project isolated.", messages[0]["content"])
-            self.assertLessEqual(len(json.dumps(messages).encode()) + 64 + 1536, 11200)
-            for i, message in enumerate(messages):
-                if message["role"] == "tool":
-                    self.assertEqual(messages[i-1]["tool_calls"][0]["id"], message["tool_call_id"])
-        self.assertEqual([m["content"] for m in history["messages"] if m["role"] == "user"], turns)
-        self.assertEqual(ctx["last"], archived["compaction"])
-        self.assertGreater(ctx["last"]["before"], ctx["last"]["after"])
-        self.assertTrue(ctx["last"]["groups_removed"] or ctx["last"]["excerpts"])
-        restored = self.call("recall", "compact")
-        # JSON parsing can round the duration by one floating-point step.
-        duration = restored["compaction"]["planning_ms"]
-        self.assertAlmostEqual(duration, archived["compaction"]["planning_ms"], places=9)
-        archived["compaction"]["planning_ms"] = duration
-        self.assertEqual(restored, archived)
-        with self.db() as db:
-            events = db.execute("select data from events where kind='compact'").fetchall()
-        self.assertGreaterEqual(len(events), 5)
-        self.assertTrue(all(1 <= json.loads(data)["probes"] <= 3 for data, in events))
-        before = str(ctx["last"]["source"])
-        self.assertEqual(self.call("recall", before)["messages"], archived["messages"])
-        self.call("gc", "--keep", "1", "--apply")
-        self.assertEqual(self.call("recall", "compact"), archived)
-        # Content hashes must be checked on recall, including after a restart.
-        archive = next(self.root.rglob(ctx["last"]["archive"]))
-        archive.write_text("[]")
-        self.assertIn(b"damaged object", self.rejected("recall", "compact"))
-
     def test_no_tests_and_v1_migration(self):
         self.assertFalse(self.call("check", "--check", "python")["valid"])
         self.assertFalse(self.call("status")["current"])
@@ -180,6 +123,9 @@ class HistoryCases:
         self.assertEqual(self.call("tree")[-1]["heads"], ["main", "new"])
 
     def test_retention_and_stale_merge(self):
+        # Empty pin sets now have distinct tombstones. Exercise sharing
+        # through a real immutable file across these distinct state roots.
+        (self.project / "shared.py").write_text("value = 1")
         first = self.revision("pin", "original")
         base = self.revision("unpin", "original")
         self.call("fork", "vulkan")

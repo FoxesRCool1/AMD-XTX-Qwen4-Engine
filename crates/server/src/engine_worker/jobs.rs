@@ -2,6 +2,7 @@
 //! resident sequences (TODO MA3) — the second starts while the first runs, they share every
 //! window while both produce tokens, and a third waits.
 
+mod side;
 use super::failure;
 use super::run::{Run, Shop, Start, exclusive, nothing};
 use crate::worker::{Command, Failure};
@@ -21,6 +22,8 @@ pub(super) fn serve_jobs(
 ) -> Result<(), Failure> {
     let mut runs: [Option<Box<Run>>; 2] = [None, None];
     let mut duo = Duo::default();
+    let mut owner: Option<String> = None;
+    let live = std::env::var("AMD_H20_SIDE").as_deref() == Ok("1");
     // test switches (TODO MA3): the cap of a prompt chunk beside a running generation, and from how
     // many tokens on a generation shares the card with the prompt behind it
     let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
@@ -54,7 +57,7 @@ pub(super) fn serve_jobs(
                         Err(_) => return Ok(()),
                     },
                 },
-                1 if shop.dec.seq_count() >= 2 => rx.try_recv().ok(),
+                1 if live || shop.dec.seq_count() >= 2 => rx.try_recv().ok(),
                 _ => None,
             };
         }
@@ -71,9 +74,12 @@ pub(super) fn serve_jobs(
                     || running.is_none_or(|r| {
                         // Let the first prompt create its checkpoints before starting a second one.
                         active == 1
-                            && shop.dec.seq_count() >= 2
+                            && (job.req.side().is_some() || shop.dec.seq_count() >= 2)
                             && !r.exclusive()
-                            && r.gen_.as_ref().is_some_and(|g| g.phase() != Phase::Prompt)
+                            && r.gen_.as_ref().is_some_and(|g| {
+                                g.phase() != Phase::Prompt
+                                    || (job.req.side().is_some() && g.side_ready())
+                            })
                             && !exclusive(&job.req)
                     })
             }
@@ -84,13 +90,40 @@ pub(super) fn serve_jobs(
                 nothing(job);
                 continue;
             }
+            if let Some(limit) = job.req.side() {
+                if owner.is_none() || owner.as_ref() != job.req.scope.as_ref().map(|s| &s.owner) {
+                    job.sink.finish(Err(Failure::Unavailable(
+                        "side snapshot belongs to another session or expired".into(),
+                    )));
+                    continue;
+                }
+                let main = runs.iter_mut().flatten().next().map(Box::as_mut);
+                if let Err(e) = side::serve(shop, job, limit, main) {
+                    return fatal(&mut runs, e);
+                }
+                // A main round may have completed while Side was running.
+                for slot in &mut runs {
+                    if let Some(r) = slot
+                        && r.done()
+                    {
+                        match r.stage_done(shop, &mut duo, None) {
+                            Ok(true) => *slot = None,
+                            Ok(false) => {}
+                            Err(e) => return fatal(&mut runs, failure(e)),
+                        }
+                    }
+                }
+                continue;
+            }
+            let scope = job.req.scope.as_ref().map(|s| s.owner.clone());
             let beside = running.and_then(|r| r.gen_.as_ref());
             match Run::start(shop, job, beside) {
                 Start::Run(r) => {
+                    owner = scope;
                     let free = runs.iter().position(Option::is_none).unwrap();
                     runs[free] = Some(r);
                 }
-                Start::Refused => {}
+                Start::Refused => owner = None,
                 Start::Fatal(f) => return fatal(&mut runs, f),
             }
         }

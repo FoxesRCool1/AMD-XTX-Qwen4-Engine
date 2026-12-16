@@ -11,10 +11,15 @@ amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
   --repo-tools (local paged search, byte-limited reads and artifact ranges)
   --close-turns (reserve the final request and up to 512 tokens for a blocked or budget report)
   --edit-handles (isolated-edit only, write_file needs a complete read of an existing file)
+  --direct-intents (answer status, context and settings requests without the model)
+  --tool-routing off|core|all|bm25|blink|hybrid|adaptive|shadow[:MODE] (default off)
+  --tool-cache k1|k2|k3|mixed --tool-k 5 --tool-budget 2048 --tool-catalog FILE
+  --tool-assets DIR (encoder, default AMD_DECISION_ASSETS) --tool-bundle DIR
   --shadow BUNDLE (blink feature) --draft-context --draft-prefill (native)
   run 'task'   apply relative/path    chat (one message per line, /quit exits)
   /status /btw QUESTION /check /context /compact /attach FILE /tree /diff [ID] /pick ID@TARGET
   /fork NAME /switch NAME /restore ID|last /recall [ID|compact [SOURCE]]
+  catalog list|explain ID|search TEXT|diagnose TEXT|revoke ID|allow ID (CLI only)
   correct WORKFLOW TEXT (stop active swarm and pin a correction)
   /merge NAME [INDEX | INDEX@ID [keep-both]]
   /pin TEXT /unpin TEXT /draft TEXT /submit /swarm [--feature] TASK /swarm2 [--feature] TASK
@@ -37,3 +42,9 @@ amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
   Enter send or queue   Alt+Enter correct text only   /queue edit   /copy last answer
   Use chat for session actions. See docs/cli-tui.md for scopes and limitations.
   Checks execute only with --check. Changes stay isolated until explicit apply.
+  /pin-id ID EVENT TEXT   /unpin-id ID EVENT   /recall lists IDs
+  Use a new EVENT for each change. Revoked pins stop applying. Old text can remain in history.
+  Live chat (opt-in AMD_H20_LIVE=explicit|rules|shadow with --tui or --events)
+  /status  /btw QUESTION  /side-cancel  /steer TEXT  /append TEXT  /queue TEXT
+  /before STEP TEXT   /withdraw STEP   /stop   /live-plan [JOB] New actions require normal permissions.
+  /live-resume JOB STEP resumes one unstarted queue entry after a stop. Inspect /live-plan first.

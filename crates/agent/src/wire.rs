@@ -124,7 +124,11 @@ impl Decoder {
         }
         Ok(())
     }
-    pub fn finish(mut self, sse: bool, recover: bool) -> Result<Reply> {
+    pub fn finish(self, sse: bool, recover: bool) -> Result<Reply> {
+        self.finish_turn(sse, recover, false)
+    }
+
+    pub fn finish_turn(mut self, sse: bool, recover: bool, superseded: bool) -> Result<Reply> {
         if sse {
             ensure!(self.done && self.buf.is_empty(), "truncated stream")
         } else {
@@ -134,7 +138,7 @@ impl Decoder {
         ensure!(r.usage["completion_tokens"].is_u64(), "missing usage");
         // A length cut can contain fragments of a mutating call. Only the
         // usage is meaningful, never its arguments or visible text.
-        if recover && r.finish == "length" {
+        if (recover || superseded) && r.finish == "length" {
             r.calls.clear();
             r.text.clear();
             return Ok(r);

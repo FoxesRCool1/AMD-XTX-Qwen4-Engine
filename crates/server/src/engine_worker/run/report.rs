@@ -3,7 +3,12 @@ use super::*;
 
 impl<'w> Run<'w> {
     /// Answers the job with `g`'s statistics.
-    pub(super) fn report(&mut self, shop: &mut Shop<'w, '_, '_>, mut g: Generated, shared: bool) {
+    pub(in crate::engine_worker) fn report(
+        &mut self,
+        shop: &mut Shop<'w, '_, '_>,
+        mut g: Generated,
+        shared: bool,
+    ) {
         // SAFETY: `self.inputs` is alive
         let req = &unsafe { self.inputs.get() }.req;
         let dec = &mut *shop.dec;
@@ -22,13 +27,16 @@ impl<'w> Run<'w> {
             std::mem::swap(&mut g.stats.cache_events, &mut cold.cache_events);
             g.stats.append_cache(&mut cold);
         }
-        if let Some(f) = shop.round_log.as_mut() {
+        if req.side().is_none()
+            && let Some(f) = shop.round_log.as_mut()
+        {
             write_rounds(f, &req.prompt, self.seed, &g);
         }
         #[cfg(feature = "transfer-profile")]
         shop.g.report_transfers("request");
         let s = &mut g.stats;
         let session = SessionTimes {
+            h20: self.h20.take(),
             checkpoint: self.checkpoint.take(),
             swarm: s.swarm.take(),
             pair_rounds: s.pair_rounds,
