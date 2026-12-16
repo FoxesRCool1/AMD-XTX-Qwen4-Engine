@@ -10,8 +10,8 @@ grows by a few thousand tokens per turn. Past --max-prompt tokens the conversati
 compaction does to the prefix). Between turns, by a fixed schedule:
   every 4th turn   the managed-memory side request (`qwen-memory`): another system prompt, so the live
                    sequence is left and has to be parked and found again
-  every 9th turn   a streamed request cut by closing the socket after 24 events; the turn is then
-                   sent again and must be answered
+  every 9th turn   close a live stream after 24 delta events, then resend the same turn.
+                   An early finish, stream error or failed retry fails the check.
   every 15th turn  a request with a small image (only with --images)
 Standard library only. Files: `requests.jsonl` (one row per request), `samples.csv` (every 10 s: VRAM,
 GTT, the server's resident memory), `summary.txt`. Exit 0 if no request failed and every cut request
@@ -29,9 +29,12 @@ import threading
 import time
 import urllib.parse
 import zlib
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(REPO, "bench", "workloads")
+CUT_EVENTS = 24
 
 
 def png(width, height, rgb):
@@ -54,7 +57,7 @@ class Card:
         for name in sorted(os.listdir(drm)) if os.path.isdir(drm) else []:
             dev = os.path.join(drm, name, "device")
             try:
-                total = int(open(os.path.join(dev, "mem_info_vram_total")).read())
+                total = int(Path(dev, "mem_info_vram_total").read_text())
             except (OSError, ValueError):
                 continue
             if total > best[0]:
@@ -63,7 +66,7 @@ class Card:
 
     def read(self, what):
         try:
-            return int(open(os.path.join(self.dev, what)).read()) >> 20
+            return int(Path(self.dev, what).read_text()) >> 20
         except (OSError, ValueError, TypeError):
             return -1
 
@@ -75,9 +78,9 @@ def server_rss(comm):
         if not pid.isdigit():
             continue
         try:
-            if open(f"/proc/{pid}/comm").read().strip() != comm[:15]:
+            if Path(f"/proc/{pid}/comm").read_text().strip() != comm[:15]:
                 continue
-            for line in open(f"/proc/{pid}/status"):
+            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
                 if line.startswith("VmRSS:"):
                     total += int(line.split()[1]) >> 10
                     found = True
@@ -86,20 +89,32 @@ def server_rss(comm):
     return total if found else -1
 
 
+def chat_choice(reply, field):
+    """Reject error frames and incomplete responses, including those sent with HTTP 200."""
+    if not isinstance(reply, dict) or "error" in reply:
+        raise ValueError(f"invalid chat response: {str(reply)[:200]}")
+    choices = reply.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ValueError("missing chat choice")
+    if field not in choices[0] or not isinstance(choices[0][field], dict):
+        raise ValueError(f"missing assistant {field}")
+    return choices[0]
+
+
 class Soak:
-    def __init__(self, a):
+    def __init__(self, a, rows):
         self.a = a
         u = urllib.parse.urlparse(a.url)
         self.host, self.port = u.hostname, u.port or 80
         self.rng = random.Random(a.seed)
         self.t0 = time.time()
         self.end = self.t0 + a.minutes * 60
-        self.rows = open(os.path.join(a.out, "requests.jsonl"), "w")
+        self.rows = rows
         self.card = Card()
         self.stop = threading.Event()
-        self.base = json.load(open(os.path.join(WORK, "qwen-toolcall.json")))
-        self.memory = json.load(open(os.path.join(WORK, "qwen-memory.json")))
-        self.filler = open(os.path.join(WORK, "long128k.txt"), errors="replace").read().split("\n")
+        self.base = json.loads(Path(WORK, "qwen-toolcall.json").read_text())
+        self.memory = json.loads(Path(WORK, "qwen-memory.json").read_text())
+        self.filler = Path(WORK, "long128k.txt").read_text(errors="replace").split("\n")
         self.count = {"turn": 0, "memory": 0, "cancel": 0, "image": 0, "failed": 0, "restart": 0,
                       "recovered": 0}
         self.rates = []
@@ -127,51 +142,69 @@ class Soak:
         row.update(more)
         self.rows.write(json.dumps(row) + "\n")
         self.rows.flush()
-        ok = status == 200
-        self.streak = 0 if ok or kind == "cancel" else self.streak + 1
-        if not ok and kind != "cancel":
+        ok = status == 200 and error is None
+        self.streak = 0 if ok else self.streak + 1
+        if not ok:
             self.count["failed"] += 1
         if ok and kind == "turn" and (t.get("predicted_n") or 0) >= 64 and t.get("predicted_per_second"):
             self.rates.append((row["t"], t["predicted_per_second"]))
         return row
 
+    @contextmanager
+    def request(self, body):
+        with closing(http.client.HTTPConnection(self.host, self.port, timeout=self.a.timeout)) as c:
+            c.request("POST", "/v1/chat/completions", json.dumps(body), {"Content-Type": "application/json"})
+            with c.getresponse() as r:
+                yield r
+
     def post(self, kind, body, **more):
         """A whole (unstreamed) request. Returns the reply or None."""
         t = time.time()
+        status = 0
         try:
-            c = http.client.HTTPConnection(self.host, self.port, timeout=self.a.timeout)
-            c.request("POST", "/v1/chat/completions", json.dumps(body), {"Content-Type": "application/json"})
-            r = c.getresponse()
-            text = r.read().decode(errors="replace")
-            c.close()
-            reply = json.loads(text) if r.status == 200 else None
-            self.log(kind, time.time() - t, r.status, reply, None if reply else text, **more)
-            return reply
+            with self.request(body) as r:
+                status = r.status
+                text = r.read().decode(errors="replace")
+            if status != 200:
+                raise ValueError(f"HTTP {status}: {text[:300]}")
+            reply = json.loads(text)
+            chat_choice(reply, "message")
         except (OSError, ValueError, http.client.HTTPException) as e:
-            self.log(kind, time.time() - t, 0, error=repr(e), **more)
+            self.log(kind, time.time() - t, status, error=repr(e), **more)
             return None
+        self.log(kind, time.time() - t, status, reply, **more)
+        return reply
 
     def cut(self, body):
-        """A streamed request, dropped by closing the socket after 24 events."""
+        """Return True only when the client closed a live stream at the intended event."""
         t = time.time()
+        status = 0
         events = 0
         try:
-            c = http.client.HTTPConnection(self.host, self.port, timeout=self.a.timeout)
-            c.request("POST", "/v1/chat/completions", json.dumps(dict(body, stream=True)),
-                      {"Content-Type": "application/json"})
-            r = c.getresponse()
-            status = r.status
-            while status == 200 and events < 24:
-                line = r.fp.readline()
-                if not line:
-                    break
-                events += line.startswith(b"data:")
-            c.sock.close() if c.sock else None
-            c.close()
-        except (OSError, http.client.HTTPException) as e:
-            self.log("cancel", time.time() - t, 0, error=repr(e), events=events)
-            return
+            with self.request(dict(body, stream=True)) as r:
+                status = r.status
+                if status != 200 or r.headers.get_content_type() != "text/event-stream":
+                    raise ValueError(f"expected a chat stream, got HTTP {status} {r.getheader('Content-Type')}")
+                # Read decoded HTTP lines. A chunk boundary can split a data line.
+                for line in r:
+                    if not line.startswith(b"data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == b"[DONE]":
+                        raise ValueError("stream completed before cancellation")
+                    choice = chat_choice(json.loads(payload), "delta")
+                    if choice.get("finish_reason") is not None:
+                        raise ValueError("stream finished before cancellation")
+                    events += 1
+                    if events == CUT_EVENTS:
+                        break
+                else:
+                    raise ValueError("stream ended before cancellation")
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            self.log("cancel", time.time() - t, status, error=repr(e), events=events)
+            return False
         self.log("cancel", time.time() - t, status, events=events)
+        return True
 
     # the conversation --------------------------------------------------------------------------
 
@@ -204,17 +237,18 @@ class Soak:
                 return False
             turn += 1
             body = self.body(self.base, messages, self.a.tokens)
+            cut = False
             if turn % 9 == 0:
                 self.count["cancel"] += 1
-                self.cut(body)
-            reply = self.post("turn", body, after_cancel=turn % 9 == 0, messages=len(messages))
+                cut = self.cut(body)
+            reply = self.post("turn", body, after_cancel=cut, messages=len(messages))
             if reply is None:
                 time.sleep(5)
                 messages = list(self.base["messages"])
                 self.count["restart"] += 1
                 continue
             self.count["turn"] += 1
-            self.count["recovered"] += turn % 9 == 0
+            self.count["recovered"] += cut
             self.extend(messages, reply)
             if turn % 4 == 0:
                 self.count["memory"] += 1
@@ -241,7 +275,8 @@ class Soak:
                 f.flush()
 
     def summary(self, finished):
-        rows = [line.split(",") for line in open(os.path.join(self.a.out, "samples.csv")).read().split("\n")[1:] if line]
+        samples = Path(self.a.out, "samples.csv").read_text().splitlines()
+        rows = [line.split(",") for line in samples[1:] if line]
         out = [f"minutes {((time.time() - self.t0) / 60):.1f} of {self.a.minutes}, ran to the end: {finished}",
                "requests: " + ", ".join(f"{k} {v}" for k, v in self.count.items())]
         for i, name in ((1, "VRAM"), (2, "GTT"), (3, "server resident")):
@@ -263,7 +298,7 @@ class Soak:
         cancels_ok = self.count["recovered"] == self.count["cancel"]
         out.append(f"cut requests answered afterwards: {self.count['recovered']} of {self.count['cancel']}")
         text = "\n".join(out)
-        open(os.path.join(self.a.out, "summary.txt"), "w").write(text + "\n")
+        Path(self.a.out, "summary.txt").write_text(text + "\n")
         print(text)
         return finished and self.count["failed"] == 0 and cancels_ok
 
@@ -282,15 +317,17 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    s = Soak(a)
-    sampler = threading.Thread(target=s.sample, daemon=True)
-    sampler.start()
-    try:
-        finished = s.run()
-    except KeyboardInterrupt:
-        finished = False
-    s.stop.set()
-    sampler.join(timeout=15)
+    with Path(a.out, "requests.jsonl").open("w") as rows:
+        s = Soak(a, rows)
+        sampler = threading.Thread(target=s.sample, daemon=True)
+        sampler.start()
+        try:
+            finished = s.run()
+        except KeyboardInterrupt:
+            finished = False
+        finally:
+            s.stop.set()
+            sampler.join(timeout=15)
     sys.exit(0 if s.summary(finished) else 1)
 
 

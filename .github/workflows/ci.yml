@@ -83,6 +83,8 @@ jobs:
           ./tools/tool-routing/run test --suite all
       - name: Multi-agent release checks (model-free)
         run: python3 -m unittest discover -s tools/multiagent
+      - name: Agent soak cancellation checks (model-free)
+        run: python3 -IB tools/test_soak.py
 
   style:
     name: format, file length
