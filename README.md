@@ -1,7 +1,27 @@
-# AMD-Engine
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/crimson-dark.svg">
+    <img src="docs/brand/crimson-light.svg" alt="Crimson" width="420">
+  </picture>
+</h1>
 
-Run **Qwen4-35B-A3B** on a single **Radeon RX 7900 XTX (24 GB)** with up to 262,144 tokens of context.
-The Rust server uses Vulkan on Linux and supports OpenAI and Anthropic chat APIs.
+<p align="center">
+  <strong>Run Qwen4-35B-A3B locally on a single AMD Radeon RX 7900 XTX.</strong>
+</p>
+
+<p align="center">
+  Up to 262,144 tokens of context on 24 GB of VRAM.<br>
+  Built in Rust with Vulkan on Linux. Supports OpenAI and Anthropic chat APIs.
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <strong><a href="#quick-start">Quick start</a></strong> ·
+  <a href="docs/setup.md">Hardware &amp; setup</a> ·
+  <a href="docs/server.md">API</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="#guides">Guides</a>
+</p>
 
 ## Performance
 
@@ -29,8 +49,8 @@ Medians, except for one cold 250K request. Cold timings use the default build. D
 1. Clone the engine.
 
    ```sh
-   git clone https://github.com/Maggus407/AMD-Engine.git
-   cd AMD-Engine
+   git clone https://github.com/Maggus407/Crimson.git
+   cd Crimson
    ```
 
 2. Download **both** Unsloth `UD-IQ4_XS` files. Keep them together with their original filenames.

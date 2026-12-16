@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 884 208" width="884" height="208" role="img" aria-label="Crimson">
+  <g transform="translate(12 20) scale(.5)">
+    <path fill="#DC143C" d="M0 88 96 0v90L0 168ZM108 2l68 75-68 79ZM0 182l96-78v232L0 258ZM108 172l68-79v169l-68 72Z"/>
+  </g>
+  <g transform="translate(143 54)" fill="#101318" fill-rule="evenodd">
+    <path d="M95 19 77 36C63 17 28 20 28 50S63 83 77 64L95 81C68 119 0 105 0 50S68-19 95 19Z"/>
+    <path transform="translate(111)" d="M0 0H46C93 0 101 49 69 67L91 100H59L40 72H27V100H0ZM27 22V50H44C65 50 65 22 44 22Z"/>
+    <path d="M220 0H247V100H220Z"/>
+    <path transform="translate(271)" d="M0 100V0H26L55 52 84 0H110V100H84V45L62 84H48L26 45V100Z"/>
+    <path transform="translate(399)" d="M82 10 71 30C56 20 30 18 30 28C30 42 84 32 84 69C84 105 32 111 0 89L12 69C30 82 56 83 56 73C56 59 3 68 3 32C3 1 43-12 82 10Z"/>
+    <path d="M497 50a53 52 0 1 0 106 0 53 52 0 1 0-106 0M525 50a25 28 0 1 0 50 0 25 28 0 1 0-50 0"/>
+    <path transform="translate(622)" d="M0 100V0H23L67 54V0H94V100H71L27 46V100Z"/>
+  </g>
+</svg>
