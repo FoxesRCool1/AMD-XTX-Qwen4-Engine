@@ -35,7 +35,7 @@ your client to `http://127.0.0.1:8090` using the [OpenAI or Anthropic API](docs/
 The default model ID is `amd-engine`.
 
 <p align="center">
-  <a href="docs/harness/images/crimson-terminal-en.svg"><img src="docs/harness/images/crimson-terminal-en.svg" width="49%" alt="Completed conversation with a collapsed code block, an unverified result and the follow-up answer"></a>
+  <a href="docs/harness/images/crimson-terminal-en.svg"><img src="docs/harness/images/crimson-terminal-en.svg" width="70%" alt="Completed conversation with a collapsed code block, an unverified result and the follow-up answer"></a>
 </p>
 
 - **Follow long answers.** Keep the task in view as code streams, queue a follow-up and keep typing your next draft.
