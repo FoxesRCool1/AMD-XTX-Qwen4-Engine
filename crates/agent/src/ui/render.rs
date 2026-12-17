@@ -143,14 +143,20 @@ impl Ui {
             vec![here, model]
         }
     }
-    fn editor_rows(&self, w: usize, h: usize) -> Vec<String> {
-        let cursor = if self.ascii { "|" } else { "▏" };
+    pub(super) fn editor_rows(&self, w: usize, h: usize) -> Vec<String> {
+        let cursor = if self.ascii {
+            "|"
+        } else if self.styled() {
+            "▊"
+        } else {
+            "▏"
+        };
         let prompt = if w > 2 { "> " } else { "" };
         let prefix = format!(
             "{prompt}{}{cursor}",
             display_text(&self.draft[..self.pos], self.ascii)
         );
-        let draft = wrap(
+        let mut draft = wrap(
             &format!(
                 "{prefix}{}",
                 display_text(&self.draft[self.pos..], self.ascii)
@@ -158,12 +164,16 @@ impl Ui {
             w,
         );
         let n = draft.len().min((h / 3).max(1));
-        let last = if self.pos == self.draft.len() {
-            draft.len()
-        } else {
-            wrap(&prefix, w).len().min(draft.len()).max(n)
-        };
-        draft[last - n..last].to_vec()
+        let before = wrap(&prefix, w);
+        let at = before.len().min(draft.len()) - 1;
+        let last = (at + 1).max(n);
+        if self.styled() {
+            let byte = before.last().unwrap().len() - cursor.len();
+            for (i, line) in draft.iter_mut().enumerate().take(last).skip(last - n) {
+                *line = self.editor_line(line, w, i == 0, (i == at).then_some(byte));
+            }
+        }
+        draft.drain(last - n..last).collect()
     }
 
     fn flat(&self, text: &str, ink: Ink, w: usize) -> String {
@@ -176,7 +186,7 @@ impl Ui {
         format!("{}{text}{}", self.ink(ink), " ".repeat(pad))
     }
 
-    fn panel_rows(&self, w: usize, h: usize) -> Vec<String> {
+    pub(super) fn panel_rows(&self, w: usize, h: usize) -> Vec<String> {
         if h == 0 {
             return vec![];
         }
@@ -220,6 +230,9 @@ impl Ui {
     pub fn render(&self) -> String {
         let w = self.w.saturating_sub(1).max(1);
         let h = self.h.max(1);
+        if self.styled() {
+            return self.conversation(w - 1, h);
+        }
         let editor = self.editor_rows(w, h);
         let waiting = self.waiting();
         let show_wait = waiting.is_some() && h > editor.len();

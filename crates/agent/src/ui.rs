@@ -15,8 +15,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod admission;
+mod chrome;
 mod dashboard;
 mod git;
+mod highlight;
 mod input;
 mod menu;
 mod panels;
@@ -270,7 +272,7 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[Stri
     let mut ui = Ui {
         w: w.into(),
         h: h.into(),
-        mono: std::env::var_os("NO_COLOR").is_some(),
+        mono: std::env::var_os("NO_COLOR").is_some_and(|s| !s.is_empty()),
         truecolor: matches!(
             std::env::var("COLORTERM").as_deref(),
             Ok("truecolor" | "24bit")
@@ -296,12 +298,7 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[Stri
         lost: None,
     };
     let ui = &mut screen.ui;
-    ui.log.add(
-        Role::Plain,
-        "Crimson    F5 Engine    Ctrl+P actions    /help",
-    );
-    // The error output disappears behind the terminal client.
-    notes.iter().for_each(|note| ui.log.add(Role::Status, note));
+    ui.log.welcome(notes);
     ui.enqueue("/engine refresh", Placement::Back);
     // A server that does not answer is asked after 2, 4, 8 and then every 15 seconds, and soon after a key.
     let (mut asked, mut wait) = (tokio::time::Instant::now(), RETRY);

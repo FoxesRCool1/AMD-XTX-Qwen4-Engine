@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="852" viewBox="0 0 1360 852" font-family="DejaVu Sans Mono,monospace" font-size="18" fill="#ededf1" xml:space="preserve">
+  <title>Crimson terminal — streaming code with a queued question</title>
+  <desc>The active request stays above a JavaScript code block. A queued question and an unsent draft appear in separate rows below.</desc>
+  <rect width="1360" height="852" fill="#111114"/>
+  <text x="30" y="40" fill="#ff627a" font-weight="bold">◆ CRIMSON</text>
+  <text x="171" y="40" fill="#adb0bb">~/Testing/GameTest   ·  main</text>
+  <text x="810" y="40" fill="#ff627a" font-weight="bold">Generating</text>
+  <text x="951" y="40" fill="#adb0bb">·   Qwen4-35B-A3B   ·   6.6k / 131k</text>
+  <rect x="30" y="58" width="1300" height="1" fill="#343438"/>
+  <rect x="30" y="80" width="1300" height="60" fill="#25252b"/>
+  <rect x="30" y="80" width="4" height="60" fill="#ff506c"/>
+  <text x="53" y="117" fill="#ff627a" font-weight="bold">› YOU</text>
+  <text x="130" y="117">Build me a retro browser shooter. Keep everything in a single index.html file.</text>
+  <text x="1252" y="117" fill="#adb0bb">15:42</text>
+  <text x="53" y="179">I’m adding the crosshair and health bar.</text>
+  <rect x="53" y="204" width="1277" height="378" fill="#19191e"/>
+  <text x="74" y="234" fill="#adb0bb">index.html</text>
+  <text x="215" y="234" fill="#9696a3">JavaScript</text>
+  <text x="1307" y="234" text-anchor="end" fill="#adb0bb">… 182 lines above</text>
+  <rect x="74" y="248" width="1235" height="1" fill="#343438"/>
+  <g fill="#9696a3">
+    <text x="74" y="278">183</text>
+    <text x="74" y="306">184</text>
+    <text x="74" y="334">185</text>
+    <text x="74" y="362">186</text>
+    <text x="74" y="390">187</text>
+    <text x="74" y="418">188</text>
+    <text x="74" y="446">189</text>
+    <text x="74" y="474">190</text>
+    <text x="74" y="502">191</text>
+    <text x="74" y="530">192</text>
+    <text x="74" y="558">193</text>
+  </g>
+  <text x="128" y="278"><tspan fill="#c7a7ff">function</tspan> <tspan fill="#98caf8">drawHud</tspan>(ctx, player) {</text>
+  <text x="150" y="306"><tspan fill="#c7a7ff">const</tspan> x = canvas.width / <tspan fill="#fac677">2</tspan>;</text>
+  <text x="150" y="334"><tspan fill="#c7a7ff">const</tspan> y = canvas.height / <tspan fill="#fac677">2</tspan>;</text>
+  <text x="150" y="362" fill="#9696a3">// Crosshair</text>
+  <text x="150" y="390">ctx.<tspan fill="#98caf8">fillRect</tspan>(x - <tspan fill="#fac677">6</tspan>, y, <tspan fill="#fac677">12</tspan>, <tspan fill="#fac677">1</tspan>);</text>
+  <text x="150" y="418">ctx.<tspan fill="#98caf8">fillRect</tspan>(x, y - <tspan fill="#fac677">6</tspan>, <tspan fill="#fac677">1</tspan>, <tspan fill="#fac677">12</tspan>);</text>
+  <text x="150" y="474" fill="#9696a3">// Health bar</text>
+  <text x="150" y="502">ctx.fillStyle = <tspan fill="#b4d7b6">'#ff506c'</tspan>;</text>
+  <text x="150" y="530">ctx.<tspan fill="#98caf8">fillRect</tspan>(<tspan fill="#fac677">16</tspan>, <tspan fill="#fac677">16</tspan>, player.hp, <tspan fill="#fac677">4</tspan>);</text>
+  <text x="128" y="558">}</text>
+  <rect x="30" y="620" width="1300" height="56" fill="#292528"/>
+  <rect x="30" y="620" width="4" height="56" fill="#efc586"/>
+  <text x="53" y="655" fill="#efc586">↳ WAITING</text>
+  <text x="198" y="655">What kind of shooter is it?</text>
+  <text x="1307" y="655" text-anchor="end" fill="#adb0bb">1 in /queue</text>
+  <circle cx="36" cy="703" r="5" fill="#ff627a"/>
+  <text x="52" y="710" fill="#adb0bb">Generating for 18 s   Esc stop</text>
+  <text x="1048" y="710" fill="#adb0bb">Last response  217.5 tok/s</text>
+  <rect x="30.5" y="733.5" width="1299" height="59" stroke="#64646e" fill="#18181c"/>
+  <text x="52" y="770" fill="#ff627a" font-weight="bold">›</text>
+  <text x="74" y="770">Make the enemies a little faster.</text>
+  <rect x="431" y="752" width="10" height="22" fill="#ff627a"/>
+  <text x="30" y="830" fill="#adb0bb"><tspan fill="#fafafa" font-weight="bold">Enter</tspan> Send   <tspan fill="#fafafa" font-weight="bold">Ctrl+J</tspan> New line   <tspan fill="#fafafa" font-weight="bold">Ctrl+P</tspan> Actions   <tspan fill="#fafafa" font-weight="bold">F5</tspan> Engine</text>
+  <text x="1059" y="830" fill="#adb0bb">default / main   ·   auto</text>
+</svg>

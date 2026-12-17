@@ -114,6 +114,9 @@ class Screen:
         fonts = [ImageFont.truetype(subprocess.check_output(
             ["fc-match", "-f", "%{file}", name]).decode(), 18)
             for name in ("monospace", "monospace:style=Bold")]
+        symbols = {char: ImageFont.truetype(subprocess.check_output(
+            ["fc-match", "-f", "%{file}", f"monospace:charset={ord(char):x}"]).decode(), 16)
+                   for char in "◆↳✓◇"}
         # Rasterize the emulator's actual cell grid, including padding and SGR.
         img = Image.new("RGB", (WIDTH * 11, HEIGHT * 26), "#111114")
         draw = ImageDraw.Draw(img)
@@ -124,7 +127,7 @@ class Screen:
                 if not cell.bg[0] & 4:
                     draw.rectangle((a, b, a + 10, b + 25), tuple(cell.bg[1:]))
                 fg = "#d4d4de" if cell.fg[0] & 2 else tuple(cell.fg[1:])
-                draw.text((a, b), cell.text(), fg, font=fonts[cell.attrs & 1])
+                draw.text((a, b), cell.text(), fg, font=symbols.get(cell.text(), fonts[cell.attrs & 1]))
         img.save(path)
 
 
@@ -170,6 +173,7 @@ def run(before, output):
         term = Terminal(path, "--port", str(srv.server_port), w=WIDTH, h=HEIGHT, color=True,
                         session="default")
         try:
+            cursor = "▏" if before else "▊"
             screen = Screen()
             state = "boot"
             start = time.monotonic()
@@ -189,12 +193,15 @@ def run(before, output):
                 elif state == "first" and "Tile 050" in view:
                     term.send(NEXT + "\r" + DRAFT)
                     state = "sent"
-                elif state == "sent" and DRAFT + "▏" in view and "drawHud(ctx, player);" in view:
+                elif state == "sent" and DRAFT + cursor in view and "drawHud(ctx, player);" in view:
                     assert (NEXT in view) != before and (TASK in view) != before
                     if not before:
+                        assert "◆ CRIMSON" in rows[0] and "Generating" in rows[0]
+                        assert "JavaScript" in view and "lines above" in view
+                        assert "1 in /queue" in view
                         assert "WAITING" in view and view.count(NEXT) == view.count(TASK) == 1
                         y = next(i for i, r in enumerate(rows) if "drawHud(ctx, player);" in r)
-                        assert all(tuple(screen.cell(y, x).bg[1:]) == CODE for x in range(WIDTH - 1))
+                        assert all(tuple(screen.cell(y, x).bg[1:]) == CODE for x in range(3, WIDTH - 1))
                     if output:
                         screen.capture(output / "Crimson-Stream.png")
                     state = "queued"
@@ -202,12 +209,18 @@ def run(before, output):
                       and "Schießen" in view and "Ready" in rows[0]
                       and view.count("Turn finished") == 2):
                     assert view.count(NEXT) == 1 and "WAITING" not in view
-                    assert DRAFT + "▏" in view
+                    assert DRAFT + cursor in view
                     if not before:
                         y = next(i for i, r in enumerate(rows) if NEXT in r)
-                        assert all(tuple(screen.cell(y, x).bg[1:]) == CARD for x in range(WIDTH - 1))
-                        assert "unverified" in view
-                        assert screen.cell(HEIGHT - 2, 2 + len(DRAFT)).text() == "▏"
+                        assert all(tuple(screen.cell(y, x).bg[1:]) == CARD for x in range(1, WIDTH - 1))
+                        assert view.count(TASK) == 1 and "500 lines" in view
+                        assert "PgUp to expand" in view and "unverified" in view
+                        assert rows[-4].strip().startswith("┌") and rows[-2].strip().endswith("┘")
+                        for row in range(HEIGHT - 4, HEIGHT - 1):
+                            assert all(tuple(screen.cell(row, x).bg[1:]) == (24, 24, 29)
+                                       for x in range(1, WIDTH - 1))
+                        assert tuple(screen.cell(HEIGHT - 3, 5 + len(DRAFT)).fg[1:]) == (255, 98, 122)
+                        assert screen.cell(HEIGHT - 3, 5 + len(DRAFT)).text() == cursor
                     if output:
                         screen.capture(output / "Crimson-Verlauf.png")
                     assert not srv.replies
@@ -234,9 +247,9 @@ def wrapped_card():
             assert rows[y + 2].index("last row") == rows[y + 1].index("X") == rows[y].index("X")
             assert sum("YOU" in row for row in rows) == 1
             for i in range(y, y + 3):
-                assert all(tuple(screen.cell(i, x).bg[1:]) == CARD for x in range(WIDTH - 1))
-                assert tuple(screen.cell(i, 0).fg[1:]) == (255, 98, 122)
-                assert screen.cell(i, WIDTH - 1).bg[0] & 4
+                assert all(tuple(screen.cell(i, x).bg[1:]) == CARD for x in range(1, WIDTH - 1))
+                assert tuple(screen.cell(i, 1).fg[1:]) == (255, 98, 122)
+                assert tuple(screen.cell(i, WIDTH - 1).bg[1:]) != CARD
             print("PASS wrapped card, accent and autowrap margin")
         finally:
             term.close()

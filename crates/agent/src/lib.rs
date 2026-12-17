@@ -30,6 +30,7 @@ mod history;
 pub mod inference;
 mod intent;
 mod invocation;
+mod launcher;
 mod live;
 mod mcp;
 mod media;
@@ -58,7 +59,16 @@ fn tail(s: &str, n: usize) -> &str {
 }
 const HELP: &str = include_str!("help.txt");
 
+/// Only the bare interactive executable owns a companion server.
+pub fn interactive() -> Result<()> {
+    run(&["chat".into(), "--tui".into()], true)
+}
+
 pub fn main(args: &[String]) -> Result<()> {
+    run(args, false)
+}
+
+fn run(args: &[String], start_engine: bool) -> Result<()> {
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         return say(HELP);
     }
@@ -75,7 +85,7 @@ pub fn main(args: &[String]) -> Result<()> {
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(cli(args, &mut worker));
+        .block_on(cli(args, &mut worker, start_engine));
     if let Some(thread) = worker {
         thread
             .join()
@@ -84,7 +94,11 @@ pub fn main(args: &[String]) -> Result<()> {
     signals::pass_on();
     result
 }
-async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>) -> Result<()> {
+async fn cli(
+    args: &[String],
+    _worker: &mut Option<std::thread::JoinHandle<()>>,
+    start_engine: bool,
+) -> Result<()> {
     let invocation::Invocation {
         root,
         mut opts,
@@ -119,6 +133,15 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
     let mut notes = vec![];
     // Take the session lease before allocating the model.
     let session_store = action.open(&root, &opts, status_only, &mut notes)?;
+    let _server = if start_engine {
+        ensure!(
+            action.screen.enabled(action.json_mode),
+            "crimson needs an interactive terminal"
+        );
+        launcher::connect(target.port).await?
+    } else {
+        None
+    };
     let kind = target.kind;
     let default_http = (kind == "http").then_some((target.port, target.adapter));
     let mut backend = target.connect(

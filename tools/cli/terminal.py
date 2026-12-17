@@ -18,7 +18,7 @@ ESC = b"\x1b"
 
 
 class Terminal:
-    def __init__(self, path, *args, w=80, h=24, session="test", color=False):
+    def __init__(self, path, *args, w=80, h=24, session="test", color=False, bare=None):
         self.root = Path(path)
         self.workspace = self.root / "project"
         self.workspace.mkdir(exist_ok=True)
@@ -31,7 +31,9 @@ class Terminal:
         self.resize(w, h)
         cmd = [BIN, "agent", "chat", "--tui", "--workspace", self.workspace,
                "--session", session, *args]
-        self.proc = subprocess.Popen(cmd, stdin=self.slave, stdout=self.slave,
+        if bare is not None:
+            cmd = [bare]
+        self.proc = subprocess.Popen(cmd, cwd=self.workspace if bare is not None else None, stdin=self.slave, stdout=self.slave,
                                      stderr=self.slave, env=self.env, start_new_session=True,
                                      preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         self.data = b""

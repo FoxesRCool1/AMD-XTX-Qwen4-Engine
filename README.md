@@ -11,23 +11,40 @@
 </p>
 
 <p align="center">
+  <a href="#performance">Performance</a> · <a href="#harness">Harness</a> ·
   <a href="#download">Download</a> · <a href="#quick-start">Quick start</a> ·
-  <a href="docs/harness/README.md">Coding agent</a> · <a href="docs/server.md">API</a> ·
-  <a href="docs/benchmarks.md">Benchmarks</a>
+  <a href="docs/server.md">API</a> · <a href="docs/benchmarks.md">Benchmarks</a>
 </p>
 
-Ask Crimson to trace a bug across your repository, explain a test failure or draft a patch.
-The experimental coding agent starts read-only. Opt into isolated edits to review a diff
-before applying it. Resume a saved session or switch local models without losing the conversation.
-
-Already have a chat client? Point it at `http://127.0.0.1:8090` for the
-[OpenAI and Anthropic APIs](docs/server.md). The default model ID remains `amd-engine`.
+Crimson is a local inference engine. Run it with the built-in terminal, connect your preferred
+coding harness, or call the API directly.
 
 ## Performance
 
 **332 tokens/s** median decode on a 19,505-token prompt with the default build on a
 24 GB RX 7900 XTX. [See the setup, cold timings and vision results](docs/benchmarks.md).
 Support for [other Radeon cards](docs/setup.md#smaller-rdna3-cards) is experimental.
+
+## Harness
+
+The built-in coding harness is **experimental and optional**. Run `crimson` in your project
+folder to open the terminal and start or reuse the local engine.
+
+**Prefer another harness?** Run `crimson server` to start the engine on its own. Connect
+your client to `http://127.0.0.1:8090` using the [OpenAI or Anthropic API](docs/server.md).
+The default model ID is `amd-engine`.
+
+<p align="center">
+  <a href="docs/harness/images/crimson-stream-en.svg"><img src="docs/harness/images/crimson-stream-en.svg" width="49%" alt="Streaming code with the original task pinned, one queued question and an unsent draft"></a>
+  <a href="docs/harness/images/crimson-terminal-en.svg"><img src="docs/harness/images/crimson-terminal-en.svg" width="49%" alt="Completed conversation with a collapsed code block, an unverified result and the follow-up answer"></a>
+</p>
+
+- **Follow long answers.** Keep the task in view as code streams, queue a follow-up and keep typing your next draft.
+- **Work with files.** Start in an empty folder to save new files automatically. Existing projects open read-only. Choose isolated edits to review a diff before applying changes.
+- **Check the work.** Inspect tool calls and results with `Ctrl+O`. The terminal marks output as unverified when no check has run.
+- **Resume a session.** Return to a saved conversation or branch it to try a different approach.
+
+[Terminal shortcuts](docs/cli-tui.md) · [Coding guide and permissions](docs/harness/README.md)
 
 ## Download
 
@@ -52,24 +69,39 @@ cd target/release
 
 ## Quick start
 
-From the directory containing `crimson`, check the configuration and start the server.
+From the extracted release or build directory, run `./crimson` to try the terminal there.
+To use the command in any project, keep the bundle in a permanent location and link the
+launcher once. Skip this step if `crimson` is already on your `PATH`.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/crimson" "$HOME/.local/bin/crimson"
+```
+
+If your shell does not include that directory, add `export PATH="$HOME/.local/bin:$PATH"`
+to your shell profile and open a new terminal.
 
 > [!WARNING]
 > Save your work and free about 21.7 GiB of VRAM before the first request. A GPU reset can close your desktop session.
 > Keep the server on localhost. It has no authentication and shares caches across clients.
 
-```sh
-./crimson server --print-config
-./crimson server
-```
-
-In a second terminal, open the same directory and point the agent at your project.
+Open your project and start the coding terminal.
 
 ```sh
-./crimson agent chat --tui --workspace /path/to/project
+cd /path/to/project
+crimson
 ```
 
-In an empty directory with an empty session, the terminal saves generated files after completed turns. Existing projects start read-only. Use `--mode read-only` to keep any directory read-only or check `/permissions` in the terminal.
+Crimson uses the current directory and starts a local engine on `127.0.0.1:8090` if needed.
+The first chat request loads the weights into VRAM. Exit with Ctrl+D on an empty input line.
+A server started by this terminal stops when you exit.
+
+For the API alone, run `crimson server`. Leave it running to share the engine across
+terminals. Each `crimson` session will reuse it and leave it running on exit.
+Use `crimson server --print-config` to check model discovery and settings.
+
+Use `/permissions` to check whether the agent can edit files. To keep even an empty directory
+read-only, start a standalone server and run `crimson agent chat --tui --mode read-only`.
 
 Try asking *“Where does this project validate user input, and which tests cover it?”*
 

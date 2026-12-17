@@ -11,7 +11,10 @@ pub(super) struct Row {
     pub code: bool,
     block: usize,
     first: bool,
-    language: Option<String>,
+    pub language: Option<String>,
+    pub number: Option<usize>,
+    pub heading: Option<usize>,
+    pub stamp: Option<[u8; 2]>,
 }
 
 impl Row {
@@ -24,6 +27,9 @@ impl Row {
             block: 0,
             first: false,
             language: None,
+            number: None,
+            heading: None,
+            stamp: None,
         }
     }
 }
@@ -40,15 +46,24 @@ fn label(role: Role, w: usize, ascii: bool) -> &'static str {
         Role::Side if ascii => "Side > ",
         Role::Side => "Side › ",
         Role::Tool => "~ ",
-        Role::Status => "· ",
+        Role::Status | Role::Storage | Role::AutoSave => "· ",
         Role::Done => "+ ",
         Role::Unverified => "~ ",
-        Role::Error => "! ",
-        Role::Plain | Role::Assistant => "  ",
+        Role::Error | Role::Connection => "! ",
+        Role::Welcome | Role::Plain | Role::Assistant => "  ",
     }
 }
 fn width(role: Role, code: bool, w: usize, ascii: bool) -> usize {
-    let n = w.saturating_sub(label(role, w, ascii).width()).max(1);
+    let gutter = if code && w >= 68 && matches!(role, Role::Assistant | Role::Side) {
+        9
+    } else {
+        0
+    };
+    let n = w
+        .saturating_sub(
+            label(role, w, ascii).width() + gutter + usize::from(role.user() && w >= 68),
+        )
+        .max(1);
     if role == Role::Assistant && !code {
         n.min(108)
     } else {
@@ -121,10 +136,13 @@ fn rows(line: &Line, end: usize, w: usize, ascii: bool, limit: usize) -> Vec<Row
             };
             Row {
                 role,
-                text,
                 label,
                 code,
                 block: line.block,
+                number: (code && !line.fence && p[0] == 0).then_some(line.number),
+                heading: (line.fence && !text.is_empty()).then_some(0),
+                stamp: if first { line.stamp } else { None },
+                text,
                 first,
                 language: line
                     .language
@@ -146,6 +164,8 @@ fn pin(p: &Preview, role: Role, w: usize, limit: usize, ascii: bool) -> Vec<Row>
             text: s.into(),
             language: None,
             fence: false,
+            stamp: p.stamp,
+            number: 0,
         };
         out.extend(rows(&line, s.len(), w, ascii, usize::MAX).into_iter().rev());
         if out.len() > limit {
@@ -233,23 +253,80 @@ impl Log {
     }
 
     pub fn view(&self, w: usize, h: usize, ascii: bool) -> Vec<Row> {
+        self.layout(w, h, ascii, false)
+    }
+
+    pub fn layout(&self, w: usize, h: usize, ascii: bool, styled: bool) -> Vec<Row> {
         let Some((i, byte)) = self.position() else {
             return vec![];
         };
         let mut history = vec![];
-        for j in (0..=i).rev() {
+        let mut cursor = i + 1;
+        let mut fold = None;
+        while cursor > 0 {
+            cursor -= 1;
+            let j = cursor;
             if history.len() >= h {
                 break;
             }
             let line = &self.lines[j];
+            if styled
+                && self.anchor.is_none()
+                && self.active.is_some()
+                && matches!(line.role, Role::Welcome | Role::AutoSave | Role::Storage)
+            {
+                continue;
+            }
+            // Fold only a previous, closed, contiguous fence in follow mode.
+            // A manual scroll always uses the original source positions.
+            if styled
+                && self.anchor.is_none()
+                && line.fence
+                && line.number > 9
+                && self.active.as_ref().is_some_and(|p| p.block > line.id)
+                && let Some(start) = j.checked_sub(line.number)
+                && self.lines[start].fence
+                && self.lines[start].block == line.block
+            {
+                fold = Some((j - 3, start, line.number - 1));
+            }
             let end = if i == j { byte } else { line.text.len() };
             if h >= 18 && line.role.user() && j < i && self.lines[j + 1].block != line.block {
                 history.push(Row::plain(Role::Plain, String::new()));
             }
             history.extend(rows(line, end, w, ascii, h - history.len()));
+            if styled
+                && i == j
+                && line.text.is_empty()
+                && let Some(last) = history.last_mut()
+            {
+                last.number = None;
+            }
+            if let Some((tail, start, count)) = fold
+                && j == tail
+                && history.len() < h
+            {
+                let mut header = Row::plain(
+                    Role::Plain,
+                    self.lines[start].language.clone().unwrap_or_default(),
+                );
+                header.code = true;
+                header.heading = Some(count);
+                history.push(header);
+                cursor = start;
+                fold = None;
+            }
             if history.len() < h && line.role.user() && line.block == line.id && j > 0 && h >= 10 {
                 history.push(Row::plain(Role::Plain, String::new()));
             }
+        }
+        if styled
+            && self.anchor.is_none()
+            && history
+                .last()
+                .is_some_and(|r| r.block == 0 && r.text.is_empty())
+        {
+            history.pop();
         }
         let mut pins = vec![];
         if self.anchor.is_none() {
@@ -287,11 +364,21 @@ impl Log {
             && history.len() >= 7
             && let Some(lang) = history.last().and_then(|r| r.language.as_ref())
         {
-            let text = display_text(&format!("{lang}  ·  continued"), ascii);
+            let text = if styled {
+                lang.clone()
+            } else {
+                display_text(&format!("{lang}  ·  continued"), ascii)
+            };
             let mut heading = Row::plain(Role::Plain, text);
             heading.code = true;
             heading.label = "  ".into();
             history.truncate(h - pins.len() - 1);
+            heading.language = Some(heading.text.clone());
+            heading.heading = history
+                .last()
+                .and_then(|r| r.number)
+                .map(|n| n.saturating_sub(1))
+                .or(Some(0));
             history.push(heading);
         }
         pins.extend(history.into_iter().rev());

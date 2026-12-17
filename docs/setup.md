@@ -114,12 +114,13 @@ What happens without a command of yours:
 
 | When | What |
 | --- | --- |
+| You run `crimson` in a terminal | It reuses the Crimson listener on 127.0.0.1:8090 or starts the adjacent `crimson-server` on loopback. A server it starts closes with the terminal |
 | A session starts | The agent copies every accepted source file of the project into the session store, also files the model never reads |
 | The terminal is open | It reads the Git branch every five seconds and, without a server, tries 127.0.0.1 every two seconds. With `--trust-project` it counts changed lines, which can run Git filters of the project |
 | The model was used | It stays in VRAM until `/unload`, `/sleep`, `--idle-unload` or the end of the server |
 | The GPU is opened | Mesa may write its shader cache below `~/.cache` |
 
-Nothing else starts by itself: no service, timer, autostart entry or update.
+Crimson installs no service, timer, autostart entry or updater.
 [How this was checked](harness/h00-06/side-effects.md).
 
 ```sh

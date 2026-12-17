@@ -47,7 +47,7 @@ impl Ui {
                 .filter(|r| r.label == "WAITING")
                 .count()
     }
-    pub fn waiting(&self) -> Option<String> {
+    pub fn pending_text(&self) -> Option<(&str, String)> {
         let local = self
             .queue
             .iter()
@@ -58,6 +58,11 @@ impl Ui {
             .iter()
             .map(|q| (q.id, q.label, q.text.as_str()));
         let (_, label, text) = local.chain(live).max_by_key(|r| r.0)?;
+        Some((label, transcript::compact(public(text)).replace('\n', " ")))
+    }
+
+    pub fn waiting(&self) -> Option<String> {
+        let (label, text) = self.pending_text()?;
         let count = self.wait_count();
         let badge = if count == 0 {
             String::new()
@@ -66,7 +71,6 @@ impl Ui {
         } else {
             format!(" {count} in /queue")
         };
-        let text = transcript::compact(public(text)).replace('\n', " ");
         Some(format!("{label}{badge}   {text}"))
     }
 

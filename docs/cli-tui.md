@@ -1,6 +1,10 @@
 # Agent terminal
 
-The Linux terminal is experimental. The existing line interface remains the default. Start from the checkout you built. Use a disposable project for the first run.
+In an interactive Linux terminal, run `crimson` from your project directory. See the [one-time setup](../README.md#quick-start) to put the launcher on your path. Keep `crimson-server` beside the actual executable.
+
+The bare command opens the current directory's default session. It checks for a compatible engine at `127.0.0.1:8090`. If the port is free, Crimson starts its own loopback server and stops it when you leave the terminal. The model loads on the first chat request. An incompatible listener produces a startup error. Use `crimson server` to run a standalone engine that stays up across sessions.
+
+Explicit `crimson agent chat` keeps the line interface and `crimson agent chat --tui` uses an existing server. Calling `crimson` without a terminal prints usage and starts no server.
 
 ## Try it without a model
 
@@ -37,7 +41,9 @@ Choose the workspace and endpoint deliberately. Prompts can include workspace te
 
 ## Reading a conversation
 
-Your messages have a full-width background and a YOU label. In follow mode a long answer keeps the current task at the top. Page Up releases it and End returns to the latest output. Side replies have their own label. The code view shows fenced language tags. Use `/copy` for the original answer.
+Your messages have a full-width background and a YOU label. In follow mode a long answer keeps the current task at the top. Page Up releases it and End returns to the latest output. Side replies have their own label. On truecolor terminals at least 72 columns wide and 18 rows tall, the header shows the workspace and engine state. User cards show the local time of entry when available. Code blocks show their language, line numbers and basic syntax colors. Once you start a new task, long, completed code blocks from earlier turns collapse to the last three lines. Page Up expands the history, including startup notices. End restores follow mode. Use `/copy` for the original answer.
+
+For the dark theme with red accents, use a truecolor terminal with `COLORTERM=truecolor` and leave `NO_COLOR` unset. A nonempty `NO_COLOR` selects monochrome. Smaller terminals, high contrast and ASCII mode use the compact layout.
 
 The line above the editor shows the latest waiting input and queue count. Open `/queue` for the list. In live mode SENT means delivery is still awaiting a routing decision. A saved correction has a separate pending label until applied. Recover refused input with Up. Use `/withdraw STEP` for a pending live step.
 

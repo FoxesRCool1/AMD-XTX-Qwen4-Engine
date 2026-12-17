@@ -235,17 +235,13 @@ impl Ui {
                     );
                 }
                 K::Esc if self.running => self.stop = true,
-                K::PageUp => self
-                    .log
-                    .scroll(-8, self.w.saturating_sub(1).max(1), self.ascii),
-                K::PageDown => self
-                    .log
-                    .scroll(8, self.w.saturating_sub(1).max(1), self.ascii),
+                K::PageUp => self.log.scroll(-8, self.viewport_width(), self.ascii),
+                K::PageDown => self.log.scroll(8, self.viewport_width(), self.ascii),
                 K::Home => self.pos = 0,
                 K::End => {
                     self.pos = self.draft.len();
                     self.log
-                        .scroll(isize::MAX, self.w.saturating_sub(1).max(1), self.ascii);
+                        .scroll(isize::MAX, self.viewport_width(), self.ascii);
                 }
                 K::Left => {
                     self.pos = self.draft[..self.pos]

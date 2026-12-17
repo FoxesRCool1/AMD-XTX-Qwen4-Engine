@@ -13,6 +13,10 @@ pub(super) enum Role {
     Done,
     Unverified,
     Error,
+    Welcome,
+    Storage,
+    AutoSave,
+    Connection,
     Plain,
 }
 impl Role {
@@ -25,6 +29,7 @@ impl Role {
 struct Stream {
     language: Option<String>,
     last: Option<usize>,
+    number: usize,
 }
 
 pub(super) struct Line {
@@ -34,9 +39,12 @@ pub(super) struct Line {
     pub text: String,
     pub language: Option<String>,
     pub fence: bool,
+    pub number: usize,
+    pub stamp: Option<[u8; 2]>,
 }
 
 pub(super) struct Preview {
+    pub stamp: Option<[u8; 2]>,
     pub block: usize,
     pub text: String,
 }
@@ -54,11 +62,37 @@ pub(super) struct Log {
 }
 
 impl Log {
+    pub fn welcome(&mut self, notes: &[String]) {
+        self.add(
+            Role::Welcome,
+            "Crimson    F5 Engine    Ctrl+P actions    /help",
+        );
+        for note in notes {
+            let storage = note.starts_with("new session ")
+                && note.contains(". Messages, project files and tool results stay unencrypted in ");
+            self.add(if storage { Role::Storage } else { Role::Status }, note);
+        }
+    }
+
+    pub fn failure(&mut self, line: &str, error: &anyhow::Error) {
+        let role = if line == "/engine refresh"
+            && error
+                .to_string()
+                .starts_with("Cannot connect to 127.0.0.1:")
+        {
+            Role::Connection
+        } else {
+            Role::Error
+        };
+        self.add(role, &format!("{error:#}"));
+    }
+
     pub fn add(&mut self, role: Role, text: &str) {
         let block = self.id + 1;
         if role.user() {
             let text = admission::public(text);
             let preview = Preview {
+                stamp: None,
                 block,
                 text: compact(text),
             };
@@ -72,6 +106,36 @@ impl Log {
             self.write(role, text, block, false);
         } else {
             self.write(role, text, block, false);
+        }
+    }
+
+    // Reloaded messages have no local send time. Leave those unstamped.
+    pub fn stamp(&mut self) {
+        let Some(last) = self.lines.back() else {
+            return;
+        };
+        let block = last.block;
+        let mut local = std::mem::MaybeUninit::uninit();
+        // SAFETY: localtime_r writes one tm on success, without shared storage.
+        let local = unsafe {
+            let now = libc::time(std::ptr::null_mut());
+            if libc::localtime_r(&now, local.as_mut_ptr()).is_null() {
+                return;
+            }
+            local.assume_init()
+        };
+        let stamp = Some([local.tm_hour as u8, local.tm_min as u8]);
+        if let Some(line) = self
+            .lines
+            .get_mut(self.lines.len().saturating_sub(self.id - block + 1))
+            && line.id == block
+        {
+            line.stamp = stamp;
+        }
+        if let Some(preview) = &mut self.active
+            && preview.block == block
+        {
+            preview.stamp = stamp;
         }
     }
 
@@ -134,7 +198,9 @@ impl Log {
         } else {
             line.language = Some(String::new());
         }
-        self.stream(role).language = open.then_some(lang);
+        let stream = self.stream(role);
+        stream.language = open.then_some(lang);
+        stream.number = 0;
     }
 
     fn push(&mut self, role: Role, block: usize, stream: bool) {
@@ -142,6 +208,13 @@ impl Log {
             self.stream(role).language.clone()
         } else {
             None
+        };
+        let number = if language.is_some() {
+            let stream = self.stream(role);
+            stream.number += 1;
+            stream.number
+        } else {
+            0
         };
         self.id += 1;
         self.lines.push_back(Line {
@@ -151,6 +224,8 @@ impl Log {
             text: String::new(),
             language,
             fence: false,
+            number,
+            stamp: None,
         });
     }
 

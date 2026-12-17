@@ -2,14 +2,15 @@
 #[macro_use]
 extern crate stdio;
 
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 mod companion;
 mod storage;
 
 const USAGE: &str = "\
 Crimson local inference and coding agent
 
-  crimson server --help                                 local inference server
+  crimson                                             open this folder in the TUI and start or reuse the local engine
+  crimson server [--help]                             run the local inference server only
   crimson bench-env                                     benchmark environment (optional)
   crimson bench-endpoint --help                         endpoint benchmark (optional)
 
@@ -39,6 +40,9 @@ fn fail(msg: &str) -> ! {
 fn main() {
     companion::run();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        return agent::interactive().unwrap_or_else(|e| fail(&format!("{e:#}")));
+    }
     let offline = args.first().is_some_and(|s| s == "--offline");
     if offline {
         args.remove(0);

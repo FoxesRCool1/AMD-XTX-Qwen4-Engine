@@ -133,6 +133,9 @@ impl Ui {
             Role::Status
         };
         self.log.add(role, admission::public(line));
+        if role.user() {
+            self.log.stamp();
+        }
     }
 
     pub(super) fn receive(&mut self, e: Value) {
@@ -386,7 +389,7 @@ impl Ui {
                 if let Some(hint) = output::owners(&e) {
                     self.log.add(Role::Error, &hint);
                 }
-                self.log.add(Role::Error, &format!("{e:#}"))
+                self.log.failure(line, &e)
             }
         }
         self.dirty = true;

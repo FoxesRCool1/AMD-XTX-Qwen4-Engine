@@ -66,7 +66,7 @@ impl Project {
             && !chat.backend.no_tools();
         if enabled && !policy.new_project {
             ui.log.add(
-                Role::Status,
+                Role::AutoSave,
                 "Empty project · file edits save automatically after completed turns. /permissions",
             );
         }
