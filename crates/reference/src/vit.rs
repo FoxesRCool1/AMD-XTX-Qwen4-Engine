@@ -99,25 +99,6 @@ impl<'m> Vit<'m> {
 
     /// Patch embedding + bias, then + position table; patches in merge order, `[n][width]`.
     pub fn embed(&self, px: &Pixels, trace: &mut Option<Trace<'_>>) -> Vec<f32> {
-        self.embed_pair(px, None, trace)
-    }
-
-    /// The same for a frame pair of a video (`research/01` §13.4): the first temporal slice of the patch
-    /// embedding on `px`, the second on `second`. Without a second frame both slices meet `px` — a still
-    /// image, or the odd last frame of a video.
-    pub fn embed_pair(
-        &self,
-        px: &Pixels,
-        second: Option<&Pixels>,
-        trace: &mut Option<Trace<'_>>,
-    ) -> Vec<f32> {
-        if let Some(b) = second {
-            assert_eq!(
-                (b.w, b.h),
-                (px.w, px.h),
-                "the frames of a pair have one size"
-            );
-        }
         let c = &self.cfg;
         let (p, d) = (c.patch, c.width);
         let (pw, ph) = (px.w / p, px.h / p);
@@ -127,39 +108,31 @@ impl<'m> Vit<'m> {
         let llama = self.act == Act::LlamaCpu;
         let mut w = self.vec("v.patch_embd.weight");
         let mut w1 = self.vec("v.patch_embd.weight.1");
-        // one product per slice: with ggml's rounding (always), and for two different frames
-        let two = llama || second.is_some();
         if llama {
             w.iter_mut()
                 .chain(w1.iter_mut())
                 .for_each(|v| *v = ops::round_f16(*v));
-        } else if !two {
+        } else {
             w.iter_mut().zip(&w1).for_each(|(a, b)| *a += b);
         }
-        let px1 = second.unwrap_or(px);
         let bias = self.vec("v.patch_embd.bias");
         let k = 3 * p * p;
         let mut x = vec![0f32; n * d];
         x.par_chunks_mut(d).enumerate().for_each(|(t, out)| {
             let (py, pxx) = patch_yx(t, pw);
             let mut patch = vec![0f32; k]; // [c][ky][kx], as the kernel
-            let mut patch1 = vec![0f32; if two { k } else { 0 }];
             for ch in 0..3 {
                 for ky in 0..p {
                     for kx in 0..p {
-                        let at = ((py * p + ky) * px.w + pxx * p + kx) * 3 + ch;
-                        let r = |v: f32| if llama { ops::round_f16(v) } else { v };
-                        patch[(ch * p + ky) * p + kx] = r(px.data[at]);
-                        if two {
-                            patch1[(ch * p + ky) * p + kx] = r(px1.data[at]);
-                        }
+                        let v = px.data[((py * p + ky) * px.w + pxx * p + kx) * 3 + ch];
+                        patch[(ch * p + ky) * p + kx] = if llama { ops::round_f16(v) } else { v };
                     }
                 }
             }
             for (i, o) in out.iter_mut().enumerate() {
                 *o = ops::dot(&w[i * k..(i + 1) * k], &patch);
-                if two {
-                    *o += ops::dot(&w1[i * k..(i + 1) * k], &patch1);
+                if llama {
+                    *o += ops::dot(&w1[i * k..(i + 1) * k], &patch);
                 }
                 *o += bias[i];
             }
@@ -281,23 +254,12 @@ impl<'m> Vit<'m> {
     }
 
     /// The image embeddings `[nx · ny][proj]`, row-major over the grid.
-    pub fn forward(&self, px: &Pixels, trace: Option<Trace<'_>>) -> Vec<f32> {
-        self.forward_pair(px, None, trace)
-    }
-
-    /// The embeddings of one frame pair of a video (see [`Vit::embed_pair`]); the rest of the tower is
-    /// that of a picture.
-    pub fn forward_pair(
-        &self,
-        px: &Pixels,
-        second: Option<&Pixels>,
-        mut trace: Option<Trace<'_>>,
-    ) -> Vec<f32> {
+    pub fn forward(&self, px: &Pixels, mut trace: Option<Trace<'_>>) -> Vec<f32> {
         let c = &self.cfg;
         assert_eq!((px.w % c.align(), px.h % c.align()), (0, 0), "image size");
         assert_eq!(px.data.len(), px.w * px.h * 3);
         let pw = px.w / c.patch;
-        let mut x = self.embed_pair(px, second, &mut trace);
+        let mut x = self.embed(px, &mut trace);
         for il in 0..c.layers {
             self.block(il, &mut x, pw, &mut trace);
         }

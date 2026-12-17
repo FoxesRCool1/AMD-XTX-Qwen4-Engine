@@ -290,6 +290,9 @@ impl Job<'_> {
         s.counters.pair_rounds += r.timings["pair_rounds"].as_u64().unwrap_or_default();
         s.counters.sibling_rounds += r.timings["sibling_rounds"].as_u64().unwrap_or_default();
         db.save(s,"reply",json!({"request_id":id,"usage":r.usage,"finish":r.finish,"reasoning_bytes":r.reasoning_bytes,"timings":r.timings,"visible_ms":r.visible_ms}),false)?;
+        if !closing {
+            db.side_header = live::side::Header::capture(db.head, &req, config);
+        }
         events::emit(&req["metadata"], "usage", metrics).await;
         Ok(Some(r))
     }

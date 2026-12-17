@@ -125,6 +125,7 @@ impl Job<'_> {
             // Keep any just-completed tool mutation in memory until tool_end.
             invalidate(self.s, &binding);
             self.db.prefix = Default::default();
+            self.db.side_header = None;
             self.db.side_thread = Default::default();
             self.opt.policy.route.change_model();
             report["epoch"] = json!(self.db.head);

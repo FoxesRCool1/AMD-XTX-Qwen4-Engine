@@ -36,11 +36,10 @@ impl Reference<'_> {
             e.extend(w.token_embd.dequant_rows(&w.model, tok as u64, 1));
         }
         for &(at, rows) in images {
-            // `<|image_pad|>`, or `<|video_pad|>` in upstream's form of a video (`research/01` §13.4)
-            let pad = toks[at];
             assert!(
-                (pad == w.cfg.ple_image || pad == vision::video::VIDEO_PAD)
-                    && toks[at..at + rows.len() / D].iter().all(|&t| t == pad),
+                toks[at..at + rows.len() / D]
+                    .iter()
+                    .all(|&t| t == w.cfg.ple_image),
                 "image cells"
             );
             e[at * D..at * D + rows.len()].copy_from_slice(rows);

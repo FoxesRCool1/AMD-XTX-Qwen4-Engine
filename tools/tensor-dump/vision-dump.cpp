@@ -1,11 +1,10 @@
-// vision-dump: run llama.cpp's mtmd (CPU) on one image or one video clip and write the vision tower's output,
-// optionally its graph tensors, and the language model's logits after the prompt (TODO V2, AV3).
+// vision-dump: run llama.cpp's mtmd (CPU) on one image and write the vision tower's output, optionally
+// its graph tensors, and the language model's logits after the image prompt (TODO V2).
 //
 // Built against the reference build in ~/llama.cpp-qwen4/build-ref (see build.sh); nothing in that tree is
 // modified. Uses only the public llama.h / mtmd.h / ggml API (llama.cpp is MIT).
 //
 // usage: vision-dump -m MODEL --mmproj MMPROJ -o OUTDIR --image FILE.rgb W H
-//    or: vision-dump ... --video FILE.rgb W H N FPS   (N raw frames of W x H, the clip's frame rate)
 //                    [--min-tokens N] [--max-tokens N] [--fa]  [--threads N]
 //                    [-f REGEX]...      vision graph tensors to OUTDIR/v/<name>#<occurrence>.bin
 //                    [-p PROMPT]        text with one "<__media__>"; special tokens are parsed, no BOS logic
@@ -13,12 +12,7 @@
 //                    [--lf REGEX]...    language model graph tensors to OUTDIR/c<chunk>/<name>#<occurrence>.bin
 //   FILE.rgb: W * H * 3 bytes, RGB, row-major
 //   --fa: flash attention in the tower (K and V in f16, what llama-server does by default); off = f32
-//   --video: the frames go through mtmd's own video path (mtmd_helper_video_*: the model's sampling, the
-//            timestamps, the merge of frame pairs) with a decoder that hands out the raw frames instead of ffmpeg.
-//            It cannot scale: W x H must already be the frame size mtmd asks for (cfg.txt has it).
-//   OUTDIR/embd.bin    TDMP f32 [n_embd, n_tokens]  the embeddings of all media chunks, in order
-//   OUTDIR/media.txt   --video: the text mtmd put in place of the marker ("<__media__>" per sampled frame)
-//   OUTDIR/cfg.txt     --video: "n_frames W H fps" of mtmd_get_video_config for the clip
+//   OUTDIR/embd.bin    TDMP f32 [n_embd, n_tokens]  the image embeddings
 //   OUTDIR/seq.txt     one line per chunk: "T id id ..." or "I n_tokens n_pos"
 //   OUTDIR/pos.bin     TDMP i32 [4, n_cells]  (t, y, x, extra) of every cell as given to llama_decode
 //   OUTDIR/logits.bin  TDMP f32 [n_vocab, n_text_tokens]  logits of every text token, in order
@@ -29,8 +23,7 @@ int main(int argc, char ** argv) {
     std::string model, mmproj, outdir, image;
     std::string prompt = "<|im_start|>user\n<__media__>Describe this image.<|im_end|>\n<|im_start|>assistant\n";
     std::vector<std::string> filt, lfilt;
-    int w = 0, h = 0, threads = 16, min_tok = -1, max_tok = -1, n_frames = 0;
-    float fps = 0.0f;
+    int w = 0, h = 0, threads = 16, min_tok = -1, max_tok = -1;
     bool fa = false, llm = true;
     ggml_type kv = GGML_TYPE_F16;
     for (int i = 1; i < argc; ++i) {
@@ -46,9 +39,6 @@ int main(int argc, char ** argv) {
         else if (a == "--mmproj") mmproj = next();
         else if (a == "-o") outdir = next();
         else if (a == "--image") { image = next(); w = std::stoi(next()); h = std::stoi(next()); }
-        else if (a == "--video") {
-            image = next(); w = std::stoi(next()); h = std::stoi(next()); n_frames = std::stoi(next()); fps = std::stof(next());
-        }
         else if (a == "-f") filt.push_back(next());
         else if (a == "--lf") lfilt.push_back(next());
         else if (a == "-p") prompt = next();
@@ -66,15 +56,10 @@ int main(int argc, char ** argv) {
         }
     }
     if (model.empty() || mmproj.empty() || outdir.empty() || image.empty() || w <= 0 || h <= 0) {
-        fprintf(stderr, "usage: vision-dump -m MODEL --mmproj MMPROJ -o OUTDIR --image FILE.rgb W H | --video FILE.rgb W H N FPS [...]\n");
+        fprintf(stderr, "usage: vision-dump -m MODEL --mmproj MMPROJ -o OUTDIR --image FILE.rgb W H [...]\n");
         return 2;
     }
-    const bool video = n_frames > 0;
-    if (video && fps <= 0.0f) {
-        fprintf(stderr, "--video needs a frame rate\n");
-        return 2;
-    }
-    std::vector<unsigned char> rgb((size_t) w * h * 3 * (video ? n_frames : 1));
+    std::vector<unsigned char> rgb((size_t) w * h * 3);
     {
         FILE * f = fopen(image.c_str(), "rb");
         if (!f || fread(rgb.data(), 1, rgb.size(), f) != rgb.size()) {
@@ -118,67 +103,11 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
-    std::vector<mtmd_bitmap *> owned;
-    if (video) {
-        // mtmd's video path with the raw decoder: texts (timestamps) and frames in the order mtmd gives them
-        raw_clip clip;
-        clip.rgb = &rgb;
-        clip.w = (uint32_t) w;
-        clip.h = (uint32_t) h;
-        clip.n = n_frames;
-        clip.fps = fps;
-        const mtmd_helper_video_decoder dec = { raw_open, raw_start, raw_read, nullptr, raw_close, &clip };
-        {
-            const mtmd_video_config cfg = mtmd_get_video_config(vctx, w, h, n_frames, fps);
-            FILE * f = fopen((fs::path(outdir) / "cfg.txt").c_str(), "w");
-            fprintf(f, "%d %d %d %g\n", cfg.n_frames, cfg.frame_width, cfg.frame_height, cfg.fps);
-            fclose(f);
-        }
-        auto params = mtmd_helper_video_init_params_default();
-        params.decoder = &dec;
-        params.no_soundtrack = true;
-        mtmd_helper_video * vid = mtmd_helper_video_init(vctx, "raw", params);
-        if (!vid) {
-            fprintf(stderr, "mtmd_helper_video_init failed\n");
-            return 1;
-        }
-        std::string media;
-        for (;;) {
-            mtmd_bitmap * bm = nullptr;
-            char * txt = nullptr;
-            const int32_t r = mtmd_helper_video_read_next(vid, &bm, &txt);
-            if (r == -1) break;
-            if (r != 0) {
-                fprintf(stderr, "mtmd_helper_video_read_next failed: %d\n", r);
-                return 1;
-            }
-            if (bm) {
-                owned.push_back(bm);
-                media += mtmd_default_marker();
-            } else if (txt) {
-                media += txt;
-                free(txt);
-            }
-        }
-        mtmd_helper_video_free(vid);
-        const std::string marker = mtmd_default_marker();
-        const size_t at = prompt.find(marker);
-        if (at == std::string::npos || prompt.find(marker, at + 1) != std::string::npos) {
-            fprintf(stderr, "the prompt needs exactly one %s\n", marker.c_str());
-            return 2;
-        }
-        prompt.replace(at, marker.size(), media);
-        FILE * f = fopen((fs::path(outdir) / "media.txt").c_str(), "w");
-        fputs(media.c_str(), f);
-        fputc('\n', f);
-        fclose(f);
-    } else {
-        owned.push_back(mtmd_bitmap_init(w, h, rgb.data()));
-    }
+    mtmd_bitmap * bmp = mtmd_bitmap_init(w, h, rgb.data());
     mtmd_input_chunks * chunks = mtmd_input_chunks_init();
     mtmd_input_text text = { prompt.c_str(), prompt.size(), false, true };
-    std::vector<const mtmd_bitmap *> bmps(owned.begin(), owned.end());
-    if (int32_t r = mtmd_tokenize(vctx, chunks, &text, bmps.data(), bmps.size()); r != 0) {
+    const mtmd_bitmap * bmps[1] = { bmp };
+    if (int32_t r = mtmd_tokenize(vctx, chunks, &text, bmps, 1); r != 0) {
         fprintf(stderr, "mtmd_tokenize failed: %d\n", r);
         return 1;
     }
@@ -209,7 +138,7 @@ int main(int argc, char ** argv) {
 
     FILE * seq = fopen((fs::path(outdir) / "seq.txt").c_str(), "w");
     std::vector<int32_t> pos;
-    std::vector<float> logits, all_embd;
+    std::vector<float> logits;
     llama_pos n_past = 0;
     llama_batch b = llama_batch_init(4096, 0, 1);
     for (size_t c = 0; c < mtmd_input_chunks_size(chunks); ++c) {
@@ -254,7 +183,8 @@ int main(int argc, char ** argv) {
             }
             std::vector<float> embd(n * n_embd);
             memcpy(embd.data(), mtmd_get_output_embd(vctx), embd.size() * sizeof(float));
-            all_embd.insert(all_embd.end(), embd.begin(), embd.end());
+            const int64_t ne[4] = { n_embd, (int64_t) n, 1, 1 };
+            write_file(fs::path(outdir) / "embd.bin", 0u, ne, embd.data(), embd.size());
             if (llm) {
                 llama_pos np = n_past;
                 if (mtmd_helper_decode_image_chunk(vctx, ctx, ch, embd.data(), n_past, 0, 4096, &np, keep_pos, &pos) != 0) {
@@ -281,10 +211,6 @@ int main(int argc, char ** argv) {
         const int64_t ne[4] = { 4, (int64_t) (pos.size() / 4), 1, 1 };
         write_file(fs::path(outdir) / "pos.bin", 1u, ne, pos.data(), pos.size());
     }
-    {
-        const int64_t ne[4] = { n_embd, (int64_t) (all_embd.size() / n_embd), 1, 1 };
-        write_file(fs::path(outdir) / "embd.bin", 0u, ne, all_embd.data(), all_embd.size());
-    }
     if (llm) {
         const int64_t ne[4] = { n_vocab, (int64_t) (logits.size() / n_vocab), 1, 1 };
         write_file(fs::path(outdir) / "logits.bin", 0u, ne, logits.data(), logits.size());
@@ -293,7 +219,7 @@ int main(int argc, char ** argv) {
             logits.size() / (size_t) n_vocab, outdir.c_str());
     llama_batch_free(b);
     mtmd_input_chunks_free(chunks);
-    for (mtmd_bitmap * bm : owned) mtmd_bitmap_free(bm);
+    mtmd_bitmap_free(bmp);
     mtmd_free(vctx);
     if (ctx) llama_free(ctx);
     llama_model_free(mdl);

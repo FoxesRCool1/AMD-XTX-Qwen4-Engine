@@ -3,14 +3,10 @@
 
 use super::Session;
 use crate::decode::Decoder;
-use vision::video::VIDEO_PAD;
 use vision::{Grid, IMAGE_PAD, Layout};
 
 /// One image of a prompt: `grid.tokens()` cells from cell `at` on, each holding `<|image_pad|>` in the
-/// prompt, with the vision tower's rows `[cells][2048]`. A frame pair of a video is the same thing
-/// (`research/01` §13.4): one of these per pair, the stamps and delimiters between them as text; its
-/// cells hold `<|image_pad|>` (llama.cpp's form) or `<|video_pad|>` (upstream's), one of the two
-/// throughout — the token is what PLE hashes and the cell stores. `id` names the image's content (a hash of the
+/// prompt, with the vision tower's rows `[cells][2048]`. `id` names the image's content (a hash of the
 /// pixels and of how they were preprocessed): two requests share the state of an image's cells only if
 /// their ids are equal.
 #[derive(Clone, Copy)]
@@ -26,7 +22,7 @@ const IDENT: u32 = 0x8000_0000;
 /// A grid too small for the entire identity cannot contribute to a shared prefix.
 const SHORT_IMAGE: u32 = 0xc000_0000;
 
-// The first four cells carry the entire content ID, grid and pad type. The top
+// The first four cells carry the entire content ID and grid. The top
 // nibble marks the first three as incomplete. A cancelled prefix or mismatch
 // there must resume before the image, including images shorter than four cells.
 pub(super) fn complete_prefix(shared: &[u32]) -> usize {
@@ -61,11 +57,9 @@ impl<'a> Plan<'a> {
                 "image cells out of order or at the prompt's end"
             );
             assert_eq!(im.rows.len(), n * 2048, "image rows");
-            let pad = prompt[im.at];
             assert!(
-                (pad == IMAGE_PAD || pad == VIDEO_PAD)
-                    && prompt[im.at..im.at + n].iter().all(|&t| t == pad),
-                "image cells must hold <|image_pad|> or <|video_pad|>"
+                prompt[im.at..im.at + n].iter().all(|&t| t == IMAGE_PAD),
+                "image cells must hold <|image_pad|>"
             );
             let cells = &mut ident[im.at..im.at + n];
             cells.fill(IDENT);
@@ -73,10 +67,7 @@ impl<'a> Plan<'a> {
             let key = [
                 0x9000_0000 | (im.id as u32 & 0x0fff_ffff),
                 0xa000_0000 | ((im.id >> 28) as u32 & 0x0fff_ffff),
-                0xb000_0000
-                    | ((im.id >> 56) as u32)
-                    | (u32::from(pad == VIDEO_PAD) << 8)
-                    | (im.grid.nx << 9),
+                0xb000_0000 | ((im.id >> 56) as u32) | (im.grid.nx << 9),
                 IDENT | im.grid.ny,
             ];
             if n < key.len() {
@@ -313,59 +304,5 @@ mod tests {
         plan.keep(&mut sess, &prompt, 9, true, true);
         assert_eq!(sess.seq[..], plan.ident(&prompt)[..10]);
         assert!(sess.seq[9] >= IDENT);
-    }
-
-    /// A video: one grid per frame pair, text between them, `<|video_pad|>` in the cells.
-    #[test]
-    fn video_plan() {
-        let g = Grid { nx: 5, ny: 3 };
-        let n = g.tokens() as usize;
-        let rows = vec![0f32; n * 2048];
-        let (mut prompt, mut l, mut at) = (Vec::new(), Layout::default(), Vec::new());
-        let text = |prompt: &mut Vec<u32>, l: &mut Layout, ids: &[u32]| {
-            prompt.extend(ids);
-            l.text(ids);
-        };
-        text(&mut prompt, &mut l, &[1, 2]);
-        for k in 0..3u32 {
-            text(
-                &mut prompt,
-                &mut l,
-                &[27, 15 + k, 13, 18, 6283, 29, vision::VISION_START],
-            );
-            at.push(prompt.len());
-            prompt.extend(vec![VIDEO_PAD; n]);
-            l.cells(g, VIDEO_PAD);
-            text(&mut prompt, &mut l, &[vision::VISION_END]);
-        }
-        text(&mut prompt, &mut l, &[4, 5]);
-        let cells = |ids: [u64; 3]| -> Vec<ImageCells<'_>> {
-            (0..3)
-                .map(|k| ImageCells {
-                    at: at[k],
-                    grid: g,
-                    id: ids[k],
-                    rows: &rows,
-                })
-                .collect()
-        };
-        let (a, b) = (cells([7, 8, 9]), cells([7, 80, 9]));
-        let (pa, pb) = (Plan::new(&prompt, &a), Plan::new(&prompt, &b));
-        // every pair is placed as an image: the positions of vision::Layout
-        assert_eq!(pa.positions(prompt.len()), (l.pos.clone(), l.next));
-        assert_eq!(l.toks, prompt);
-        // another second pair: the cells up to it keep their identity, its own do not
-        let (ia, ib) = (pa.ident(&prompt), pb.ident(&prompt));
-        assert_eq!(ia[..at[1]], ib[..at[1]]);
-        assert_ne!(ia[at[1]], ib[at[1]]);
-        assert_ne!(ia[at[0]], ia[at[1]]);
-        // a chunk over the end of the first pair and the start of the second
-        let r = pa.rows_in(at[0] + n - 2, 2 + 8 + 3);
-        assert_eq!(r.len(), 2);
-        assert_eq!((r[0].0, r[0].1.len()), (0, 2 * 2048));
-        assert_eq!((r[1].0, r[1].1.len()), (10, 3 * 2048));
-        // a checkpoint may fall on the text between two pairs, never inside one
-        assert!(pa.due(4, at[0] + n + 1, 0, prompt.len()));
-        assert!(!pa.due(4, at[1] + 1, 0, prompt.len()));
     }
 }

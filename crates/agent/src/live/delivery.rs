@@ -96,6 +96,9 @@ impl Driver {
         let mut pending = VecDeque::<(Routed, F)>::new();
         tokio::pin!(main);
         let mut result: Option<Result<Value>> = None;
+        // A refused fork can wait here without blocking STOP, /side-cancel
+        // or the Main future. Keep the question's original snapshot.
+        let (settled, main_state) = tokio::sync::watch::channel(None);
         let mut receiving = true;
         let mut side = None;
         loop {
@@ -110,13 +113,13 @@ impl Driver {
                 && let Some((id, text)) = self.queue.pop_front()
             {
                 let snapshot = j.snapshot_with_pins();
-                let failed = result.as_ref().is_some_and(Result::is_err);
+                let main_state = main_state.clone();
                 let backend = self.backend.clone();
                 let thread = self.thread.clone();
                 let timeout = self.timeout;
                 side = Some(Box::pin(async move {
                     let answer = tokio::time::timeout(timeout, async {
-                        snapshot?.live(backend, thread, &text, id, failed).await
+                        snapshot?.live(backend, thread, &text, id, main_state).await
                     })
                     .await
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("side request timed out")));
@@ -181,7 +184,10 @@ impl Driver {
                         Err(e)=>notice(&j,id,"side_failed",&format!("Side incomplete · {e:#}")).await,
                     }
                 }
-                out=&mut main,if result.is_none() && pending.is_empty()=>result=Some(out),
+                out=&mut main,if result.is_none() && pending.is_empty()=>{
+                    settled.send_replace(Some(out.is_ok()));
+                    result=Some(out);
+                },
             }
         }
     }

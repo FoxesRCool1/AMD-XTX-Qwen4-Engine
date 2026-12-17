@@ -298,6 +298,11 @@ impl ApiError {
 impl From<Failure> for ApiError {
     fn from(f: Failure) -> ApiError {
         match f {
+            Failure::SideCheckpoint(msg) => ApiError {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                kind: "side_checkpoint_unavailable",
+                msg,
+            },
             Failure::Unavailable(msg) => ApiError {
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 kind: "unavailable_error",

@@ -840,86 +840,6 @@ in PLE and store 248056 in the cell (section 3.2), (c) are ranked by (position, 
 several cells share one temporal position (`src/llama-memory-hybrid-idx.cpp:369-374, 699-715`), (d) feed the embedding
 to the MTP block.
 
-### 13.4 Video — `tools/mtmd/mtmd.cpp:1669-1686, 1841-2175, 4725-4767`, `mtmd-helper.cpp:580-806`, `mtmd-image.cpp:862-905`, `mtmd-graph.cpp:362-389`
-
-Read on 2026-12-09 from llama.cpp (a4e5552db) and from upstream: the release's `processing_qwen4.py` and
-`video_preprocessor_config.json` (`Qwen/Qwen4-35B-A3B`, revision c93e56b8), and transformers 5.26.0
-(`qwen3_vl/video_processing_qwen3_vl.py`, `qwen4_moe/modeling_qwen4_moe.py`). Sampling, timestamps, the sequence and
-the positions are checked against the oracle of TODO AV3 (`tools/vision/refs-video.sh`, `refs/video/`); the HF side
-was read, not run. llama.cpp is the reference; the two places where it differs from upstream are at the end.
-
-**Release.** `pipeline_tag: image-text-to-text`, "Causal Language Model with Vision Encoder"; 1,466 tensors
-(`model.language_model` 1,101, `model.visual` 333, `mtp` 31, `lm_head` 1), none for audio, no `audio_config`.
-`config.json`: `image_token_id` 248056, `video_token_id` 248057, `vision_config.temporal_patch_size` 2.
-`video_preprocessor_config.json`: `size.shortest_edge` 4096, `size.longest_edge` 25,165,824, `patch_size` 16,
-`temporal_patch_size` 2, `merge_size` 2, mean = std = 0.5, `Qwen3VLVideoProcessor`; no fps or frame keys, so the
-class defaults hold: `fps` 2, `min_frames` 4, `max_frames` 768, `do_sample_frames`. The card recommends
-`longest_edge` 469,762,048 for long videos ("224k video tokens").
-
-**Frame sampling** (source: N frames at f fps):
-```
-n   = min(max(int(N / f · 2), 4), 768, N)                    # 2 frames per second, 4 … 768, never more than there are
-idx = rhe(i · (N − 1) / (n − 1)),  i = 0 … n − 1             # round(linspace(0, N − 1, n)), half to even; n = 1: idx = 0
-```
-Frames given without metadata (a list of pictures) have no f: HF then assumes f = 24 and takes them as sampled.
-
-**Frame size** — one size for all frames of a video, F = 32, budget in pixels over all frames:
-```
-h, w: an edge below F first scales both by max(F / h, F / w), truncated to integers
-T = ceil(n / 2) · 2;   H = rhe(h / F) · F;   W = rhe(w / F) · F
-if   T·H·W > 25,165,824:  beta = sqrt(T·h·w / 25,165,824);  H = max(F, floor(h / beta / F) · F);  W likewise
-elif T·H·W < 4,096:       beta = sqrt(4,096 / (T·h·w));     H = ceil(h · beta / F) · F;          W likewise
-```
-(HF; mtmd computes T as `nearbyint(n / 2) · 2` and beta from n instead of T — the same for even n, and for odd n
-only at the edge of the budget.) So a video is at most 25,165,824 / 1,024 / 2 = **12,288 embeddings** at the
-released budget, whatever its length; the image limits (`min_tokens`, `max_tokens`) do not apply to frames (the
-oracle's 64 × 32 frames give 2 embeddings each pair). HF resizes with torchvision's antialiased bicubic on the
-tensor; mtmd lets ffmpeg scale the stream (`scale=W:H:flags=bicubic+accurate_rnd+full_chroma_int:param0=0:
-param1=0.5`) and then only rounds each frame to multiples of 32 with the image resize of 13.1
-(`preprocess_video_frame`). Normalisation as for an image.
-
-**Frame pairs.** Sampled frames 2k and 2k + 1 are one tower input: `x[t] = W0 · patch_2k(py, px) + W1 ·
-patch_2k+1(py, px) + bias` (`v.patch_embd.weight` on the first frame, `.weight.1` on the second), then the graph of
-13.2 unchanged — positions, RoPE and merger are those of one picture. An odd last frame is alone:
-`(W0 + W1) · patch`, the still-image form (HF repeats the last frame, which is the same). `nx = W / 32`,
-`ny = H / 32` embeddings per pair; ceil(n / 2) pairs.
-
-**Sequence.** In place of the video, per pair k:
-```
-"<%.1f seconds>"  <|vision_start|>  nx · ny embeddings  <|vision_end|>
-t_k = (idx[2k] / f + idx[min(2k + 1, n − 1)] / f) / 2                     # the midpoint of the pair's source times
-```
-The timestamp is plain text: `<` 27, one token per digit (`0` … `9` = 15 … 24), `.` 13, one digit, ` seconds` 6283,
-`>` 29 — 6 to 8 tokens, so a pair costs `nx · ny` + 8 … 10 cells. `%.1f` of a binary float, half to even on exact
-ties (0.25 → `0.2`); mtmd computes in f32 fps and double, HF in Python floats.
-Oracle (`refs/video/*/media.txt`, `seq.txt`): 24 frames at 8 fps → n 6, idx 0 5 9 14 18 23, stamps 0.3 / 1.4 / 2.6;
-20 frames at 8 fps → n 5, idx 0 5 10 14 19, stamps 0.3 / 1.5 / 2.4 (the last frame alone); 800 frames at 2 fps →
-n 768, 384 pairs, stamps 0.2 … 399.2, 4,513 cells of which 768 are embeddings; 16 frames at 8 fps → n 4.
-
-**Positions.** Every pair is placed as an image of 13.3: first cell at p, `(t, y, x) = (p, p + i / nx, p + i % nx)`,
-then `p += max(nx, ny)`; the text between pairs advances p by one per token. Time is carried by the stamps and by
-the order alone — t does not move inside a video beyond that (HF: `video_grid_thw` is split into one grid of t = 1
-per pair, `get_rope_index`). Checked in `pos.bin` of all four clips (5 × 3: 10 → 15; 3 × 4: 34 → 38; 2 × 1: 10 → 12).
-
-**Where llama.cpp and upstream differ** (both read in the code; only llama.cpp's side has been run):
-
-| | llama.cpp (mtmd, the oracle) | upstream (`processing_qwen4.py`, `modeling_qwen4_moe.py`) |
-|---|---|---|
-| around the whole video | nothing: the pairs replace the media marker | the template's `<|vision_start|>` and `<|vision_end|>` stay, since only the `<|video_pad|>` id is replaced: `<|vision_start|><0.3 seconds><|vision_start|>…<|vision_end|>…<|vision_end|><|vision_end|>` (transformers' own `Qwen3VLProcessor` removes that wrapper; the vendored Qwen4 processor does not) |
-| token of a video cell in the PLE hash (3.2) and in the cell | 248056 (`ple.image_token_id`, for every embedding cell) | 248057: `ple_input_ids` are the input ids, which hold `<|video_pad|>` at video cells |
-
-The engine writes both the text around a video and the cell's token itself, so it can serve either form; the
-oracle can only show llama.cpp's. What the oracle says about the first row: with the upstream wrapper written into
-the prompt (`pairs3-outer`, `big4-outer`), the first token of the answer on the 2 × 96-embedding clip is `<think>`
-(248068, as after every image prompt); without it, it is `<` (27, p 0.55) — the model goes on with a timestamp.
-On the 3 × 15 clip both forms give `<think>`. Two clips, no generation: a hint that the wrapper belongs there, not
-a result. The token question cannot be asked of llama.cpp at all.
-
-**Distance of the oracle to itself.** Tower with and without flash attention: embeddings 0.5–0.9 % apart (as for
-images), but the logits after the video then differ by a mean KL of 0.53 (2 × 96 embeddings) and 0.85 (3 × 15),
-top-1 equal on 26 of 35 rows: after these small synthetic clips the model is unsure and every rounding shows.
-An end-to-end KL gate on video needs its threshold from this pair of runs, and a tower gate on the embeddings.
-
 ## 14. Quantization formats present
 
 Type ids: `ggml/include/ggml.h:219-249` (F32 0, F16 1, Q8_0 8, Q4_K 12, Q5_K 13, Q6_K 14, IQ4_NL 20, IQ4_XS 23, BF16 30).
@@ -1095,10 +1015,7 @@ Still open:
 9. Server glue: `slot.mem.seq_rm`, checkpoint fallback path, how request fields become template variables: not read;
    llama-server's own `draft-mtp` loop was not run (drafts were compared through the public MTP-context API).
 10. FIM-token EOG ids unknown.
-11. Video (13.4): the HF side was read, not run. Open: which of the two forms of 13.4's table the model was trained
-    on (the wrapper around a video, the PLE token of a video cell); ffmpeg's scaler against torchvision's for
-    frames that have to be resized.
-12. Unsloth "UD" per-tensor type choices are taken from the header; nothing guarantees other quants of this model use
+11. Unsloth "UD" per-tensor type choices are taken from the header; nothing guarantees other quants of this model use
     the same types (e.g. fused vs split tensors, `ffn_gate_up_exps` merged form).
 
 ### 16.2 Parity test plan

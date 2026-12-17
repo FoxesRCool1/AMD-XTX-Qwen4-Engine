@@ -191,6 +191,8 @@ pub struct SessionTimes {
 
 #[derive(Debug, Clone)]
 pub enum Failure {
+    /// Private fork declined before generation. A fresh request can run serially.
+    SideCheckpoint(String),
     /// The engine cannot take the request now (card busy, an earlier GPU error): 503.
     Unavailable(String),
     Internal(String),

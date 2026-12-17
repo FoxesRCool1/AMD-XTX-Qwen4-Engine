@@ -1792,7 +1792,7 @@ async fn images() {
     assert_eq!(shown.matches("<|image_pad|>").count(), 8);
     assert!(!shown.contains("text_image_pad"));
     assert_eq!(r.app.tok.encode(&shown, true).len() + 11, prompt.len());
-    // refused: URLs to fetch, broken data, a video part
+    // refused: URLs to fetch, broken data, an unsupported part
     let bad = async |content: Value| {
         let (s, v) = chat(
             &r,
@@ -1813,9 +1813,9 @@ async fn images() {
             .contains("image")
     );
     assert!(
-        bad(json!([{"type": "video_url", "video_url": {"url": "x"}}]))
+        bad(json!([{"type": "unknown_part"}]))
             .await
-            .contains("video_url")
+            .contains("unknown_part")
     );
     // min = max = 1024 (the route's setting): an upscaled image passes 1024 and is taken up to the cap
     let Some(route) = rig_vision(8192, "x", (1024, 1024)) else {
@@ -2238,6 +2238,26 @@ async fn sleep_timeout_keeps_the_release_barrier_and_admission_closed() {
     );
     drop(queued);
     assert_eq!(post("/resume").await.unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn side_checkpoint_miss_has_a_distinct_error_before_or_during_streaming() {
+    for wait in [Duration::ZERO, Duration::from_secs(3)] {
+        let r = scripted(fixture::model(), 4096, "", wait, None, true);
+        r.script.lock().unwrap().fail = Some(Failure::SideCheckpoint("no checkpoint".into()));
+        let body = json!({"messages":user("hi"),"stream":true,
+            "h20_side":2048,"thinking_budget_tokens":-1,"max_tokens":512,
+            "metadata":{"session_id":"one","branch_id":"main"}});
+        let (status, body) = call(&r, "POST", "/v1/chat/completions", Some(body)).await;
+        let error: Value = if status == StatusCode::OK {
+            serde_json::from_str(events(&body).last().unwrap()).unwrap()
+        } else {
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+            serde_json::from_str(&body).unwrap()
+        };
+        assert_eq!(error["error"]["code"], 503);
+        assert_eq!(error["error"]["type"], "side_checkpoint_unavailable");
+    }
 }
 
 #[tokio::test]

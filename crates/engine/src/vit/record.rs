@@ -17,10 +17,7 @@ args!(UnfoldArgs {
     n: u32,
     n_pad: u32,
     pw: u32,
-    w: u32,
-    px1: u64,
-    kg: u32,
-    pad: u32
+    w: u32
 });
 args!(AddArgs {
     c: u64,
@@ -137,18 +134,16 @@ impl Vit {
         );
     }
 
-    /// Appends the whole tower for an image of `n` patches, `pw` per row, staged in `io`; `pair`: a
-    /// frame pair of a video, the second frame staged behind the first.
-    pub(super) fn record(&self, r: &mut Recorder<'_>, n: u32, pw: u32, work: &Buffer, pair: bool) {
+    /// Appends the whole tower for an image of `n` patches, `pw` per row, staged in `io`.
+    pub(super) fn record(&self, r: &mut Recorder<'_>, n: u32, pw: u32, work: &Buffer) {
         let (wa, pa, ia) = (self.wa, self.pbuf.addr, self.io.addr);
         let l = &self.lay;
         let np = pad(n);
         let p = |off: u32| pa + off as u64 * 4;
-        let kg = if pair { 96 } else { 48 };
         // patch embedding + bias + positions
         r.dispatch(
             &self.k.unfold,
-            [np * kg / 256, 1, 1],
+            [np * 48 / 256, 1, 1],
             &UnfoldArgs {
                 px: ia + l.px,
                 dst: wa + l.t,
@@ -156,12 +151,9 @@ impl Vit {
                 n_pad: np,
                 pw,
                 w: pw * 16,
-                px1: ia + l.px + l.px_frame,
-                kg,
-                pad: 0,
             },
         );
-        self.mul(r, work, if pair { self.tiles.pair } else { 0 }, n, W);
+        self.mul(r, work, 0, n, W);
         r.dispatch(
             &self.k.add,
             [(n * W).div_ceil(256), 1, 1],

@@ -10,9 +10,8 @@ if [ "${1-}" = --quick ]; then
     echo "Quick check: skipping CPU model, vision and llama-tokenizer parity. Run ./check.sh for full coverage."
     exec cargo test --workspace --release "$@" -- \
         --skip batch_equals_incremental_and_chunked --skip reference_matches_llama_cpp_cpu \
-        --skip ple_embd_matches_llama_debug --skip tower_pairs \
+        --skip ple_embd_matches_llama_debug \
         --skip tower_vs_llama_rounded --skip tower_vs_llama_f32 \
-        --skip logits_after_video --skip layers_after_video \
         --skip logits_after_image --skip layers_after_image --skip ids_equal_llama_tokenize
 fi
 cargo test --workspace --release "$@"

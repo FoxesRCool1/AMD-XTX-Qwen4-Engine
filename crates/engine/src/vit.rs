@@ -57,8 +57,6 @@ struct Layout {
     wt: u64,
     work: u64,
     px: u64,
-    /// Bytes of one frame's pixels: a second frame of a pair is staged at `px + px_frame`.
-    px_frame: u64,
     add: u64,
     rope: u64,
     emb: u64,
@@ -92,8 +90,7 @@ impl Layout {
             off += bytes.next_multiple_of(gpu::ALIGN);
             at
         };
-        let px_frame = np * 256 * 3 * 4;
-        let px = take(2 * px_frame);
+        let px = take(np * 256 * 3 * 4);
         let add = take(np * W as u64 * 4);
         let rope = take(np * 72 * 4);
         let emb = take(nm * proj as u64 * 4);
@@ -106,7 +103,6 @@ impl Layout {
             wt: if wt == 0 { 0 } else { wt },
             work,
             px,
-            px_frame,
             add,
             rope,
             emb,

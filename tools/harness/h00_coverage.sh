@@ -25,7 +25,7 @@ features=cli/native,cli/blink,cli/h20-demo,server/blink,routing/blink
 # The CPU parity tests that ./check.sh --quick also skips: counters make them many times slower.
 skip=()
 for name in batch_equals_incremental_and_chunked reference_matches_llama_cpp_cpu ple_embd_matches_llama_debug \
-    tower_pairs tower_vs_llama_rounded tower_vs_llama_f32 logits_after_video layers_after_video \
+    tower_vs_llama_rounded tower_vs_llama_f32 \
     logits_after_image layers_after_image ids_equal_llama_tokenize; do
     skip+=(--skip "$name")
 done

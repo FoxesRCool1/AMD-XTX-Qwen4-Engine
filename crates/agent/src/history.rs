@@ -38,14 +38,9 @@ impl Job<'_> {
             return Ok(self.db.status(self.s));
         }
         let config = self.opt.settings.limit(self.backend.config().await?)?;
-        if config["h20_side"] == true && self.opt.stream {
+        if (config["h20_side"] == true && self.opt.stream) || live::enabled() {
             return live::side::Snapshot::from_state(self.db, self.opt, config)?
-                .answer(self.backend, question, &mut self.db.side_thread, 0)
-                .await;
-        }
-        if live::enabled() {
-            return live::side::Snapshot::from_state(self.db, self.opt, config)?
-                .serial(self.backend, question, &mut self.db.side_thread, 0)
+                .answer(self.backend, question, &mut self.db.side_thread, 0, None)
                 .await;
         }
         let (id, mut settled) = self.db.settled()?;

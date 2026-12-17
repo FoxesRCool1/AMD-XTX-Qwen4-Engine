@@ -1,60 +1,21 @@
 //! Text only. A side request never borrows a Job or a tool registry.
 //! The last validated template, including its tool definitions, is data.
 use super::*;
+use tokio::sync::watch;
+mod template;
+pub(crate) use template::Header;
 
 #[derive(Clone)]
 pub struct Snapshot {
     pub id: i64,
     pub req: Value,
     pub config: Value,
-    settings: crate::control::Settings,
-    admitted: Option<tokio::sync::watch::Receiver<bool>>,
+    setup: Option<template::Setup>,
+    admitted: Option<watch::Receiver<bool>>,
 }
 
 impl Snapshot {
-    pub fn from_state(db: &Store, opt: &Options, config: Value) -> Result<Self> {
-        let (id, mut state) = db.settled()?;
-        let mut system = context::system(&state);
-        if let Some(skill) = &opt.policy.skill {
-            system.push_str(skill);
-        }
-        let mut messages = vec![json!({"role":"system","content":system})];
-        messages.extend(state.messages.to_vec());
-        state.anchor_pins();
-        // This placeholder is private. It also anchors a pending pin change.
-        messages.push(json!({"role":"user","content":""}));
-        media::expand(&db.obj, &state, &mut messages, &config)?;
-        state.book.render(&mut messages)?;
-        let req = json!({"model":crate::backend::chat_model(&config),"messages":messages,
-            "tools":opt.policy.shown(&state),"tool_choice":"auto",
-            "metadata":{"session_id":db.id,"branch_id":db.branch,"turn_id":state.turn},
-            "stream":opt.stream,"seed":opt.seed,"max_tokens":opt.per_call.min(opt.tokens)});
-        Ok(Self {
-            id,
-            req,
-            config,
-            settings: opt.settings.clone(),
-            admitted: None,
-        })
-    }
-
-    // A check can begin before the first model listing. Apply the same
-    // session limits when its first Side question resolves the binding.
-    async fn configure(&mut self, backend: &Backend) -> Result<()> {
-        self.config = self.settings.limit(backend.config().await?)?;
-        self.req["model"] = json!(backend::chat_model(&self.config));
-        if self.req["stream"] == false {
-            self.config["h20_side"] = json!(false);
-        }
-        Ok(())
-    }
-
-    pub fn current(
-        id: i64,
-        req: &Value,
-        config: &Value,
-        ready: tokio::sync::watch::Receiver<bool>,
-    ) -> Self {
+    pub fn current(id: i64, req: &Value, config: &Value, ready: watch::Receiver<bool>) -> Self {
         let mut req = req.clone();
         req["messages"]
             .as_array_mut()
@@ -68,7 +29,7 @@ impl Snapshot {
             id,
             req,
             config,
-            settings: Default::default(),
+            setup: None,
             admitted: Some(ready),
         }
     }
@@ -81,26 +42,44 @@ impl Snapshot {
         mut thread: Thread,
         question: &str,
         number: u64,
-        main_failed: bool,
+        main: watch::Receiver<Option<bool>>,
     ) -> Result<(i64, Thread)> {
         let source = self.id;
         if self.config.is_null() {
             self.configure(&backend).await?;
         }
-        if self.config["h20_side"] == true {
-            self.answer(&mut backend, question, &mut thread, number)
-                .await?;
-        } else {
-            ensure!(!main_failed, "Main failed before queued Side could start");
-            self.serial(&mut backend, question, &mut thread, number)
-                .await?;
-        }
+        self.answer(&mut backend, question, &mut thread, number, Some(main))
+            .await?;
         Ok((source, thread))
+    }
+
+    pub(crate) async fn answer(
+        mut self,
+        backend: &mut Backend,
+        question: &str,
+        thread: &mut Thread,
+        number: u64,
+        main: Option<watch::Receiver<Option<bool>>>,
+    ) -> Result<Value> {
+        ensure!(!question.trim().is_empty(), "empty side question");
+        if self.config["h20_side"] == true
+            && let Some(reply) = self.fork(backend, question, thread, number).await?
+        {
+            return Ok(reply);
+        }
+        if let Some(mut main) = main {
+            let outcome = *main.wait_for(Option::is_some).await?;
+            ensure!(
+                outcome == Some(true),
+                "Main failed before queued Side could start"
+            );
+        }
+        self.serial(backend, question, thread, number).await
     }
 
     // No spare seat. The driver holds this request until Main returns.
     // Rebuild the validated input with no schemas and no reusable cache.
-    pub(crate) async fn serial(
+    async fn serial(
         mut self,
         backend: &mut Backend,
         question: &str,
@@ -114,9 +93,19 @@ impl Snapshot {
         let stream = self.config["streaming"] != false && req["stream"] != false;
         let messages = req["messages"].take();
         let metadata = req["metadata"].take();
-        *req = json!({"model":backend::chat_model(&self.config),"messages":messages,
+        let mut serial = json!({"model":backend::chat_model(&self.config),"messages":messages,
             "metadata":metadata,"stream":stream,"max_tokens":plan.output,
             "tool_choice":"none","cache_prompt":false,"seed":req["seed"]});
+        // Keep the requested effort when a checkpoint is unavailable.
+        // The ordinary worker can manage its own thinking budget again.
+        if req.get("h20_side").is_some() {
+            for key in ["reasoning_effort", "chat_template_kwargs", "reasoning"] {
+                if let Some(value) = req.get_mut(key) {
+                    serial[key] = value.take();
+                }
+            }
+        }
+        *req = serial;
         if stream {
             req["stream_options"] = json!({"include_usage":true});
         }
@@ -168,18 +157,17 @@ impl Snapshot {
         self.finish(thread, question, r).await
     }
 
-    pub async fn answer(
-        mut self,
+    async fn fork(
+        &mut self,
         backend: &mut Backend,
         question: &str,
         thread: &mut Thread,
         number: u64,
-    ) -> Result<Value> {
+    ) -> Result<Option<Value>> {
         ensure!(
             self.config["h20_side"] == true,
             "no isolated side support. Start a single Q8 text worker with AMD_H20_SIDE=1"
         );
-        ensure!(!question.trim().is_empty(), "empty side question");
         // The two HTTP requests use separate sockets. Even when sent in
         // order, Side can finish tokenization first and reach a stale seat.
         if let Some(mut ready) = self.admitted.take() {
@@ -202,8 +190,7 @@ impl Snapshot {
             "native_checkpoint",
             "swarm",
             "swarm_pair",
-            "reasoning_effort",
-            "thinking_budget_tokens",
+            "h20_admit",
             "cache_prompt",
         ] {
             req.as_object_mut().unwrap().remove(key);
@@ -219,7 +206,9 @@ impl Snapshot {
         if self.config["decision_mode"].is_string() {
             req["amd_decision"] = json!({"mode":"disabled"});
         }
-        experiments::effort(req, Some("off"));
+        // A private lease cannot run a forced budget continuation. Disable
+        // only that split, retaining the exact template effort and tools.
+        req["thinking_budget_tokens"] = json!(-1);
         let last = req["messages"].as_array().unwrap().len() - 1;
         let pins = req["messages"][last]["content"]
             .as_str()
@@ -260,7 +249,17 @@ impl Snapshot {
             None
         };
         let start = Instant::now();
-        let r = backend.complete(req).await?;
+        let r = match backend.complete(req).await {
+            Err(e)
+                if inference::Failure::classify(&e) == Some(inference::Failure::SideCheckpoint) =>
+            {
+                // Serial rebuilds the question from this slot. Do not duplicate
+                // the question or an earlier, quoted side discussion.
+                req["messages"][last]["content"] = json!(pins);
+                return Ok(None);
+            }
+            result => result?,
+        };
         if let Some(n) = count {
             backend.check_usage(r.usage["prompt_tokens"].as_u64(), n)?;
         }
@@ -271,7 +270,7 @@ impl Snapshot {
             "side exceeded limit"
         );
         backend.observe(&self.config, &r, start.elapsed(), false);
-        self.finish(thread, question, r).await
+        self.finish(thread, question, r).await.map(Some)
     }
 
     async fn finish(&self, thread: &mut Thread, question: &str, r: wire::Reply) -> Result<Value> {
@@ -337,16 +336,16 @@ fn bounded_quotes_are_not_tool_or_role_boundaries() {
 #[tokio::test]
 async fn no_fork_fails_before_backend_access() {
     for config in [json!({}), json!({"h20_side":false})] {
-        let snapshot = Snapshot {
+        let mut snapshot = Snapshot {
             id: 1,
             req: Value::Null,
             config,
-            settings: Default::default(),
+            setup: None,
             admitted: None,
         };
         let mut backend = Backend::native(axum::Router::new());
         let err = snapshot
-            .answer(&mut backend, "question", &mut Thread::default(), 1)
+            .fork(&mut backend, "question", &mut Thread::default(), 1)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("no isolated side support"));
@@ -361,7 +360,7 @@ async fn cancelled_usage_delivery_does_not_publish_a_pair() {
         id: 1,
         req: json!({"metadata": {}}),
         config: Value::Null,
-        settings: Default::default(),
+        setup: None,
         admitted: None,
     };
     let reply = wire::Reply {
@@ -378,3 +377,6 @@ async fn cancelled_usage_delivery_does_not_publish_a_pair() {
     }
     assert!(thread.pairs.is_empty());
 }
+
+#[cfg(test)]
+mod tests;

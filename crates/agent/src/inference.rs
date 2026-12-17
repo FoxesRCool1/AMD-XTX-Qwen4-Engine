@@ -6,6 +6,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     MissingCapability,
+    SideCheckpoint,
     InvalidTemplate,
     ContextTooLong,
     Timeout,
@@ -21,6 +22,7 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::MissingCapability => "missing capability",
+            Self::SideCheckpoint => "no usable side checkpoint",
             Self::InvalidTemplate => "invalid template",
             Self::ContextTooLong => "context too long",
             Self::Timeout => "deadline exceeded",
@@ -80,6 +82,11 @@ impl Failure {
 
     pub(crate) fn response(status: u16, path: &str, body: &serde_json::Value) -> Self {
         match body["error"]["type"].as_str() {
+            Some("side_checkpoint_unavailable")
+                if status == 503 && path == "/v1/chat/completions" =>
+            {
+                Self::SideCheckpoint
+            }
             Some("exceed_context_size_error" | "context_length_exceeded") => Self::ContextTooLong,
             Some("out_of_memory") => Self::OutOfMemory,
             Some("invalid_template") => Self::InvalidTemplate,

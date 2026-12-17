@@ -1,5 +1,4 @@
-// vision-dump's parts that llama.cpp calls back: the tensor dump of the eval callback, the raw-frame video
-// decoder, the position hook. Included once, by vision-dump.cpp.
+// Tensor dump callback and position hook for vision-dump.cpp.
 #pragma once
 
 #include "ggml-backend.h"
@@ -95,51 +94,6 @@ static void quiet_log(enum ggml_log_level level, const char * text, void *) {
         fputs(text, stderr);
     }
 }
-
-// the raw clip as a mtmd video decoder: frames in order, no scaling
-struct raw_clip {
-    const std::vector<unsigned char> * rgb = nullptr;
-    uint32_t w = 0, h = 0;
-    int32_t  n = 0, next = 0;
-    float    fps = 0.0f;
-};
-
-static void * raw_open(void * ud, const char *, const unsigned char *, size_t, mtmd_helper_video_stream_info * info) {
-    auto * c = static_cast<raw_clip *>(ud);
-    c->next = 0;
-    info->width = c->w;
-    info->height = c->h;
-    info->fps = c->fps;
-    info->n_frames = c->n;
-    info->duration = (float) c->n / c->fps;
-    return c;
-}
-
-static bool raw_start(void * state, uint32_t width, uint32_t height, float, bool * fps_picked) {
-    auto * c = static_cast<raw_clip *>(state);
-    if (fps_picked) *fps_picked = false; // the helper picks frames by index
-    if (width != c->w || height != c->h) {
-        fprintf(stderr, "mtmd asks for %u x %u frames, the clip has %u x %u: this decoder does not scale\n", width, height,
-                c->w, c->h);
-        return false;
-    }
-    return true;
-}
-
-static bool raw_read(void * state, unsigned char * rgb, uint32_t width, uint32_t height) {
-    auto * c = static_cast<raw_clip *>(state);
-    if (c->next >= c->n || width != c->w || height != c->h) {
-        return false;
-    }
-    const size_t sz = (size_t) c->w * c->h * 3;
-    if (rgb) {
-        memcpy(rgb, c->rgb->data() + (size_t) c->next * sz, sz);
-    }
-    c->next++;
-    return true;
-}
-
-static void raw_close(void *) {}
 
 static int32_t keep_pos(const struct mtmd_helper_embd_batch * b, void * ud) {
     auto & pos = *static_cast<std::vector<int32_t> *>(ud);

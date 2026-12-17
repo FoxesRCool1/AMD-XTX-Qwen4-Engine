@@ -91,7 +91,13 @@ pub(super) fn serve_jobs(
                 continue;
             }
             if let Some(limit) = job.req.side() {
-                if owner.is_none() || owner.as_ref() != job.req.scope.as_ref().map(|s| &s.owner) {
+                if owner.is_none() {
+                    job.sink.finish(Err(Failure::SideCheckpoint(
+                        "no resident side snapshot".into(),
+                    )));
+                    continue;
+                }
+                if owner.as_ref() != job.req.scope.as_ref().map(|s| &s.owner) {
                     job.sink.finish(Err(Failure::Unavailable(
                         "side snapshot belongs to another session or expired".into(),
                     )));

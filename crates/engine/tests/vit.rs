@@ -129,8 +129,7 @@ fn tower_vs_reference() {
             );
             let d = diff(&got, &want);
             let cos = cosine(&got, &want);
-            // every bit of the embeddings as one number: an image must not change when the tower learns
-            // something else (TODO AV5 compared it before and after the frame-pair patch embedding)
+            // Compare image embeddings bit for bit across builds.
             let bits = got.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| {
                 (h ^ v.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3)
             });

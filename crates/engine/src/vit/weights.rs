@@ -51,16 +51,9 @@ impl Mat {
     }
 }
 
-/// Name of the frame-pair patch embedding in [`Tiles::names`] (not a tensor of the file).
-const PAIR: &str = "v.patch_embd.weight (frame pair)";
-
-/// Matrices in the order the tower uses them: patch, then per block qkv, out, up, down, then mm.0, mm.2;
-/// behind them the patch embedding of a frame pair ([`Tiles::pair`]).
+/// Matrices in the order the tower uses them: patch, then per block qkv, out, up, down, then mm.0, mm.2.
 pub struct Tiles {
     pub mats: Vec<Mat>,
-    /// Index of the patch embedding for two different frames (TODO AV5): `[W0 | W1]`, the two temporal
-    /// slices side by side, K = 1536. Matrix 0 is their sum, for one frame.
-    pub pair: usize,
     pub bytes: u64,
     /// Values that are not exact in f16: (rounded into the subnormal range or to zero, overflowed).
     pub inexact: (u64, u64),
@@ -111,7 +104,6 @@ impl Tiles {
             }
         }
         v.extend(["mm.0.weight".to_string(), "mm.2.weight".to_string()]);
-        v.push(PAIR.to_string());
         v
     }
 
@@ -121,24 +113,18 @@ impl Tiles {
         let mut off = 0u64;
         for name in Self::names(layers) {
             let t = m
-                .tensor(if name == PAIR {
-                    "v.patch_embd.weight"
-                } else {
-                    &name
-                })
+                .tensor(&name)
                 .unwrap_or_else(|| panic!("mmproj: missing {name}"));
             // the patch kernel is [16][16][3][1152]: 768 columns per output channel
             let (rows, k) = match t.dims.len() {
                 4 => (t.dims[3] as u32, (t.dims[0] * t.dims[1] * t.dims[2]) as u32),
                 _ => (t.n_rows() as u32, t.row_len() as u32),
             };
-            let k = if name == PAIR { 2 * k } else { k };
             let mat = Mat { off, rows, k };
             off += mat.bytes().next_multiple_of(gpu::ALIGN);
             mats.push(mat);
         }
         Tiles {
-            pair: mats.len() - 1,
             mats,
             bytes: off,
             inexact: (0, 0),
@@ -150,13 +136,7 @@ impl Tiles {
         let mut t = Self::plan(m, layers);
         assert_eq!(out.len() as u64, t.bytes);
         for (name, mat) in Self::names(layers).iter().zip(&t.mats) {
-            let ti = m
-                .tensor(if name == PAIR {
-                    "v.patch_embd.weight"
-                } else {
-                    name
-                })
-                .unwrap();
+            let ti = m.tensor(name).unwrap();
             assert!(
                 matches!(ti.ty, GgmlType::BF16 | GgmlType::F32),
                 "{name}: {}",
@@ -164,24 +144,7 @@ impl Tiles {
             );
             let (rows, k) = (mat.rows as usize, mat.k as usize);
             let dst = &mut out[mat.off as usize..][..mat.bytes() as usize];
-            let (sub, over) = if name == PAIR {
-                let t1 = m
-                    .tensor("v.patch_embd.weight.1")
-                    .expect("second temporal slice");
-                // a row = the first slice's 768 columns, then the second slice's
-                let per = k / 32;
-                fill(dst, rows, k, |r0, n| {
-                    let a = rows_f32(m, ti, r0 * per, n * per);
-                    let b = rows_f32(m, t1, r0 * per, n * per);
-                    let half = k / 2;
-                    let mut w = vec![0f32; n * k];
-                    for r in 0..n {
-                        w[r * k..][..half].copy_from_slice(&a[r * half..][..half]);
-                        w[r * k + half..][..half].copy_from_slice(&b[r * half..][..half]);
-                    }
-                    w
-                })
-            } else if name == "v.patch_embd.weight" {
+            let (sub, over) = if name == "v.patch_embd.weight" {
                 let t1 = m
                     .tensor("v.patch_embd.weight.1")
                     .expect("second temporal slice");

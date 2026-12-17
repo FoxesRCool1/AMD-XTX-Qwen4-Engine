@@ -83,6 +83,20 @@ impl Decoder {
                 "/v1/chat/completions",
                 &v,
             );
+            // A lease refusal can follow the SSE role header, but never
+            // retry a stream that has already generated anything.
+            if kind == inference::Failure::SideCheckpoint {
+                let r = &self.output.reply;
+                ensure!(
+                    self.side
+                        && r.text.is_empty()
+                        && r.reasoning_bytes == 0
+                        && r.calls.is_empty()
+                        && r.finish.is_empty()
+                        && r.usage.is_null(),
+                    "unexpected checkpoint error after admission"
+                );
+            }
             return Err(kind.diagnostic(format!(
                 "failed stream · {}",
                 error_detail(&v, "server error")

@@ -2,7 +2,7 @@
 //! permanent seat, shared sampler, tool dispatcher or checkpoint publication.
 use super::*;
 use crate::worker::Job;
-use engine::spec::{Gen, SideStart};
+use engine::spec::{Gen, SideError, SideStart};
 
 fn quantum(key: &str, values: [usize; 3]) -> usize {
     std::env::var(key)
@@ -55,7 +55,10 @@ pub(super) fn serve<'w>(
     {
         Ok(s) => s,
         Err(reason) => {
-            job.sink.finish(Err(Failure::Unavailable(reason)));
+            job.sink.finish(Err(match reason {
+                SideError::NoCheckpoint(msg) => Failure::SideCheckpoint(msg),
+                SideError::Refused(msg) => Failure::Unavailable(msg),
+            }));
             return Ok(());
         }
     };

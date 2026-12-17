@@ -107,6 +107,7 @@ impl State {
 pub type Tell<'a> = &'a mut dyn FnMut(&str);
 
 pub struct Store {
+    pub(crate) side_header: Option<std::sync::Arc<live::side::Header>>,
     pub(crate) side_thread: live::side::Thread,
     db: Connection,
     pub(crate) timing: timing::Round,
@@ -190,6 +191,7 @@ impl Store {
             db,
             timing: Default::default(),
             cursor: Default::default(),
+            side_header: None,
             side_thread: Default::default(),
             prefix: Default::default(),
             staging: Default::default(),
@@ -242,6 +244,7 @@ impl Store {
             root: self.root.clone(),
             timing: Default::default(),
             cursor: Default::default(),
+            side_header: None,
             side_thread: Default::default(),
             prefix: Default::default(),
             staging: Default::default(),
@@ -286,6 +289,7 @@ impl Store {
         tx.commit()?;
         self.head = id;
         self.branch = target.into();
+        self.side_header = None;
         self.side_thread = Default::default();
         Ok(s)
     }
