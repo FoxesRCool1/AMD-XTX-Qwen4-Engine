@@ -2,6 +2,19 @@
 
 use super::*;
 
+args!(MtpInArgs {
+    tok: u64,
+    emb: u64,
+    enorm: u64,
+    hnorm: u64,
+    h: u64,
+    cat: u64,
+    eps: f32,
+    pad: u32,
+    first_h: u64,
+    cat_lo: u64
+});
+
 impl<'g> Decoder<'g> {
     /// MTP cache cells of a chunk (research/01 §9.1): the cell of token t is built from its embedding and
     /// the trunk's hidden row of the position before it (`hc` for t = 0, else `h[t - 1]`): input norms →
@@ -43,7 +56,7 @@ impl<'g> Decoder<'g> {
         let g = &pf.gemm;
         let h = trunk + u64::from(offset) * 8192 * 4;
         let first_h = if offset == 0 { a.hc } else { h - 8192 * 4 };
-        let tok = pf.pstep.addr + 4 + 4 * u64::from(offset);
+        let tok = a.step + 4 + 4 * u64::from(offset);
         if let Some(kernel) = batch {
             r.dispatch(
                 kernel,
@@ -157,7 +170,7 @@ impl<'g> Decoder<'g> {
             self.k.attn.prep_k(self.mtp.cache.q8),
             [23, nr, 1],
             &PrepArgs {
-                step: pf.pstep.addr + PS_ROUND + 16 * u64::from(offset / ATT_ROUND),
+                step: a.rounds + 16 * u64::from(offset / ATT_ROUND),
                 qf: s.mres,
                 kf: s.kf,
                 vf: s.vf,

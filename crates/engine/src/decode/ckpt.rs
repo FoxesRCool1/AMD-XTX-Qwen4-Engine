@@ -1,8 +1,10 @@
 //! Checkpoints of the sequence state and parking in host memory.
 
 use super::*;
+mod ahead;
 mod park;
 mod snapshot;
+pub(super) use ahead::Saved;
 
 /// Checkpoint slots per sequence ([`Decoder::checkpoint`]; 66 MB of host memory each).
 pub const CKPT_SLOTS: usize = 24;
@@ -167,28 +169,7 @@ impl<'g> Decoder<'g> {
     /// cell is written as a by-product and rewritten by the next draft), `None` if it is not.
     pub fn checkpoint(&mut self, len: u32, mtp_tok: Option<u32>) -> Result<()> {
         self.settle(len, mtp_tok)?;
-        let buf = match self.slots.iter().position(|s| s.len == len) {
-            Some(i) => self.slots.remove(i).buf,
-            None => {
-                if self.slots.len() >= CKPT_SLOTS {
-                    // the slot whose removal joins the two smallest neighbouring gaps
-                    let l = |i: usize| self.slots[i].len;
-                    let i = (0..self.slots.len() - 1)
-                        .min_by_key(|&i| l(i + 1) - if i == 0 { 0 } else { l(i - 1) })
-                        .unwrap();
-                    let b = self.slots.remove(i).buf;
-                    self.slot_free.push(b);
-                }
-                match self.slot_free.pop() {
-                    Some(b) => b,
-                    None => {
-                        let n = self.checkpoint_bytes();
-                        self.cache_room(n, HOST_KEEP, false)?;
-                        self.cache_buffer(n)?
-                    }
-                }
-            }
-        };
+        let buf = self.ckpt_buffer(len)?;
         let parts = self.ckpt_parts();
         let r = self.gpu.once(|r| {
             let mut o = 0;
@@ -210,6 +191,32 @@ impl<'g> Decoder<'g> {
         let at = self.slots.partition_point(|x| x.len < len);
         self.slots.insert(at, s);
         Ok(())
+    }
+
+    /// The buffer for a checkpoint at `len`: that of the one it replaces, a free one or a new one.
+    fn ckpt_buffer(&mut self, len: u32) -> Result<Buffer> {
+        Ok(match self.slots.iter().position(|s| s.len == len) {
+            Some(i) => self.slots.remove(i).buf,
+            None => {
+                if self.slots.len() >= CKPT_SLOTS {
+                    // the slot whose removal joins the two smallest neighbouring gaps
+                    let l = |i: usize| self.slots[i].len;
+                    let i = (0..self.slots.len() - 1)
+                        .min_by_key(|&i| l(i + 1) - if i == 0 { 0 } else { l(i - 1) })
+                        .unwrap();
+                    let b = self.slots.remove(i).buf;
+                    self.slot_free.push(b);
+                }
+                match self.slot_free.pop() {
+                    Some(b) => b,
+                    None => {
+                        let n = self.checkpoint_bytes();
+                        self.cache_room(n, HOST_KEEP, false)?;
+                        self.cache_buffer(n)?
+                    }
+                }
+            }
+        })
     }
 
     /// Sequence length of the latest checkpoint at or before `max`, if any.

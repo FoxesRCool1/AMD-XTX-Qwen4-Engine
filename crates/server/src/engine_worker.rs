@@ -248,6 +248,8 @@ fn session(
     if result.is_ok() {
         if bulk {
             opt.chunk.store(engine::decode::pf_max(), Ordering::Relaxed);
+            opt.batch
+                .store(engine::decode::pf_batch(), Ordering::Relaxed);
         }
         #[cfg(feature = "transfer-profile")]
         g.report_transfers("load");

@@ -26,6 +26,9 @@ what changes for someone who uses the engine.
   listener policy, optional build features and the source of Side, Swarm and
   decision settings. Package builds reject unexpected Cargo features.
 
+- F16 prefill on the RX 7900 XTX runs the routed experts over up to 8,192 prompt tokens at a
+  time when memory permits, with the same output bits. `PF_BATCH_TOK` overrides the size and 0
+  turns it off. The idea is from [scoria](https://github.com/thiefyzheng/scoria).
 - Added `POST /unload`, pending counts and per-sequence context reporting with contributions
   from [Lele7663 in PR #12](https://github.com/Maggus407/AMD-Engine/pull/12).
   Unloads have a separate queue and an optional `--unload-timeout`. A stopped worker

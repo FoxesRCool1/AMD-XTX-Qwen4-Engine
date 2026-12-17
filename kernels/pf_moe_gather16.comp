@@ -1,0 +1,34 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// pf_moe_gather for an expert batch: the experts' inputs in expert order, taken from f16 tiles that the
+// mixer already wrote instead of f32 rows. Pair q takes token slot_of_pair[q] / 8 (zeros for padding
+// pairs). Source and destination share pack16's layout: [tile of 64][K / 16][row][16].
+// Thread = one (pair, group of 16 columns).
+#include "common.glsl"
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer S128 { uvec4 v[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) writeonly buffer D128 { uvec4 v[]; };
+layout(push_constant, scalar) uniform P {
+    S128 x;              // f16 token tiles
+    U32Buf slot_of_pair;
+    D128 dst;            // f16 pair tiles
+    uint pairs;          // multiple of 64
+    uint kg;             // K / 16
+} p;
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint q = idx / p.kg, g = idx % p.kg;
+    if (q >= p.pairs) return;
+    uint slot = p.slot_of_pair.v[q];
+    uvec4 a = uvec4(0u), b = uvec4(0u);
+    if (slot != 0xFFFFFFFFu) {
+        uint t = slot >> 3;
+        uint s = ((t >> 6) * p.kg + g) * 64u + (t & 63u);
+        a = p.x.v[2u * s];
+        b = p.x.v[2u * s + 1u];
+    }
+    uint e = ((q >> 6) * p.kg + g) * 64u + (q & 63u);
+    p.dst.v[2u * e] = a;
+    p.dst.v[2u * e + 1u] = b;
+}

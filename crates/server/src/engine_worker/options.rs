@@ -12,6 +12,8 @@ pub struct Options {
     pub resources: crate::engine_worker::resources::Shared,
     pub worker_epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub chunk: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// Tokens of an expert batch, as `chunk`.
+    pub batch: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// Cells of a sequence: up to 131072 on the card or 262144 (tiered K/V cache) — with several resident
     /// sequences what each of them has (`engine::decode::seq_room`).
     pub ctx: u32,
@@ -74,6 +76,7 @@ impl Options {
             resources: Default::default(),
             worker_epoch: Default::default(),
             load_refused: Default::default(),
+            batch: Default::default(),
             ctx: 131072,
             hot: engine::attn::kv_hot(131072, true),
             seqs: 1,

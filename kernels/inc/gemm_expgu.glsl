@@ -31,6 +31,8 @@ layout(local_size_x = 256) in;
 #define GU_TILES 4u
 #define GU_HALF(w) ((w) >> 2)
 #endif
+// Grid (row tile, item) instead of (item, row tile): see gemm_exp.glsl.
+layout(constant_id = 1) const uint ITEM_FIRST = 0;
 layout(push_constant, scalar) uniform P {
     uint64_t wg;       // gate: expert 0, row 0
     uint64_t wu;       // up
@@ -107,7 +109,8 @@ vec4 sw(vec4 g, vec4 u) { return g / (1.0 + exp(-g)) * u; }
     return; \
 }
 void main() {
-    uint item = gl_WorkGroupID.x, mt = gl_WorkGroupID.y;
+    uint item = ITEM_FIRST != 0u ? gl_WorkGroupID.y : gl_WorkGroupID.x;
+    uint mt = ITEM_FIRST != 0u ? gl_WorkGroupID.x : gl_WorkGroupID.y;
     uint e = p.items.v[4u * item], first = p.items.v[4u * item + 1u], cnt = p.items.v[4u * item + 2u];
     if (cnt == 0u) return;                      // uniform per workgroup
     uint L = gl_LocalInvocationIndex, wave = L / 32u, R = L / 2u;

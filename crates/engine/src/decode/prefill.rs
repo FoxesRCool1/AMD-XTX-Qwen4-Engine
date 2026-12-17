@@ -19,6 +19,15 @@ use crate::gemm::{self, Gemm};
 use crate::moe::{CombineArgs as MoeCombineArgs, FF, N_USED, RouteArgs, SwigluArgs};
 use crate::ple::EmbedArgs;
 
+macro_rules! args {
+    ($name:ident { $($f:ident : $t:ty),* $(,)? }) => {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct $name { $($f: $t),* }
+        unsafe impl Args for $name {}
+    };
+}
+mod batch;
 mod chunk;
 mod format;
 pub use format::*;
@@ -35,6 +44,7 @@ mod gdn;
 mod image;
 mod mixer;
 mod moe;
+mod moe_dense;
 mod mtp;
 mod pair;
 mod ple;
@@ -45,20 +55,18 @@ const ATT_ROUND: u32 = 64;
 const W_BYTES: u64 = 49 << 20;
 /// `pstep` layout: word 0 = position of token 0, words 1.. = token ids; from byte `PS_ROUND` one position
 /// word per attention round (16 bytes apart).
-const PS_ROUND: u64 = (4 * (1 + PF_MAX as u64)).next_multiple_of(16);
+const PS_ROUND: u64 = (4
+    * (1 + if PF_MAX > BATCH_MAX {
+        PF_MAX
+    } else {
+        BATCH_MAX
+    } as u64))
+    .next_multiple_of(16);
 /// Largest chunk of the exact mode (`PF_EXACT=1`).
 const EXACT_MAX: u32 = 64;
 /// MTP fills its own cache in tiles after the trunk has finished the outer chunk.
 const MTP_TILE: u32 = 1024;
 
-macro_rules! args {
-    ($name:ident { $($f:ident : $t:ty),* $(,)? }) => {
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct $name { $($f: $t),* }
-        unsafe impl Args for $name {}
-    };
-}
 args!(PreArgs {
     res: u64,
     outv: u64,
@@ -102,18 +110,6 @@ args!(UpMixArgs {
     mixed16: u64,
     n: u32,
     n_pad: u32
-});
-args!(ExpGuArgs {
-    wg: u64,
-    wu: u64,
-    w_stride: u64,
-    items: u64,
-    b: u64,
-    h: u64,
-    row_bytes: u32,
-    k: u32,
-    rows: u32,
-    pad: u32
 });
 args!(CombArgs {
     res: u64,
@@ -248,20 +244,9 @@ args!(SubsumArgs {
     nb: u32,
     pad: u32
 });
-args!(MtpInArgs {
-    tok: u64,
-    emb: u64,
-    enorm: u64,
-    hnorm: u64,
-    h: u64,
-    cat: u64,
-    eps: f32,
-    pad: u32,
-    first_h: u64,
-    cat_lo: u64
-});
 
 /// Scratch addresses. The sublayer families share one region (only one of them is alive at a time).
+#[derive(Clone, Copy)]
 struct Addrs {
     res: u64,
     xn16: u64,
@@ -291,6 +276,12 @@ struct Addrs {
     dsum: u64,
     /// Tiered cache: the stage of cold cells (TODO DC3), when the family region has room for it.
     stage: Option<pair::Stage>,
+    /// Staged by the host: the token ids from word 1 on, a position word per attention round, PLE rows.
+    step: u64,
+    rounds: u64,
+    ple: u64,
+    /// What an expert batch keeps beside the residual; unused without batches.
+    wide: batch::Wide,
 }
 
 pub(super) struct Prefill {
@@ -351,7 +342,7 @@ pub(super) struct Prefill {
     exact: bool,
     /// Position and token ids (BAR).
     pstep: Buffer,
-    /// f32[PF_MAX][2048] host-gathered PLE embeddings (BAR).
+    /// f32[tokens of a batch][2048] host-gathered PLE embeddings (BAR).
     ple_emb: Buffer,
     a: Addrs,
     /// Image cells (TODO V6): built with the first image chunk; `img_on` = the chunk being recorded has some.
@@ -359,6 +350,11 @@ pub(super) struct Prefill {
     img_on: bool,
     /// Deep chunks stage their cold cells (TODO DC3): `PF_STAGE=0` = off ([`Decoder::set_pf_stage`]).
     stage_on: bool,
+    /// Kernels of the expert batches; `None` = a call takes one chunk.
+    batch: Option<batch::Kernels>,
+    /// The end of the batch being recorded ([`tier::ring_end`]): all of its chunks read the ring cells
+    /// that stay valid until its last write.
+    ring_end: Option<u32>,
 }
 
 /// Kernels of the two-product expert GEMMs.

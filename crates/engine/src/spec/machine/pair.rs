@@ -216,12 +216,14 @@ impl Duo {
             _ => self.since,
         };
         let wait = (phases == (Prompt, Rounds)).then(Instant::now);
+        // no expert batch while the other one waits for the card
+        let one = crate::decode::pf_max() as usize;
         let result = if a_next {
             Self::turn(dec, sess, a, Some(b))?;
-            Self::alone(dec, sess, a, ha, self.chunk)
+            Self::alone(dec, sess, a, ha, self.chunk.min(one))
         } else {
             Self::turn(dec, sess, b, Some(a))?;
-            Self::alone(dec, sess, b, hb, self.chunk)
+            Self::alone(dec, sess, b, hb, self.chunk.min(one))
         };
         if let Some(t) = wait {
             let other = if a_next { &mut b.st } else { &mut a.st };

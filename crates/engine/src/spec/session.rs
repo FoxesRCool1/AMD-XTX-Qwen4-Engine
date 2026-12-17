@@ -356,12 +356,35 @@ pub(super) fn checkpoint(
     mtp_tok: Option<u32>,
     keep: &[usize],
 ) -> Result<()> {
-    let l = dec.checkpoints();
-    let mut replace = None;
-    if l.len() >= CKPT_SLOTS && !l.contains(&(len as u32)) {
-        replace = shelf::checkpoint_victim(&l, |p| keep.contains(&(p as usize))).map(|i| l[i]);
-    }
+    let replace = replaced(dec, len, keep);
     allow_host_refusal(take_checkpoint(dec, st, len, mtp_tok, replace))?;
+    Ok(())
+}
+
+/// The checkpoint that makes room for one at `len` when the slots are full.
+fn replaced(dec: &Decoder, len: usize, keep: &[usize]) -> Option<u32> {
+    let l = dec.checkpoints();
+    if l.len() < CKPT_SLOTS || l.contains(&(len as u32)) {
+        return None;
+    }
+    shelf::checkpoint_victim(&l, |p| keep.contains(&(p as usize))).map(|i| l[i])
+}
+
+/// [`checkpoint`] for a position inside the expert batch that is decoded next
+/// ([`Decoder::checkpoint_ahead`]).
+pub(super) fn checkpoint_ahead(
+    dec: &mut Decoder,
+    st: &mut Stats,
+    len: usize,
+    mtp: bool,
+    keep: &[usize],
+) -> Result<()> {
+    if let Some(l) = replaced(dec, len, keep) {
+        dec.checkpoint_drop(l);
+    }
+    if allow_host_refusal(dec.checkpoint_ahead(len as u32, mtp))?.is_some() {
+        st.ckpts += 1;
+    }
     Ok(())
 }
 

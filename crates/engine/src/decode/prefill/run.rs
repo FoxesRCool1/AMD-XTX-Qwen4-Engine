@@ -2,7 +2,45 @@
 
 use super::*;
 
+/// Debug: PF_LAYERS = number of trunk layers to run (the last combine still happens).
+pub(super) fn trunk_layers() -> usize {
+    std::env::var("PF_LAYERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(N_LAYER)
+}
+
 impl<'g> Decoder<'g> {
+    /// Adds a sublayer's output, weighted by its inject logits, to the residual of the chunk's `n` tokens.
+    pub(super) fn pf_combine(&self, r: &mut Recorder<'g>, pf: &Prefill, n: u32, c: Combine) {
+        r.dispatch(
+            &pf.comb,
+            [32, n, 1],
+            &CombArgs {
+                res: pf.a.res,
+                outv: c.out,
+                inj: c.inj,
+            },
+        )
+    }
+
+    pub(super) fn pf_hidden_before(&self, r: &mut Recorder<'g>, pf: &Prefill) {
+        // the hidden row of the position before the chunk, before anything overwrites it
+        let dst = pf.a.hc - pf.buf.addr;
+        match self.h_src {
+            HSrc::Zero => r.fill(&pf.buf, dst, 8192 * 4, 0),
+            HSrc::Plain { .. } => {
+                let sc = &self.scratch.buffer;
+                r.copy(sc, self.res_final - sc.addr, &pf.buf, dst, 8192 * 4)
+            }
+            HSrc::Chunk { .. } => {
+                let src = self.pf_last.1 + (self.pf_last.0 as u64 - 1) * 8192 * 4;
+                r.copy(&pf.buf, src - pf.buf.addr, &pf.buf, dst, 8192 * 4)
+            }
+            _ => unreachable!("checked by prefill()"),
+        }
+    }
+
     /// Records the trunk for a chunk of `n` tokens at `pos0`, of which the first `nr` are real and the
     /// rest padding to a multiple of 64 (they are computed, but leave nothing behind: only the real
     /// tokens write cells, state, windows and histories, and nothing a real token reads depends on a
@@ -21,46 +59,18 @@ impl<'g> Decoder<'g> {
         } else {
             self.gpu.record(self.timed)?
         };
-        // Debug: PF_LAYERS = number of trunk layers to run (the last combine still happens).
-        let n_layers = std::env::var("PF_LAYERS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(N_LAYER);
+        let n_layers = trunk_layers();
         let mut m = 0usize;
         let mut pending: Option<Combine> = None;
-        let combine = |r: &mut Recorder<'g>, res: u64, c: Combine| {
-            r.dispatch(
-                &pf.comb,
-                [32, n, 1],
-                &CombArgs {
-                    res,
-                    outv: c.out,
-                    inj: c.inj,
-                },
-            )
-        };
         if mtp {
-            // the hidden row of the position before the chunk, before anything overwrites it
-            let dst = a.hc - pf.buf.addr;
-            match self.h_src {
-                HSrc::Zero => r.fill(&pf.buf, dst, 8192 * 4, 0),
-                HSrc::Plain { .. } => {
-                    let sc = &self.scratch.buffer;
-                    r.copy(sc, self.res_final - sc.addr, &pf.buf, dst, 8192 * 4)
-                }
-                HSrc::Chunk { .. } => {
-                    let src = self.pf_last.1 + (self.pf_last.0 as u64 - 1) * 8192 * 4;
-                    r.copy(&pf.buf, src - pf.buf.addr, &pf.buf, dst, 8192 * 4)
-                }
-                _ => unreachable!("checked by prefill()"),
-            }
+            self.pf_hidden_before(&mut r, pf);
             r.barrier();
         }
         r.dispatch(
             &self.k.ple.embed,
             [8, n, 1],
             &EmbedArgs {
-                step: pf.pstep.addr,
+                step: a.step,
                 emb: self.ple.emb,
                 res: a.res,
             },
@@ -72,7 +82,7 @@ impl<'g> Decoder<'g> {
         }
         for (il, l) in self.layers.iter().enumerate().take(n_layers) {
             if il == 1 {
-                combine(&mut r, a.res, pending.take().unwrap());
+                self.pf_combine(&mut r, pf, n, pending.take().unwrap());
                 r.barrier();
                 self.pf_ple(&mut r, pf, a.res, n, nr);
                 r.barrier();
@@ -99,7 +109,7 @@ impl<'g> Decoder<'g> {
         }
         // the final mixer's output (the LM head's input) is not needed: only its combine, which leaves
         // h_nextn of every token in the residual
-        combine(&mut r, a.res, pending.unwrap());
+        self.pf_combine(&mut r, pf, n, pending.unwrap());
         if mtp {
             r.barrier();
             self.pf_mtp(&mut r, pf, n, nr, a.res);
@@ -108,8 +118,8 @@ impl<'g> Decoder<'g> {
         Ok((r.finish()?, a.res))
     }
 
-    /// Prefill (TODO 7.1): decodes the prompt tokens `toks` (1 ..= [`PF_MAX`]) at positions `pos ..` in
-    /// one chunk; nothing is sampled. The chunk runs padded to a multiple of 64 tokens (the padding
+    /// Prefill (TODO 7.1): decodes the prompt tokens `toks` (1 ..= [`pf_max`]) at positions `pos ..` in
+    /// one chunk, or up to [`pf_batch`] of them in an expert batch (`batch.rs`); nothing is sampled. The chunk runs padded to a multiple of 64 tokens (the padding
     /// leaves no trace, but its positions must lie inside the context: [`Decoder::prefill_fits`]). `ples` = their gathered PLE embeddings (2048
     /// floats each). Afterwards the sequence state (attention caches, GDN states, conv windows, PLE
     /// history) stands after the last token, as after that many quiet steps, up to the f16 GEMM noise.
@@ -137,6 +147,24 @@ impl<'g> Decoder<'g> {
         mtp: bool,
         images: &[(usize, &[f32])],
     ) -> Result<Option<gpu::Timings>> {
+        let run = self.prefill_run(toks, pos, ples, mtp, images);
+        for len in std::mem::take(&mut self.ahead) {
+            // nothing filled them
+            if run.is_err() {
+                self.checkpoint_drop(len);
+            }
+        }
+        run
+    }
+
+    fn prefill_run(
+        &mut self,
+        toks: &[u32],
+        pos: u32,
+        ples: &[f32],
+        mtp: bool,
+        images: &[(usize, &[f32])],
+    ) -> Result<Option<gpu::Timings>> {
         if gpu::window_prefill() {
             return Err(gpu::Error::Missing(
                 "bulk prefill disabled, use text generation with quiet windows".into(),
@@ -151,7 +179,12 @@ impl<'g> Decoder<'g> {
             "MTP cache not level with position {pos}"
         );
         let nr = toks.len() as u32;
-        assert!((1..=pf_max()).contains(&nr), "chunk of {nr} tokens");
+        assert!((1..=pf_batch()).contains(&nr), "chunk of {nr} tokens");
+        let batch = nr > pf_max();
+        assert!(
+            !batch || images.is_empty() && self.pf_sel.is_none(),
+            "a batch takes neither images nor the selection dump"
+        );
         let n = nr.next_multiple_of(64);
         assert!(
             n <= EXACT_MAX || !std::env::var("PF_EXACT").is_ok_and(|v| v == "1"),
@@ -207,9 +240,15 @@ impl<'g> Decoder<'g> {
             e[ples.len() * 4..n as usize * 2048 * 4].fill(0);
         }
         let t_rec = trace::mono();
-        let rec = self.record_prefill(&pf, n, nr, pos, mtp);
-        let (rec_s, clock) = (trace::mono() - t_rec, self.gpu.clock());
-        let run = rec.and_then(|(cmd, res)| Ok((self.gpu.run(&cmd)?, res)));
+        let mut clock = self.gpu.clock();
+        let mut rec_s = 0.0;
+        let run = if batch {
+            self.run_batch(&mut pf, nr, pos, mtp)
+        } else {
+            let rec = self.record_prefill(&pf, n, nr, pos, mtp);
+            (rec_s, clock) = (trace::mono() - t_rec, self.gpu.clock());
+            rec.and_then(|(cmd, res)| Ok((self.gpu.run(&cmd)?, res)))
+        };
         self.pf = Some(pf);
         if trace::on() {
             let (c, a) = (self.gpu.clock() - clock, self.trace);
@@ -247,7 +286,7 @@ impl<'g> Decoder<'g> {
     /// Whether a chunk of `n` tokens at `pos` fits: its padding to 64 tokens must end inside the context.
     pub fn prefill_fits(&self, pos: u32, n: u32) -> bool {
         !gpu::window_prefill()
-            && (1..=pf_max()).contains(&n)
+            && (1..=pf_batch()).contains(&n)
             && pos as u64 + n.next_multiple_of(64) as u64 <= self.ctx as u64
     }
 
@@ -301,13 +340,18 @@ impl<'g> Decoder<'g> {
     /// Device bytes the prefill scratch takes at context `ctx` once it is allocated (`PF_MAX_TOK` and
     /// `PF_F16` as in this process).
     pub fn prefill_plan_bytes(ctx: u32) -> u64 {
-        Prefill::plan_for(ctx, pf_max()).bytes()
+        Prefill::plan_for(ctx, pf_max(), pf_batch()).bytes()
     }
 
     /// The prefill scratch's regions at context `ctx` for chunks of `tokens` tokens (TODO B9; no
     /// allocation, `PF_F16` as in this process).
     pub fn prefill_plan(ctx: u32, tokens: u32) -> PrefillPlan {
-        Prefill::plan_for(ctx, tokens)
+        Prefill::plan_for(ctx, tokens, tokens)
+    }
+
+    /// [`Decoder::prefill_plan`] with expert batches of `batch` tokens.
+    pub fn prefill_batch_plan(ctx: u32, tokens: u32, batch: u32) -> PrefillPlan {
+        Prefill::plan_for(ctx, tokens, batch)
     }
 
     /// Device bytes of the prefill scratch (0 before the first chunk).

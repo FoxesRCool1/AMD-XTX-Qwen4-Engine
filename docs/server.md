@@ -242,6 +242,7 @@ most often needed:
 | `--temp`, `--top-p`, `--top-k`, `--presence-penalty` | override the profile for requests that leave the field out |
 | `--prefill f16\|dense\|split` | If unset, use `PF_F16` when provided, otherwise `f16` with either cache format. |
 | `PF_MAX_TOK` (environment) | override the automatic prefill chunk size with a multiple of 64 from 64 to 2,048 in the standard build |
+| `PF_BATCH_TOK` (environment) | override the automatic [expert batch](#expert-batches): up to 8,192 tokens, 0 turns batches off |
 | `--mmproj FILE` | Enables `image_url` parts with base64 data URIs. The server keeps as many projector weights as fit on the card while leaving `--vision-reserve` MiB (default 256) free. It streams the rest from host memory. |
 | `--image-min-tokens N`, `--image-max-tokens N` | Per-image resize targets from 8 to 4,096. Both default to 1,024. The default llama.cpp rounding can cross either target. |
 | `--image-strict-max` | Enforce the upper target on each image. Off by default. See [image token counts](#image-token-counts). |
@@ -301,6 +302,21 @@ While unloaded, `/v1/models` reports
 `prefill_chunk_tokens` and `prefill_scratch_bytes` as `null` for automatic selection.
 After loading, check both fields under `data[0].meta.engine`. To reproduce the
 older 1,024-token runs, use `PF_MAX_TOK=1024 target/release/crimson server`.
+
+### Expert batches
+
+With 2,048-token chunks the server also looks for room to run the routed experts of
+several chunks together: **8,192 tokens** at a time, else 4,096, else one chunk.
+Everything but the experts still runs chunk by chunk. The answers are the same bits,
+and checkpoints are still taken between the chunks.
+
+A batch of 8,192 takes about 340 MiB more VRAM than a chunk. The check keeps the same
+256 MiB device reserve. Batches need F16 prefill and a K/V ring at least 6,208 cells larger than the batch.
+They are used for text prompts while no other request is waiting. A cancelled request
+stops at the end of its batch.
+
+`PF_BATCH_TOK` takes precedence (`0` = off). After loading, `/v1/models` reports
+`prefill_batch_tokens` under `data[0].meta.engine`.
 
 ### Sizing the multi-agent cache
 

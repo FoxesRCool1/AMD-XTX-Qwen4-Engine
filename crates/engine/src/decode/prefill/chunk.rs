@@ -4,9 +4,29 @@ use super::*;
 
 const LARGE: u32 = 2048;
 
-fn server_chunk(name: &str, format: PrefillFormat, fits: impl FnOnce() -> bool) -> u32 {
+fn is_xtx(name: &str) -> bool {
     let model = name.split_once(" (").map_or(name, |(model, _)| model);
-    if model.ends_with("RX 7900 XTX") && format == PrefillFormat::F16 && fits() {
+    model.ends_with("RX 7900 XTX")
+}
+
+/// The largest batch that leaves the bits of its chunks on a ring of `hot` cells. The ring forms of the
+/// attention do not pair the queries of the first 2,048 cells, the plain forms do: a batch that begins
+/// there must end where its first chunk alone would also get the plain forms.
+fn ring_batch(hot: u32) -> u32 {
+    let first = 4 * TOP_BLOCKS + ATT_ROUND;
+    crate::attn::shallow_limit(hot).saturating_sub(crate::attn::HOT_MIN + first)
+}
+
+/// The largest expert batch of [`LARGE`] chunks that fits the ring and the card.
+fn server_batch(hot: u32, room: impl Fn(u32) -> bool) -> u32 {
+    [BATCH_MAX, BATCH_MAX / 2]
+        .into_iter()
+        .find(|&b| b <= ring_batch(hot) && format::batch_for(b, LARGE) == b && room(b))
+        .unwrap_or(LARGE)
+}
+
+fn server_chunk(name: &str, format: PrefillFormat, fits: impl FnOnce() -> bool) -> u32 {
+    if is_xtx(name) && format == PrefillFormat::F16 && fits() {
         LARGE
     } else {
         1024
@@ -44,27 +64,32 @@ impl Decoder<'_> {
     #[must_use]
     pub fn select_with_headroom(&self, planned: Option<u32>, private: u64) -> impl Drop + use<> {
         assert!(self.pf.is_none());
-        let n = planned
-            .or_else(format::configured_chunk)
-            .unwrap_or_else(|| {
-                server_chunk(&self.gpu.name, prefill_format(), || {
-                    let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
-                    let fits = bytes
-                        .checked_add(private)
-                        .is_some_and(|need| fits_large(self.gpu, need).unwrap_or(false));
-                    if !fits {
-                        eprintln!(
-                            "engine: insufficient prefill budget for 2048 tokens, using 1024"
-                        );
-                    }
-                    fits
-                })
-            });
-        format::Load::start(n)
+        let room = |chunk, batch| {
+            let bytes = Self::prefill_batch_plan(self.ctx, chunk, batch).bytes();
+            bytes
+                .checked_add(private)
+                .is_some_and(|need| fits(self.gpu, need, batch).unwrap_or(false))
+        };
+        let n = planned.or_else(format::configured_chunk).unwrap_or_else(|| {
+            server_chunk(&self.gpu.name, prefill_format(), || {
+                let fits = room(LARGE, LARGE);
+                if !fits {
+                    eprintln!("engine: insufficient prefill budget for 2048 tokens, using 1024");
+                }
+                fits
+            })
+        });
+        let hot = self.kv_hot().unwrap_or(self.ctx);
+        let batch = match format::configured_batch() {
+            Some(b) => format::batch_for(b.min(ring_batch(hot)), n),
+            None if n == LARGE && is_xtx(&self.gpu.name) => server_batch(hot, |b| room(n, b)),
+            None => n,
+        };
+        format::Load::start(n, batch)
     }
 }
 
-fn fits_large(gpu: &Gpu, scratch: u64) -> Result<bool> {
+fn fits(gpu: &Gpu, scratch: u64, tokens: u32) -> Result<bool> {
     let device = gpu.budget(Heap::Device)?.free();
     let shared = gpu.heap_index(Heap::Bar)? == gpu.heap_index(Heap::Device)?;
     let bar = if shared {
@@ -72,13 +97,13 @@ fn fits_large(gpu: &Gpu, scratch: u64) -> Result<bool> {
     } else {
         Some(gpu.budget(Heap::Bar)?.free())
     };
-    Ok(has_room(scratch, device, bar))
+    Ok(has_room(scratch, tokens, device, bar))
 }
 
 // The token positions and host-written PLE rows live in BAR. With resizable BAR these
 // can share the same heap as scratch. Always leave the allocator's device reserve.
-fn has_room(scratch: u64, device_free: u64, bar_free: Option<u64>) -> bool {
-    let bar = Decoder::prefill_bar_bytes(LARGE);
+fn has_room(scratch: u64, tokens: u32, device_free: u64, bar_free: Option<u64>) -> bool {
+    let bar = Decoder::prefill_bar_bytes(tokens);
     let Some(device) = scratch.checked_add(gpu::DEVICE_KEEP) else {
         return false;
     };
@@ -111,18 +136,30 @@ mod tests {
     }
 
     #[test]
+    fn batches_need_ring_and_memory() {
+        // whichever format the process runs: without fused kernels there are none
+        let full = format::batch_for(BATCH_MAX, LARGE);
+        assert_eq!(server_batch(262144, |_| true), full);
+        assert_eq!(server_batch(15360, |_| true), full);
+        assert_eq!(server_batch(12288, |_| true), full.min(4096));
+        assert_eq!(server_batch(4096, |_| true), LARGE);
+        assert_eq!(server_batch(262144, |b| b <= 4096), full.min(4096));
+        assert_eq!(server_batch(262144, |_| false), LARGE);
+    }
+
+    #[test]
     fn respect_both_heap_layouts_and_device_reserve() {
         let scratch = 420 << 20;
         let need = scratch + gpu::DEVICE_KEEP;
         let bar = Some(32 << 20);
-        assert!(has_room(scratch, need, bar));
+        assert!(has_room(scratch, LARGE, need, bar));
         let private = 230 << 20;
-        assert!(!has_room(scratch + private, need, bar));
-        assert!(has_room(scratch + private, need + private, bar));
-        assert!(!has_room(u64::MAX, u64::MAX, None));
-        assert!(!has_room(scratch, need - 1, bar));
-        assert!(!has_room(scratch, need, Some(16 << 20)));
-        assert!(!has_room(scratch, need, None));
-        assert!(has_room(scratch, need + (32 << 20), None));
+        assert!(!has_room(scratch + private, LARGE, need, bar));
+        assert!(has_room(scratch + private, LARGE, need + private, bar));
+        assert!(!has_room(u64::MAX, LARGE, u64::MAX, None));
+        assert!(!has_room(scratch, LARGE, need - 1, bar));
+        assert!(!has_room(scratch, LARGE, need, Some(16 << 20)));
+        assert!(!has_room(scratch, LARGE, need, None));
+        assert!(has_room(scratch, LARGE, need + (32 << 20), None));
     }
 }

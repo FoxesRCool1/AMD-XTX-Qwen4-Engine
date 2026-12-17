@@ -190,7 +190,7 @@ impl<'g> Decoder<'g> {
             prefill: self
                 .pf
                 .as_ref()
-                .map(|_| prefill::Prefill::plan_for(self.ctx, pf_max())),
+                .map(|_| prefill::Prefill::plan_for(self.ctx, pf_max(), prefill::pf_batch())),
         }
     }
 }

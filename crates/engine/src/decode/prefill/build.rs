@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod free;
 mod grids;
 
 /// Operands of the routed experts in two f16 parts ([`prefill_format`] split or dense). The scratch is
@@ -22,8 +23,9 @@ fn mtp_batch() -> bool {
 }
 
 impl Prefill {
-    /// Offsets of every piece inside the scratch for chunks of up to `t` tokens, and its regions.
-    pub(super) fn plan(ctx: u32, t: u32) -> (Addrs, PrefillPlan) {
+    /// Offsets of every piece inside the scratch for chunks of up to `t` tokens in batches of up to `u`,
+    /// and its regions.
+    pub(super) fn plan(ctx: u32, t: u32, u: u32) -> (Addrs, PrefillPlan) {
         let tk = t;
         let t = t as u64;
         // GEMM operands in two f16 parts (near-f32 accuracy, 3× the products): the serving mode (decision
@@ -63,16 +65,26 @@ impl Prefill {
             "mixer down partials | mixed",
             (DOWN_SEGS as u64 * t * LI as u64 * 4).max(out_offset + mixed_f32),
         );
-        let res = take("residual", t * 8192 * 4);
+        let fam = take("family region", fam_bytes);
+        // the experts of a batch use everything up to here, and what they need beyond it
+        if u > t as u32 {
+            let used = fam + fam_bytes.next_multiple_of(256);
+            take("expert batch", batch::expert_bytes(u).saturating_sub(used));
+        }
+        let res = take("residual", u as u64 * 8192 * 4);
         let scale = take("small", t * 16);
         let lo16 = take("small", gemm::x_bytes(tk, 256));
         let inj = [take("small", t * 16), take("small", t * 16)];
-        let fam = take("family region", fam_bytes);
         let xn32 = take("exact-mode inputs", EXACT_MAX as u64 * 8192 * 4);
         let lo32 = take("exact-mode inputs", EXACT_MAX as u64 * 256 * 4);
         let lo16_lo = take("small", gemm::x_bytes(tk, 256));
         let hc = take("small", 8192 * 4);
         let dsum = take("small", t * 16 * 32);
+        let wide = if u > t as u32 {
+            batch::Wide::at(batch::Wide::bytes(u).map(|n| take("expert batch", n)))
+        } else {
+            batch::Wide::default()
+        };
         let a = Addrs {
             res,
             xn16: xn,
@@ -97,6 +109,10 @@ impl Prefill {
             hc,
             dsum,
             stage: pair::Stage::in_family(fam, fam_bytes, attn_s(0, t, ctx).1, ctx),
+            step: 0,
+            rounds: 0,
+            ple: 0,
+            wide,
         };
         // merge repeated names, first-seen order
         let mut merged: Vec<(&'static str, u64)> = Vec::new();
@@ -119,13 +135,13 @@ impl Prefill {
 
     /// `hot`: the ring of a tiered K/V cache ([`AttnCache::spec_hot`]), 0 otherwise.
     pub(in crate::decode) fn new(gpu: &Gpu, ctx: u32, hot: u32) -> Result<Prefill> {
-        let (mut a, plan) = Self::plan(ctx, pf_max());
+        let (mut a, plan) = Self::plan(ctx, pf_max(), pf_batch());
         let bytes = plan.bytes();
-        let (t, split) = (pf_max() as u64, split());
+        let split = split();
         #[cfg(feature = "kernel-tuning")]
-        let use_prep = format::check_experiments(t, split, hot, a.fam_bytes)?;
-        let pstep_bytes = PS_ROUND + 16 * u64::from(pf_max() / ATT_ROUND);
-        let ple_bytes = t * 2048 * 4;
+        let use_prep = format::check_experiments(pf_max() as u64, split, hot, a.fam_bytes)?;
+        let pstep_bytes = PS_ROUND + 16 * u64::from(pf_batch() / ATT_ROUND);
+        let ple_bytes = u64::from(pf_batch()) * 2048 * 4;
         let buf = crate::pending::buffer(gpu, Heap::Device, bytes)?;
         let pstep = crate::pending::buffer(gpu, Heap::Bar, pstep_bytes)?;
         let ple_emb = crate::pending::buffer(gpu, Heap::Bar, ple_bytes)?;
@@ -158,6 +174,8 @@ impl Prefill {
             *x += o;
         }
         a.stage = a.stage.map(|st| st.at(o));
+        a.wide = a.wide.moved(o);
+        (a.step, a.rounds, a.ple) = (pstep.addr, pstep.addr + PS_ROUND, ple_emb.addr);
         let k = |n: &'static str, s: &[u8]| gpu.kernel(n, s, 32, &[]);
         let gemm = Gemm::new(gpu, dense_split())?;
         gemm.correction
@@ -331,64 +349,10 @@ impl Prefill {
             img: None,
             img_on: false,
             stage_on: !std::env::var("PF_STAGE").is_ok_and(|v| v == "0"),
+            batch: (pf_batch() > pf_max())
+                .then(|| batch::Kernels::new(gpu))
+                .transpose()?,
+            ring_end: None,
         })
-    }
-
-    pub(in crate::decode) fn destroy(self, gpu: &Gpu) {
-        self.gemm.destroy(gpu);
-        #[cfg(feature = "kernel-tuning")]
-        for k in self.delta_prep.into_iter().flatten() {
-            gpu.destroy_kernel(k);
-        }
-        for k in [
-            self.pre,
-            self.mid,
-            self.post,
-            self.comb,
-            self.conv,
-            self.delta.0,
-            self.ple_mix,
-            self.ple_conv,
-            self.sort,
-            self.gather,
-            self.attn_q8,
-        ]
-        .into_iter()
-        .chain(self.attn_q8_ring)
-        .chain(self.pair.into_iter().flat_map(pair::Pair::kernels))
-        {
-            gpu.destroy_kernel(k);
-        }
-        if let Some((k, _)) = self.exp_gu {
-            gpu.destroy_kernel(k);
-        }
-        if let Some((k, _)) = self.upmix {
-            gpu.destroy_kernel(k);
-        }
-        if let Some(k) = self.mtp_in_batch {
-            gpu.destroy_kernel(k);
-        }
-        for (_, k) in self.exp.into_iter().chain(self.exp1) {
-            gpu.destroy_kernel(k);
-        }
-        if let Some(e) = self.exp_int {
-            for k in [e.q4_k, e.subsum, e.iq4_xs, e.dq5]
-                .into_iter()
-                .chain(e.mul5)
-            {
-                gpu.destroy_kernel(k);
-            }
-        }
-        if let Some(i) = self.img {
-            i.destroy(gpu);
-        }
-        gpu.free(self.buf);
-        gpu.free(self.pstep);
-        gpu.free(self.ple_emb);
-    }
-
-    /// Bytes of device memory the prefill scratch takes: (scratch, step + PLE rows in the BAR).
-    pub(in crate::decode) fn bytes(&self) -> (u64, u64) {
-        (self.buf.size, self.pstep.size + self.ple_emb.size)
     }
 }

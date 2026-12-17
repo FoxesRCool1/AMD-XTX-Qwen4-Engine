@@ -17,6 +17,8 @@ use gpu::Gpu;
 use serde_json::json;
 use std::path::Path;
 
+#[path = "prefill/batch.rs"]
+mod batch;
 #[path = "prefill/boundary.rs"]
 mod boundary;
 
@@ -360,7 +362,7 @@ fn prefill_profile() {
     let ctx = env("PF_CTX", CTX as usize);
     let mtp = env("PF_MTP", 1);
     assert!(matches!(ctx, 65536 | 131072 | 262144) && mtp <= 1);
-    assert!((1..=engine::decode::pf_max() as usize).contains(&cn));
+    assert!((1..=engine::decode::pf_batch() as usize).contains(&cn));
     let chunks = env("PF_CHUNKS", 6);
     assert!(chunks > 0);
     let (wall_samples, gpu_samples) = match std::env::var("PF_SAMPLE_AT") {

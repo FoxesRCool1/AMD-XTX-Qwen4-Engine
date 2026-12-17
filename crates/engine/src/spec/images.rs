@@ -163,6 +163,11 @@ impl<'a> Plan<'a> {
         every > 0 && pos < np - 1 && pos - last >= every && !self.is_image(pos)
     }
 
+    /// Whether one of the `n` cells from `pos` on is an image's.
+    pub(super) fn has_images(&self, pos: usize, n: usize) -> bool {
+        !self.rows_in(pos, n).is_empty()
+    }
+
     /// The chunk `[pos, pos + n)`: its image rows, and whether it goes through prefill (`fits`: prefill is
     /// on and the chunk fits). Text chunks below `min` cells are left to windows and steps; image cells
     /// go through chunks only, whatever the size.

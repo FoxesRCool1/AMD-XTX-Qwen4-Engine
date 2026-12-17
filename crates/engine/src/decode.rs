@@ -22,7 +22,8 @@ use gpu::{Arena, Args, Buffer, Commands, Gpu, Heap, Kernel, Recorder, Result, ke
 use std::collections::HashMap;
 
 mod prefill;
-pub use prefill::{PF_MAX, PrefillFormat, PrefillPlan, pf_max, prefill_format, set_prefill_format};
+pub use prefill::{BATCH_MAX, PF_MAX, PrefillFormat, PrefillPlan};
+pub use prefill::{pf_batch, pf_max, prefill_format, set_prefill_format};
 
 mod cache;
 pub use cache::{HostCacheMemory, resident_host_bytes};
@@ -262,6 +263,8 @@ pub struct Decoder<'g> {
     pf: Option<Box<prefill::Prefill>>,
     /// (tokens, h_nextn buffer) of the last prefill chunk.
     pf_last: (u32, u64),
+    /// Checkpoints the next expert batch takes on its way ([`Decoder::checkpoint_ahead`]).
+    ahead: Vec<u32>,
     /// Host time of the step-buffer writes and shortlist syncs so far ([`Decoder::host_times`]).
     host: HostTimes,
     /// Expert-overlap telemetry ([`Decoder::set_expert_log`]); `None` = off.

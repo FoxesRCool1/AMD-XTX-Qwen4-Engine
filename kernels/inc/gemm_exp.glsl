@@ -25,6 +25,9 @@ layout(constant_id = 1) const uint AHEAD = 0;
 // after the barrier — F28: the wait for those loads at the start of a block is 9-16 % of a wave slot.
 // After the last block the last one is loaded again (read, not used). The same values: the same bits.
 layout(constant_id = 2) const uint WAHEAD = 0;
+// ITEM_FIRST (spec constant 3): grid (row tile, item) instead of (item, row tile), so that the row tiles of an
+// item run together and share its pair tiles in the cache: an expert batch's do not fit there as a whole.
+layout(constant_id = 3) const uint ITEM_FIRST = 0;
 const bool WEIGHT_LO = SPLIT == 1u || SPLIT == 2u;
 const bool ACTIVATION_LO = SPLIT == 1u || SPLIT == 3u;
 // k-steps (16 columns each) per decoded block, and groups of 16 columns a thread decodes per block
@@ -134,7 +137,8 @@ void w16_from(uint r[1], uint g) {}
     return; \
 }
 void main() {
-    uint item = gl_WorkGroupID.x, mt = gl_WorkGroupID.y;
+    uint item = ITEM_FIRST != 0u ? gl_WorkGroupID.y : gl_WorkGroupID.x;
+    uint mt = ITEM_FIRST != 0u ? gl_WorkGroupID.x : gl_WorkGroupID.y;
     uint e = p.items.v[4u * item], first = p.items.v[4u * item + 1u], cnt = p.items.v[4u * item + 2u];
     if (cnt == 0u) return;                      // uniform per workgroup
     uint L = gl_LocalInvocationIndex, wave = L / 32u;

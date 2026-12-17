@@ -119,6 +119,8 @@ pub struct App {
     pub chunk: Arc<std::sync::atomic::AtomicU32>,
     pub resources: crate::engine_worker::resources::Shared,
     pub worker_epoch: Arc<std::sync::atomic::AtomicU64>,
+    /// Tokens of an expert batch while loaded.
+    pub batch: Arc<std::sync::atomic::AtomicU32>,
     /// Permanent failure, independent of lazy loading and idle unload.
     pub stopped: Arc<AtomicBool>,
     /// A streaming request waits this long for the engine's first event (so a refused load is an HTTP
@@ -191,6 +193,7 @@ impl App {
             chunk: Default::default(),
             resources: Default::default(),
             worker_epoch: Default::default(),
+            batch: Default::default(),
             stopped: Arc::default(),
             stream_wait: Duration::from_secs(3),
             metrics: Metrics::default(),
@@ -366,8 +369,13 @@ async fn models(State(app): State<Arc<App>>) -> Json<Value> {
         && let Some(n) = active.or_else(engine::decode::Decoder::prefill_chunk)
     {
         config["prefill_chunk_tokens"] = json!(n);
-        config["prefill_scratch_bytes"] =
-            json!(engine::decode::Decoder::prefill_plan(app.ctx as u32, n).bytes());
+        let batch = match active {
+            Some(_) => app.batch.load(Ordering::Relaxed).max(n),
+            None => n,
+        };
+        config["prefill_batch_tokens"] = active.map_or(Value::Null, |_| json!(batch));
+        let plan = engine::decode::Decoder::prefill_batch_plan(app.ctx as u32, n, batch);
+        config["prefill_scratch_bytes"] = json!(plan.bytes());
     }
     Json(json!({
         "object": "list",

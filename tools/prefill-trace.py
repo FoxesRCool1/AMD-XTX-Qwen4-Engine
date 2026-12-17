@@ -32,7 +32,9 @@ def summarize(log, data, skip):
     expected = [(p, i) for p in run["prompts"] for i in run["seeds"]]
     if [(r["prompt"], r["seed"]) for r in rows] != expected:
         raise ValueError("unexpected prompt or seed order")
-    limit = run["server"]["entry"]["meta"]["engine"]["prefill_chunk_tokens"]
+    engine = run["server"]["entry"]["meta"]["engine"]
+    # a call takes an expert batch where the server has them
+    limit = engine.get("prefill_batch_tokens") or engine["prefill_chunk_tokens"]
     if not isinstance(limit, int) or limit <= 0 or limit % 64:
         raise ValueError("invalid prefill limit")
     chunks = iter(

@@ -7,21 +7,25 @@ pub const PF_MAX: u32 = if cfg!(feature = "kernel-tuning") {
     2048
 };
 
+/// Most tokens of an expert batch (`batch.rs`).
+pub const BATCH_MAX: u32 = 8192;
+
 // A worker owns one decoder and its scratch for the lifetime of a load.
 // Other threads must never change the layout under a recorded dispatch.
 thread_local! {
-    static SERVING: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    // (chunk, batch)
+    static SERVING: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
 }
 static CONFIGURED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
 
 pub(super) struct Load(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Load {
-    pub(super) fn start(n: u32) -> Self {
+    pub(super) fn start(n: u32, batch: u32) -> Self {
         assert!(
             SERVING.get().is_none(),
             "a server decoder is already active on this thread"
         );
-        SERVING.set(Some(n));
+        SERVING.set(Some((n, batch)));
         Self(std::marker::PhantomData)
     }
 }
@@ -34,8 +38,8 @@ impl Drop for Load {
 #[test]
 fn reload_can_shrink_and_grow() {
     for n in [2048, 1024, 2048] {
-        let _load = Load::start(n);
-        assert_eq!(pf_max(), n);
+        let _load = Load::start(n, 2 * n);
+        assert_eq!((pf_max(), pf_batch()), (n, 2 * n));
     }
     assert_eq!(SERVING.get(), None);
 }
@@ -55,8 +59,44 @@ pub(super) fn configured_chunk() -> Option<u32> {
 pub fn pf_max() -> u32 {
     SERVING
         .get()
+        .map(|s| s.0)
         .or_else(|| *CONFIGURED.get_or_init(configured_chunk))
         .unwrap_or(1024)
+}
+
+/// Tokens one [`crate::decode::Decoder::prefill`] call takes at most: an expert batch, or [`pf_max`]
+/// without batches. The server selects it at load; library users get batches with `PF_BATCH_TOK`.
+pub fn pf_batch() -> u32 {
+    static SET: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    SERVING.get().map(|s| s.1).unwrap_or_else(|| {
+        let n = *SET.get_or_init(configured_batch);
+        batch_for(n.unwrap_or(0), pf_max())
+    })
+}
+
+/// `PF_BATCH_TOK`: 0 = no batches.
+pub(super) fn configured_batch() -> Option<u32> {
+    std::env::var("PF_BATCH_TOK").ok().map(|v| {
+        let n: u32 = v.parse().expect("PF_BATCH_TOK");
+        assert!(n <= BATCH_MAX, "PF_BATCH_TOK = {n}");
+        n
+    })
+}
+
+/// The batch that chunks of `chunk` tokens can have within `n` tokens: whole chunks, and one chunk
+/// (no batches) where the routed experts do not run on the fused single-f16 kernels.
+pub(super) fn batch_for(n: u32, chunk: u32) -> u32 {
+    let set = |key: &str, v: &str| std::env::var(key).is_ok_and(|x| x == v);
+    let fused = prefill_format() == PrefillFormat::F16
+        && super::exp_fuse(false)
+        && !set("PF_EXP_GU", "0")
+        && !set("PF_MOE_MV", "1")
+        && !set("PF_EXACT", "1");
+    if fused {
+        (n / chunk * chunk).max(chunk)
+    } else {
+        chunk
+    }
 }
 
 /// Number format of the prefill products (TODO F7).

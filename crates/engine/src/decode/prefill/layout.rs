@@ -293,10 +293,10 @@ pub(super) fn ple_s(base: u64, t: u64) -> (PleS, u64) {
 }
 
 impl Prefill {
-    /// The scratch at this context for chunks of `t` tokens (no allocation; `PF_F16` as in this
-    /// process).
-    pub(in crate::decode) fn plan_for(ctx: u32, t: u32) -> PrefillPlan {
-        Self::plan(ctx, t).1
+    /// The scratch at this context for chunks of `t` tokens in batches of `u` (`u` = `t`: none; no
+    /// allocation; `PF_F16` as in this process).
+    pub(in crate::decode) fn plan_for(ctx: u32, t: u32, u: u32) -> PrefillPlan {
+        Self::plan(ctx, t, u).1
     }
 }
 
