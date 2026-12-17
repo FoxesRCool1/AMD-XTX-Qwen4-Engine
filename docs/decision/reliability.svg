@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="418" viewBox="0 0 740 418">
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="sans-serif" font-size="12" fill="#19273a">
+<text x="60" y="22" font-size="16" font-weight="600">Calibration</text>
+<path d="M 60 40 V320 M 60 320 h280" stroke="#d3d9e3"/>
+<text x="60" y="339" text-anchor="middle">0.0</text>
+<text x="52" y="324" text-anchor="end">0.0</text>
+<path d="M 116 40 V320 M 60 264 h280" stroke="#d3d9e3"/>
+<text x="116" y="339" text-anchor="middle">0.2</text>
+<text x="52" y="268" text-anchor="end">0.2</text>
+<path d="M 172 40 V320 M 60 208 h280" stroke="#d3d9e3"/>
+<text x="172" y="339" text-anchor="middle">0.4</text>
+<text x="52" y="212" text-anchor="end">0.4</text>
+<path d="M 228 40 V320 M 60 152 h280" stroke="#d3d9e3"/>
+<text x="228" y="339" text-anchor="middle">0.6</text>
+<text x="52" y="156" text-anchor="end">0.6</text>
+<path d="M 284 40 V320 M 60 96 h280" stroke="#d3d9e3"/>
+<text x="284" y="339" text-anchor="middle">0.8</text>
+<text x="52" y="100" text-anchor="end">0.8</text>
+<path d="M 340 40 V320 M 60 40 h280" stroke="#d3d9e3"/>
+<text x="340" y="339" text-anchor="middle">1.0</text>
+<text x="52" y="44" text-anchor="end">1.0</text>
+<path d="M60 320 l280 -280" stroke="#657384" stroke-dasharray="4 4"/>
+<circle cx="155" cy="393" r="5" fill="#7c3aed"/><text x="166" y="397">ngram</text>
+<circle cx="104.63130111999999" cy="320.0" r="6.324555320336759" opacity=".82" fill="#7c3aed"><title>ngram, n=10</title></circle>
+<circle cx="188.83728592" cy="320.0" r="8.94427190999916" opacity=".82" fill="#7c3aed"><title>ngram, n=20</title></circle>
+<circle cx="305" cy="393" r="5" fill="#14795a"/><text x="316" y="397">blink-linear</text>
+<circle cx="104.66135968" cy="320.0" r="3.636619309193636" opacity=".82" fill="#14795a"><title>blink-linear, n=10</title></circle>
+<circle cx="188.91999316" cy="320.0" r="5.142956348249516" opacity=".82" fill="#14795a"><title>blink-linear, n=20</title></circle>
+<circle cx="455" cy="393" r="5" fill="#be4718"/><text x="466" y="397">blink-mlp</text>
+<circle cx="155.8455988" cy="320.0" r="2.816913204200654" opacity=".82" fill="#be4718"><title>blink-mlp, n=6</title></circle>
+<circle cx="204.7913760363636" cy="320.0" r="5.393978123796944" opacity=".82" fill="#be4718"><title>blink-mlp, n=22</title></circle>
+<circle cx="254.50480000000002" cy="320.0" r="1.6263455967290592" opacity=".82" fill="#be4718"><title>blink-mlp, n=2</title></circle>
+<text x="200" y="360" text-anchor="middle">Predicted probability</text>
+<text x="425" y="22" font-size="16" font-weight="600">Validation</text>
+<path d="M 425 40 V320 M 425 320 h280" stroke="#d3d9e3"/>
+<text x="425" y="339" text-anchor="middle">0.0</text>
+<text x="417" y="324" text-anchor="end">0.0</text>
+<path d="M 481 40 V320 M 425 264 h280" stroke="#d3d9e3"/>
+<text x="481" y="339" text-anchor="middle">0.2</text>
+<text x="417" y="268" text-anchor="end">0.2</text>
+<path d="M 537 40 V320 M 425 208 h280" stroke="#d3d9e3"/>
+<text x="537" y="339" text-anchor="middle">0.4</text>
+<text x="417" y="212" text-anchor="end">0.4</text>
+<path d="M 593 40 V320 M 425 152 h280" stroke="#d3d9e3"/>
+<text x="593" y="339" text-anchor="middle">0.6</text>
+<text x="417" y="156" text-anchor="end">0.6</text>
+<path d="M 649 40 V320 M 425 96 h280" stroke="#d3d9e3"/>
+<text x="649" y="339" text-anchor="middle">0.8</text>
+<text x="417" y="100" text-anchor="end">0.8</text>
+<path d="M 705 40 V320 M 425 40 h280" stroke="#d3d9e3"/>
+<text x="705" y="339" text-anchor="middle">1.0</text>
+<text x="417" y="44" text-anchor="end">1.0</text>
+<path d="M425 320 l280 -280" stroke="#657384" stroke-dasharray="4 4"/>
+<circle cx="469.7478887333333" cy="320.0" r="4.898979485566356" opacity=".82" fill="#7c3aed"><title>ngram, n=6</title></circle>
+<circle cx="554.4662238333333" cy="226.66666666666669" r="6.928203230275509" opacity=".82" fill="#7c3aed"><title>ngram, n=12</title></circle>
+<circle cx="469.731078" cy="320.0" r="2.816913204200654" opacity=".82" fill="#14795a"><title>blink-linear, n=6</title></circle>
+<circle cx="554.4840824666667" cy="226.66666666666669" r="3.9837168574084174" opacity=".82" fill="#14795a"><title>blink-linear, n=12</title></circle>
+<circle cx="520.114908" cy="320.0" r="1.15" opacity=".82" fill="#be4718"><title>blink-mlp, n=1</title></circle>
+<circle cx="568.0003525066667" cy="282.6666666666667" r="4.453930848138529" opacity=".82" fill="#be4718"><title>blink-mlp, n=15</title></circle>
+<circle cx="600.3353" cy="40.0" r="1.6263455967290592" opacity=".82" fill="#be4718"><title>blink-mlp, n=2</title></circle>
+<text x="565" y="360" text-anchor="middle">Predicted probability</text>
+<text transform="translate(13 180) rotate(-90)" text-anchor="middle">Observed strict success rate</text></g></svg>

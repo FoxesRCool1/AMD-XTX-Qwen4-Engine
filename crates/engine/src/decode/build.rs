@@ -1,6 +1,8 @@
 //! Allocation of the per-sequence memory and the kernels.
 
 use super::*;
+mod pending;
+use crate::pending::Pending;
 
 impl<'g> Decoder<'g> {
     /// [`Decoder::with_vision`] with `seqs` resident sequences (TODO MA2, `decode/seat.rs`): each has
@@ -25,10 +27,15 @@ impl<'g> Decoder<'g> {
             hot == ctx || (hot < ctx && hot >= crate::attn::HOT_MIN && hot.is_multiple_of(1024)),
             "ring of {hot} cells"
         );
-        let mut attn = AttnKernels::new(gpu)?;
+        let free = |b| gpu.free(b);
+        let arena = |size| {
+            gpu.arena(Heap::Device, size)
+                .map(|a| Pending::new(a, |a| free(a.buffer)))
+        };
+        let mut attn = Pending::new(AttnKernels::new(gpu)?, |a| a.destroy(gpu));
         (attn.win_score, attn.win_deep) = crate::attn::score_win(ctx);
         let mpos = if vision {
-            let mut b = gpu.buffer(Heap::Bar, u64::from(ctx) * 16)?;
+            let mut b = Pending::new(gpu.buffer(Heap::Bar, u64::from(ctx) * 16)?, free);
             // SAFETY: nothing runs yet
             for (cell, w) in unsafe { b.bytes_mut() }.chunks_exact_mut(16).enumerate() {
                 for a in 0..3 {
@@ -55,39 +62,18 @@ impl<'g> Decoder<'g> {
             hcf: HcFused::new(gpu)?,
             gdn: GdnKernels::new(gpu)?,
             moe: MoeKernels::new(gpu)?,
-            attn,
+            attn: attn.commit(),
             smp: Sampler::new(gpu)?,
             ple: PleKernels::new(gpu)?,
             mtp_in: gpu.kernel("mtp_in", kernels::MTP_IN, 32, &[])?,
             gather: gpu.kernel("gather_rows", kernels::GATHER_ROWS, 32, &[])?,
         };
-        let step = gpu.buffer(Heap::Bar, STEP_BYTES)?;
+        let k = Pending::new(k, |k| k.destroy(gpu));
+        let step = Pending::new(gpu.buffer(Heap::Bar, STEP_BYTES)?, free);
 
         let ab = AttnScratch::bytes(ctx);
-        let mut sizes: Vec<u64> = Vec::new();
-        sizes.extend(HcFusedScratch::BYTES);
-        sizes.extend(GdnScratch::BYTES);
-        sizes.extend(ab);
-        sizes.extend(MoeScratch::BYTES);
-        sizes.extend([
-            8192 * 4,
-            8192 * 4,
-            2048 * 4,
-            16,
-            16,
-            2048 * 4,
-            8192 * 4,
-            2048 * 4,
-            N_VOCAB as u64 * 4,
-            cand_bytes(N_VOCAB),
-            WIN_BYTES,
-            8192 * 4,
-            8192 * 4,
-            4 * 4096 * 4,
-        ]);
-        sizes.extend(HcScratch::BYTES);
-        let total: u64 = sizes.iter().map(|s| s.next_multiple_of(256)).sum();
-        let mut scratch = gpu.arena(Heap::Device, total)?;
+        let total = step_scratch(ab);
+        let mut scratch = arena(total)?;
         let mut a = |n: u64| scratch.alloc(n).map(|s| s.addr);
         let hcf = HcFusedScratch {
             part: a(HcFusedScratch::BYTES[0])?,
@@ -164,10 +150,15 @@ impl<'g> Decoder<'g> {
         };
 
         let n_gdn = (0..N_LAYER).filter(|&i| !is_attn(i)).count() as u64;
-        let mut states = gpu.arena(Heap::Device, n_gdn * GdnState::BYTES.next_multiple_of(256))?;
-        let mut caches = Vec::new();
-        let mut hosts = Vec::new();
-        let mut slotbufs = Vec::new();
+        let mut states = arena(n_gdn * GdnState::BYTES.next_multiple_of(256))?;
+        let buffers = || {
+            Pending::new(Vec::new(), |v: Vec<Buffer>| {
+                v.into_iter().rev().for_each(free)
+            })
+        };
+        let mut caches = buffers();
+        let mut hosts = buffers();
+        let mut slotbufs = buffers();
         // one cache: its block on the card and, tiered, its host block
         let mut cache = |caches: &mut Vec<Buffer>| -> Result<AttnCache> {
             let b = gpu.buffer(Heap::Device, AttnCache::bytes_hot(ctx, kv_q8, hot))?;
@@ -215,25 +206,28 @@ impl<'g> Decoder<'g> {
         s.m_res = m_res;
         s.m_cat = m_cat;
         s.hc = hc;
-        let t = |n: &str| w.get(n).unwrap_or_else(|| panic!("{n}"));
-        let eh = t("blk.40.nextn.eh_proj.weight");
-        assert_eq!(eh.dims, vec![4096, 2048]);
-        let f32v = |n: &str, len: u64| {
-            let x = t(n);
-            assert_eq!((x.ty, x.dims.clone()), (GgmlType::F32, vec![len]), "{n}");
-            x.addr
-        };
         let mcache = cache(&mut caches)?;
+        let weights = w.get("blk.40.nextn.eh_proj.weight").map(|eh| {
+            assert_eq!(eh.dims, vec![4096, 2048]);
+            let f32v = |n: &str, len: u64| {
+                let x = w.get(n).unwrap_or_else(|| panic!("{n}"));
+                assert_eq!((x.ty, x.dims.clone()), (GgmlType::F32, vec![len]), "{n}");
+                x.addr
+            };
+            MtpWeights {
+                eh_ty: eh.ty,
+                eh: eh.addr,
+                enorm: f32v("blk.40.nextn.enorm.weight", 2048),
+                hnorm: f32v("blk.40.nextn.hnorm.weight", 8192),
+                hc_attn: MixerW::from_weights(w, "blk.40.hc_attn"),
+                hc_ffn: MixerW::from_weights(w, "blk.40.hc_ffn"),
+                attn: AttnW::from_weights(w, 40),
+                moe: MoeW::from_weights(w, "blk.40"),
+                head: MixerW::from_weights(w, "blk.40.nextn.hc_head"),
+            }
+        });
         let mtp = Mtp {
-            eh_ty: eh.ty,
-            eh: eh.addr,
-            enorm: f32v("blk.40.nextn.enorm.weight", 2048),
-            hnorm: f32v("blk.40.nextn.hnorm.weight", 8192),
-            hc_attn: MixerW::from_weights(w, "blk.40.hc_attn"),
-            hc_ffn: MixerW::from_weights(w, "blk.40.hc_ffn"),
-            attn: AttnW::from_weights(w, 40),
-            moe: MoeW::from_weights(w, "blk.40"),
-            head: MixerW::from_weights(w, "blk.40.nextn.hc_head"),
+            weights,
             cache: mcache,
         };
         // verify-window memory: every per-token buffer × MAX_COLS, plus the per-layer commit stores
@@ -247,7 +241,7 @@ impl<'g> Decoder<'g> {
             .map(|b| b.next_multiple_of(256))
             .sum();
         total += n_gdn * store_bytes + STORE_BYTES;
-        let mut wscratch = gpu.arena(Heap::Device, total)?;
+        let mut wscratch = arena(total)?;
         let ws = Scratch::alloc(ctx, MAX_COLS as u64, &mut |n| {
             wscratch.alloc(n).map(|s| s.addr)
         })?;
@@ -264,11 +258,11 @@ impl<'g> Decoder<'g> {
             });
         }
         let ple_store = wscratch.alloc(STORE_BYTES)?.addr;
-        let mut d = Decoder {
-            mpos,
+        let d = Decoder {
+            mpos: mpos.map(Pending::commit),
             mpos_tail: (0, 0),
             gpu,
-            k,
+            k: k.commit(),
             layers,
             head: HeadW::from_weights(w),
             ple,
@@ -282,32 +276,34 @@ impl<'g> Decoder<'g> {
             host_cache: HostCacheMemory::new(
                 hosts.iter().map(|b| b.size).sum::<u64>() * seqs as u64,
             ),
-            hosts,
+            hosts: hosts.commit(),
             host_spare: Vec::new(),
             packed_spare: Vec::new(),
             packed_prefix: 0,
             park_keep: HOST_KEEP,
             tier: Default::default(),
             kv_slots,
-            slotbufs,
+            slotbufs: slotbufs.commit(),
             // the maps are emptied by the first submission
             slot_top: [u32::MAX; 2],
-            step,
-            scratch,
-            states,
-            caches,
+            step: step.commit(),
+            scratch: scratch.commit(),
+            states: states.commit(),
+            caches: caches.commit(),
             cmd: None,
             timed,
             span: false,
             skip: std::env::var("DECODE_SKIP").unwrap_or_default(),
             snap: None,
+            #[cfg(feature = "qsa-trace")]
+            qsa: None,
             sections: Vec::new(),
             res_final: 0,
             mtp,
             mtp_full_cell: std::env::var("MTP_FULL_CELL").is_ok_and(|v| v == "1"),
             cmd_mtp: None,
             ws,
-            wscratch,
+            wscratch: wscratch.commit(),
             gdn_stores,
             ple_store,
             cmd_win: [None, None, None, None],
@@ -338,23 +334,63 @@ impl<'g> Decoder<'g> {
             pair_idle: Vec::new(),
             step_first: None,
         };
-        {
-            // greedy parameters for the drafts (llama.cpp drafts with the top-1 candidate)
-            let b = unsafe { d.step.bytes_mut() };
-            let g = SampleParams::greedy();
-            let o = STEP_MTP_PARAMS as usize;
-            b[o..o + g.as_bytes().len()].copy_from_slice(g.as_bytes());
-        }
-        d.rerecord()?;
-        let (sb, ctr) = (&d.scratch.buffer, d.s.hcf.counter);
-        gpu.once(|r| r.fill(sb, ctr - sb.addr, 16, 0))?;
-        let wb = &d.wscratch.buffer;
-        gpu.once(|r| r.fill(wb, 0, wb.size, 0))?;
-        d.reset()?;
-        if let Err(e) = d.seats_alloc(seqs) {
-            d.destroy();
-            return Err(e);
-        }
-        Ok(d)
+        pending::initialize(d, seqs)
     }
+}
+
+fn step_scratch(ab: impl IntoIterator<Item = u64>) -> u64 {
+    let mut sizes: Vec<u64> = Vec::new();
+    sizes.extend(HcFusedScratch::BYTES);
+    sizes.extend(GdnScratch::BYTES);
+    sizes.extend(ab);
+    sizes.extend(MoeScratch::BYTES);
+    sizes.extend([
+        8192 * 4,
+        8192 * 4,
+        2048 * 4,
+        16,
+        16,
+        2048 * 4,
+        8192 * 4,
+        2048 * 4,
+        N_VOCAB as u64 * 4,
+        cand_bytes(N_VOCAB),
+        WIN_BYTES,
+        8192 * 4,
+        8192 * 4,
+        4 * 4096 * 4,
+    ]);
+    sizes.extend(HcScratch::BYTES);
+    sizes.iter().map(|s| s.next_multiple_of(256)).sum()
+}
+
+/// Requested bytes for the shared decoder and its resident seats prior to
+/// prefill, shortlist and host checkpoint allocations (text worker).
+pub fn text_buffers(ctx: u32, hot: u32, q8: bool, seqs: usize) -> Result<u64> {
+    let seats = seqs as u64;
+    let n = (0..N_LAYER).filter(|&i| !is_attn(i)).count() as u64;
+    let slots = crate::attn::seq_slots(ctx, hot, seqs);
+    let mut cache = AttnCache::bytes_hot(ctx, q8, hot);
+    if slots > 0 {
+        cache += AttnCache::slot_bytes(ctx, q8, slots);
+    }
+    let stores: u64 = GdnStore::BYTES
+        .iter()
+        .map(|b| b.next_multiple_of(256))
+        .sum();
+    let mut seat = n * (GdnState::BYTES.next_multiple_of(256) + stores)
+        + STORE_BYTES
+        + (N_LAYER as u64 - n + 1) * cache;
+    if seqs > 1 {
+        seat += seat::HOME
+            .iter()
+            .map(|b| b.next_multiple_of(256))
+            .sum::<u64>();
+    }
+    let mut total = STEP_BYTES + step_scratch(AttnScratch::bytes(ctx)) + seats * seat;
+    Scratch::alloc(ctx, MAX_COLS as u64, &mut |size| {
+        total += size.next_multiple_of(256);
+        Ok(0)
+    })?;
+    Ok(total + resident_host_bytes(ctx, hot, q8, seqs))
 }

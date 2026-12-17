@@ -28,27 +28,73 @@ fn only_host_budget_refusal_is_recoverable() {
 #[test]
 fn headers_belong_to_the_chosen_prefix() {
     let mut s = Session::default();
-    s.begin_prompt(0, Some(vec![1024, 2048]));
+    s.begin_prompt(
+        0,
+        header::Incoming {
+            headers: Some(vec![1024, 2048]),
+            ..Default::default()
+        },
+    );
     s.pin(3010);
     s.pin(5020);
     s.pin(5020);
     s.set_headers(&[1200, 3600]);
     assert_eq!(s.marks.keep_lens(5030), [3010, 5020, 1024, 2048, 5030]);
-    let headers = s.next_headers.take();
-    s.begin_prompt(4000, headers);
+    let next = std::mem::take(&mut s.next);
+    s.begin_prompt(4000, next);
     assert_eq!(s.marks.keep_lens(4030), [3010, 1200, 3600, 4030]);
-    s.begin_prompt(2500, None);
+    s.begin_prompt(2500, Default::default());
     assert_eq!(s.marks.keep_lens(2600), [1200, 2600]);
     s.clear();
     assert_eq!(s.marks, Marks::default());
 }
 
 #[test]
+fn prefill_history_follows_the_restored_prefix() {
+    let mut s = Session::default();
+    s.marks.chunks = vec![0..1024, 1024..1400, 1420..1900];
+    let parked = s.marks.clone();
+    s.begin_prompt(1024, Default::default());
+    assert_eq!(s.marks.chunks, parked.chunks[..1]);
+    assert_eq!(parked.chunks.len(), 3);
+    s.match_prefill();
+    s.clear();
+    assert!(!s.next.match_prefill);
+    assert!(s.marks.chunks.is_empty());
+}
+
+#[test]
+fn side_fork_survives_a_followup_and_retry() {
+    let mut s = Session::default();
+    let mut enter = |start, fork, end| {
+        s.set_headers(&[2048]);
+        s.side_boundary(fork);
+        let next = std::mem::take(&mut s.next);
+        s.begin_prompt(start, next);
+        let (keep, _) = s.keep(end, true);
+        s.pin(end);
+        keep
+    };
+    let fork = 131063;
+    assert!(enter(0, fork, fork + 8).contains(&fork));
+    // At 128K the checkpoint table is full. Without explicit protection,
+    // eviction merges the tiny gap just before the old assistant header.
+    let keep = enter(fork + 100, fork + 350, fork + 358);
+    assert!(keep.contains(&fork));
+    assert!(enter(fork + 8, fork, fork + 8).contains(&fork));
+    let new = enter(0, 511, 519);
+    assert!(!new.contains(&fork));
+}
+
+#[test]
 fn full_slot_table_keeps_headers_pins_and_resume() {
     let l: Vec<_> = (1..=CKPT_SLOTS as u32).collect();
     let m = Marks {
+        lease: None,
         pins: vec![3, 4],
         headers: vec![1, 2],
+        chunks: vec![],
+        side: vec![],
     };
     let mut keep = m.keep_lens(25);
     keep.push(5);

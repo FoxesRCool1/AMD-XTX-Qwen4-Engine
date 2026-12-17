@@ -7,6 +7,9 @@
 //!
 //! `cargo test -p engine --release --test prefill -- --ignored --nocapture --test-threads=1`
 
+#[path = "support/placement.rs"]
+mod placement;
+
 use engine::decode::Decoder;
 use engine::sample::SampleParams;
 use engine::weights::load;
@@ -1100,8 +1103,8 @@ fn vs_llama_dump() {
     );
     let mut c = setup(1);
     let vocab = c.w.cfg.vocab;
-    let g = Gpu::new().unwrap();
-    let (dw, _) = load(&g, &c.w.model, 1 << 30).unwrap();
+    let mut g = Gpu::new().unwrap();
+    let (dw, _) = placement::load(&mut g, &c.w.model);
     let mut dec = Decoder::new(
         &g,
         &dw,

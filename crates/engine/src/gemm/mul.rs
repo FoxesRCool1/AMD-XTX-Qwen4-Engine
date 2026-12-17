@@ -104,15 +104,18 @@ impl Gemm {
         let idx = match ks.iter().position(|e| e.0 == shape) {
             Some(i) => i,
             None => {
-                let k = r
-                    .gpu()
-                    .kernel(
+                let k = if gpu::window_prefill() {
+                    r.gpu()
+                        .kernel("gemm_scalar", kernels::GEMM_SCALAR, 32, &[correction])
+                } else {
+                    r.gpu().kernel(
                         "gemm_f16",
                         kernels::GEMM_F16,
                         32,
                         &[32 * WAVES, tm, tn, correction, wm, form.xrows as u32, ahead],
                     )
-                    .expect("gemm pipeline");
+                }
+                .expect("gemm pipeline");
                 ks.push((shape, k));
                 ks.len() - 1
             }
@@ -123,7 +126,10 @@ impl Gemm {
         );
         r.dispatch(
             &ks[idx].1,
-            if form.xrows {
+            if gpu::window_prefill() {
+                assert_eq!((a % 2, b % 2, c % 4), (0, 0, 0));
+                [m / 16, np / 16, segs]
+            } else if form.xrows {
                 [row_blocks, token_blocks, segs]
             } else {
                 [token_blocks, row_blocks, segs]

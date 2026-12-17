@@ -1,0 +1,14 @@
+{
+  "version":1,
+  "dtype":"float32",
+  "vectors":["current","previous"],
+  "dimensions":[256,256,32],
+  "blink":"WordPiece excluding unk, first and last 128 IDs, mean I8 rows then L2 once",
+  "ngram":"Unicode lowercase code points 3..5, UTF8 FNV1a32 unsigned mod 256, L2 per field",
+  "empty":"zero vector, previous_present=0 for absent",
+  "unknown":"null numeric, impute training task median or 0 if all missing",
+  "scalars":["chars","previous_chars","previous_present","question","fence","path","negation","repeat","turn","tools","failed","same_error","changed","test_completed","current","scope_matches","age_s","age_known","last_tool_tokens","answer_tokens","thinking_tokens","context_tokens","reusable_tokens","remaining_ms","vram_mib","ram_mib","prefill_tps","decode_tps","busy_slots","agents","restore_ms","complete"],
+  "log1p":[0,1,8,9,10,11,16,18,19,20,21,22,23,24,25,26,27,28,29,30],
+  "standardize":"scalars only, train population standard deviation or one",
+  "mask":[24,25,26,27,28,29,30,31]
+}

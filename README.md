@@ -24,6 +24,8 @@
   <a href="#guides">Guides</a>
 </p>
 
+Try the [opt-in agent terminal](docs/cli-tui.md) with a local replay or a running server. See the [CLI test report](docs/cli-tui-report.md) for measured limits. The [backend contract](docs/cli-backend-contract.md) and [integration checklist](docs/cli-integration-pending.md) describe the worker dependencies.
+
 ## Performance
 
 RX 7900 XTX · F16 prefill with 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
@@ -86,14 +88,19 @@ Use Linux with Mesa RADV, the Vulkan loader, `rustup` and `glslangValidator` 16.
 ```sh
 cargo build --release --locked -p server -p cli
 target/release/amd-engine info
+target/release/amd-engine-server --print-config
 ```
+
+The server detects a compatible pair in `models/` and applies the measured settings.
+`--print-config` previews them without opening the GPU. Each flag overrides its own setting.
+See [model selection](docs/setup.md#model-selection) if you have several files.
 
 > [!WARNING]
 > Save your work and free about 21.7 GiB of VRAM before the first request. A GPU reset can close your desktop session.
 > Keep the server on localhost. It has no authentication and shares caches across clients.
 
 ```sh
-target/release/amd-engine-server --ctx 131072
+target/release/amd-engine-server
 ```
 
 Send a request from another terminal. The first request loads the model.
@@ -109,6 +116,7 @@ curl http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/jso
 
 ## Guides
 
+- [Coding harness](docs/harness/README.md) · [Development results and open checks](docs/harness/progress.md)
 - [Setup and troubleshooting](docs/setup.md) · [Smaller RDNA3 cards](docs/setup.md#smaller-rdna3-cards)
 - [Server options and APIs](docs/server.md) · [Multi-agent cache](docs/server.md#sizing-the-multi-agent-cache) · [Qwen Code](docs/server.md#qwen-code)
 - [Benchmarks and tests](docs/benchmarks.md) · [250K retrieval](docs/benchmarks.md#long-context-retrieval) · [Contributing](CONTRIBUTING.md)

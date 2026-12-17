@@ -2,55 +2,8 @@
 
 use super::*;
 
-fn cache_event(e: &engine::spec::CacheEvent) -> Value {
-    use engine::spec::{CacheEvent, ParkOutcome};
-    match e {
-        CacheEvent::Park(p) => {
-            let result = match p.outcome {
-                ParkOutcome::Skipped => "skipped",
-                ParkOutcome::Refused => "refused",
-                ParkOutcome::Parked => "parked",
-            };
-            json!({
-                "kind": "park", "result": result, "reason": p.reason,
-                "tokens": p.tokens, "handed": p.handed, "requested_bytes": p.requested_bytes,
-                "before_bytes": p.before_bytes, "budget_bytes": p.budget_bytes,
-                "changed_existing": p.changed_existing, "thinned_n": p.thinned,
-            })
-        }
-        CacheEvent::Evict {
-            tokens,
-            handed,
-            reason,
-        } => json!({
-            "kind": "evict", "tokens": tokens, "handed": handed, "reason": reason,
-        }),
-        CacheEvent::Restore {
-            tokens,
-            handed,
-            reused,
-            retained,
-            branch,
-        } => json!({
-            "kind": "restore", "tokens": tokens, "handed": handed, "reused": reused,
-            "retained": retained, "branch": branch,
-        }),
-    }
-}
-
-fn cache_memory(m: engine::spec::CacheMemory) -> Value {
-    let b = m.buffers;
-    json!({
-        "budget_bytes": b.budget_bytes, "total_bytes": b.total_bytes, "peak_bytes": b.peak_bytes,
-        "resident_kv_bytes": b.resident_kv_bytes, "spare_kv_bytes": b.spare_kv_bytes,
-        "active_checkpoint_bytes": b.active_checkpoint_bytes,
-        "free_checkpoint_bytes": b.free_checkpoint_bytes,
-        "parked_payload_bytes": m.parked_payload_bytes, "parked_plane_bytes": m.parked_plane_bytes,
-        "parked_token_bytes": m.parked_token_bytes,
-        "shelf_bytes": m.parked_payload_bytes + m.parked_token_bytes,
-        "reclaimed_bytes": b.reclaimed_bytes, "refusals": b.refusals,
-    })
-}
+mod cache;
+use cache::{cache_event, cache_memory};
 
 pub(super) fn timings(s: &GenStats) -> Value {
     let per = |n: usize, secs: f64| {
@@ -114,6 +67,18 @@ pub(super) fn timings(s: &GenStats) -> Value {
                 .collect::<serde_json::Map<_, _>>()
         }),
     });
+    if let Some(stats) = &s.session.h20 {
+        fields["h20"] = stats.clone();
+    }
+    fields["sibling_rounds"] = json!(s.session.sibling_rounds);
+    fields["pair_rounds"] = json!(s.session.pair_rounds);
+    fields["prefill_wait_ms"] = json!(s.session.prefill_wait_s * 1e3);
+    if let Some(d) = &s.session.swarm {
+        fields["swarm"] = swarm::report(d);
+    }
+    if let Some(report) = &s.session.checkpoint {
+        fields["native_checkpoint"] = report.clone();
+    }
     fields["cache_memory"] = s.session.cache_memory.map_or(Value::Null, cache_memory);
     fields["cache_events"] = Value::Array(s.session.cache_events.iter().map(cache_event).collect());
     fields

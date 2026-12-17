@@ -1,0 +1,47 @@
+{
+    "all": {
+        "complete": {
+            "losses": 0,
+            "python": 16,
+            "rust": 19,
+            "wins": 3
+        },
+        "pairs": 20,
+        "passed": {
+            "losses": 0,
+            "python": 17,
+            "rust": 19,
+            "wins": 2
+        }
+    },
+    "humaneval": {
+        "complete": {
+            "losses": 0,
+            "python": 8,
+            "rust": 10,
+            "wins": 2
+        },
+        "pairs": 10,
+        "passed": {
+            "losses": 0,
+            "python": 9,
+            "rust": 10,
+            "wins": 1
+        }
+    },
+    "mbpp": {
+        "complete": {
+            "losses": 0,
+            "python": 8,
+            "rust": 9,
+            "wins": 1
+        },
+        "pairs": 10,
+        "passed": {
+            "losses": 0,
+            "python": 8,
+            "rust": 9,
+            "wins": 1
+        }
+    }
+}

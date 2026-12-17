@@ -1,6 +1,5 @@
 //! Where the files around the engine are found: the model's first shard, the vision projector and
-//! the benchmark prompts. One place, so that the server, the tools and every test agree and none of
-//! them carries a path of the machine it was written on.
+//! the benchmark prompts. The model crate also checks for renamed pairs in the model directories.
 //!
 //! Model: `AMD_ENGINE_MODEL` if set (and nothing else then), otherwise the first that exists of
 //! `./models/`, the build checkout's `models/`, `$XDG_DATA_HOME/amd-engine/`
@@ -26,8 +25,8 @@ fn env_path(key: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The directories a model file is looked for in, in order.
-fn data_dirs() -> Vec<PathBuf> {
+/// Dedicated model directories, in search order. Downloads is a fallback for known filenames only.
+pub fn model_dirs() -> Vec<PathBuf> {
     let home = env_path("HOME");
     let mut dirs = vec![PathBuf::from("models")];
     // Cargo runs each test in its crate directory. Keep an explicit cwd-local
@@ -44,13 +43,22 @@ fn data_dirs() -> Vec<PathBuf> {
     {
         dirs.push(share.join("amd-engine"));
     }
-    dirs.extend(home.map(|h| h.join("Downloads")));
     dirs
+}
+
+fn data_dirs() -> Vec<PathBuf> {
+    let mut dirs = model_dirs();
+    dirs.extend(env_path("HOME").map(|h| h.join("Downloads")));
+    dirs
+}
+
+pub fn model_override() -> Option<PathBuf> {
+    env_path("AMD_ENGINE_MODEL")
 }
 
 /// Every path the model's first shard is looked for at, in order.
 pub fn model_candidates() -> Vec<PathBuf> {
-    match env_path("AMD_ENGINE_MODEL") {
+    match model_override() {
         Some(p) => vec![p],
         None => data_dirs()
             .into_iter()

@@ -19,11 +19,19 @@ use gguf::GgmlType;
 use gpu::{Args, Gpu, Kernel, Recorder, Result, kernels};
 
 mod record;
+mod score;
 mod slots;
 mod sparse;
 pub use record::*;
 pub use slots::{SLOTS_MIN, kv_slots};
 pub use sparse::{shallow_limit, shallow_next};
+
+/// At position zero there is no previous submission in this history.
+/// Otherwise a minimum-size ring can never return to the plain kernels
+/// after wrapping, making a fresh prompt depend on its predecessor.
+pub(crate) fn shallow_for_write(now: bool, hot: u32, pos: u32, n: u32) -> bool {
+    shallow_next(now || pos == 0, hot, pos + n)
+}
 
 /// Blocks kept by the indexer (`idx_top_k / compress_ratio` = 2048 / 4).
 pub const TOP_BLOCKS: u32 = 512;

@@ -25,3 +25,7 @@ tools/tensor-dump/dflash-dump
 bench/results/NR*/cases/
 bench/results/NR*/**/ids/
 bench/results/NR*/llama/
+
+# Local controller assets, development data and checkpoints
+/runs/decision/
+/runs/tool-routing/

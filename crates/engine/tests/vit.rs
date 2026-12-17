@@ -22,6 +22,27 @@ fn mmproj() -> Option<gguf::Model> {
     gguf::Model::open(p).ok()
 }
 
+#[test]
+#[ignore = "needs the GPU and vision projector"]
+fn refused_tower_parameters_release_streamed_tiles() {
+    use gpu::{Error, Heap};
+    let m = mmproj().expect("vision projector");
+    let mut gpu = Gpu::new().unwrap();
+    let held = |g: &Gpu| {
+        [Heap::Device, Heap::Host, Heap::Bar].map(|h| (g.held(h).bytes, g.held(h).buffers))
+    };
+    let before = held(&gpu);
+    gpu.set_vram_cap(Some(1 << 20));
+    assert!(matches!(
+        Vit::with_scratch(&gpu, &m, 1024, Home::Stream, false),
+        Err(Error::OutOfBudget {
+            heap: Heap::Device,
+            ..
+        })
+    ));
+    assert_eq!(held(&gpu), before);
+}
+
 fn cosine(a: &[f32], b: &[f32]) -> f64 {
     let dot = |x: &[f32], y: &[f32]| {
         x.iter()

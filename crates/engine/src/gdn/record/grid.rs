@@ -7,6 +7,10 @@ pub(super) enum Grid {
 }
 
 pub(super) fn build(gpu: &Gpu, name: &str) -> Result<(Kernel, Grid)> {
+    if name == "preload" {
+        let k = gpu.kernel("gdn_delta_win", kernels::XP_GDN_PRELOAD, 32, &[128, 4])?;
+        return Ok((k, Grid::Delta(8)));
+    }
     if let Some(wg) = norm_shape(name) {
         let k = gpu.kernel("gdn_gnorm", kernels::XP_GDN_GNORM, 32, &[wg])?;
         return Ok((k, Grid::Norm(4096 / wg)));
@@ -44,7 +48,7 @@ fn delta_shape(name: &str) -> Result<(u32, u32)> {
     match shape {
         Some(pair @ (32 | 64 | 128 | 256, 2 | 4 | 8 | 16)) => Ok(pair),
         _ => Err(gpu::Error::Shader(
-            "GDN_WIN expects base, threadsxrows, norm256, norm512 or norm1024".into(),
+            "GDN_WIN expects base, preload, threadsxrows, norm256, norm512 or norm1024".into(),
         )),
     }
 }

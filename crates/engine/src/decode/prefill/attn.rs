@@ -225,6 +225,19 @@ impl<'g> Decoder<'g> {
             .attn
             .record_topk_tier(r, rstep, s.score, sel, nsel, blocks, cols);
         r.barrier();
+        #[cfg(feature = "qsa-trace")]
+        if let Some(d) = &self.qsa {
+            d.copy(
+                r,
+                &pf.buf,
+                ia,
+                Some(pos0 + c0 as u32),
+                cols,
+                s.q + c0 * 4096 * 4,
+                s.score,
+                sel,
+            );
+        }
         if let Some(dump) = &self.pf_sel {
             let at = sel_dump_at(ia, b as usize);
             r.copy(

@@ -1,7 +1,10 @@
 //! Weight placement (CPU) and the full upload + verification on the GPU (ignored by default:
 //! `cargo test -p engine --release --test load -- --ignored --nocapture`).
 
-use engine::weights::{load_experts, plan, verify};
+#[path = "support/placement.rs"]
+mod placement;
+
+use engine::weights::{plan, verify};
 use gguf::Model;
 use gpu::{ARENA_MAX, Gpu, Heap, gib};
 
@@ -66,14 +69,8 @@ fn placement_plan() {
 #[ignore = "needs the GPU"]
 fn upload_and_verify_all() {
     let m = model();
-    let g = Gpu::new().unwrap();
-    let layers = std::env::var("TEST_HOST_EXPERT_LAYERS").map_or(0, |v| v.parse().unwrap());
-    let (w, r) = load_experts(&g, &m, 1 << 30, layers).unwrap();
-    assert_eq!(r.host_bytes > 0, layers > 0);
-    println!(
-        "host experts: {layers} layers, {:.3} GiB",
-        gib(r.host_bytes)
-    );
+    let mut g = Gpu::new().unwrap();
+    let (w, r) = placement::load(&mut g, &m);
     println!(
         "loaded {} tensors in {} arenas: device {:.3} GiB, bar {:.3} GiB in {:.2} s = {:.2} GB/s",
         r.tensors,
@@ -85,7 +82,8 @@ fn upload_and_verify_all() {
     );
     let b = g.budget(Heap::Device).unwrap();
     println!(
-        "heap 0 after load: usage {:.3} GiB, free {:.3} GiB",
+        "heap {} after load: usage {:.3} GiB, free {:.3} GiB",
+        g.heap_index(Heap::Device).unwrap(),
         gib(b.usage),
         gib(b.free())
     );
@@ -99,6 +97,7 @@ fn upload_and_verify_all() {
         v.cpu_s,
         v.mismatches
     );
+    assert_eq!(v.checked, r.tensors);
     assert!(v.mismatches.is_empty());
     let t = w.get("blk.0.ffn_down_exps.weight").unwrap();
     assert_eq!(t.addr % 256, 0);

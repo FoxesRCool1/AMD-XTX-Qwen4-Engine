@@ -3,6 +3,13 @@
 use super::*;
 
 impl<'a> Gen<'a> {
+    /// Keep a private plain-text answer out of the tool grammar. The
+    /// dispatcher still rejects tool output independently of this hint.
+    pub fn exclude_side_tool(&mut self, token: u32) {
+        assert!(self.private_side && !self.spec && self.cfg.suffix.is_none());
+        self.side_tool = Some(token);
+    }
+
     /// One round of a generation that has the decoder to itself: drafts, the verify window (or a
     /// plain step when nothing may be drafted), the accept rule.
     pub fn round(&mut self, dec: &mut Decoder, hooks: &mut Hooks<'_>) -> Result<()> {
@@ -45,7 +52,12 @@ impl<'a> Gen<'a> {
         let p = with_hist(cfg.params, rnd, &self.seq, &[]);
         self.tl.params_s += lap(&mut t);
         let pr = Probe::start(dec);
-        let (o, tm) = dec.step(id_last, pos0 as u32, &self.window_ple, &p)?;
+        let (mut o, tm) = dec.step(id_last, pos0 as u32, &self.window_ple, &p)?;
+        if self.side_tool == Some(o.token) {
+            // Only pay for a readback on a disallowed draw, before any
+            // commit. Reuse this step's uniform and penalized logits.
+            o.token = without_tool(dec.logits()?, o.token, p);
+        }
         let trunk_s = pr.end(dec, Side::Trunk, &mut self.tl);
         self.st.trunk_s += trunk_s;
         t = Instant::now();
@@ -89,10 +101,25 @@ impl<'a> Gen<'a> {
     }
 }
 
+fn without_tool(mut logits: Vec<f32>, token: u32, mut p: SampleParams) -> u32 {
+    logits[token as usize] = f32::NEG_INFINITY;
+    p.n_hist = 0;
+    crate::sample::reference(&logits, &p).token
+}
+
+#[test]
+fn rejected_side_draw_does_not_repeat_penalties() {
+    let mut p = SampleParams::greedy();
+    p.present = 3.0;
+    p.hist[0] = 2;
+    p.n_hist = 1;
+    assert_eq!(without_tool(vec![1., 10., 2.], 1, p), 2);
+}
+
 /// [`generate`] that decodes only the part of `prompt` the decoder does not hold yet (see [`Session`]).
 /// `sess` must be the session of the last call on `dec` (a fresh one = start from an empty sequence).
-/// The result is the same as from an empty sequence: every resumed state is the state those tokens
-/// leave behind.
+/// Batched prefill can round differently if reuse changes the batch boundaries.
+/// Call [`Session::match_prefill`] before a text request to keep the cold plan.
 pub fn generate_in(
     w: &model::Weights,
     dec: &mut Decoder,

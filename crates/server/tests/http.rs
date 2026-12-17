@@ -42,6 +42,7 @@ struct Script {
     max_tokens: Vec<usize>,
     sampling: Vec<Sampling>,
     cache_prompt: Vec<bool>,
+    match_prefill: Vec<bool>,
     seeds: Vec<Option<u32>>,
     /// Per job: (first cell, grid, content id) of every image.
     images: Vec<Vec<(usize, vision::Grid, u64)>>,
@@ -91,11 +92,18 @@ fn rig_with(
     wait: Duration,
     vision: Option<server::api::VisionApi>,
 ) -> Option<Rig> {
-    Some(scripted(&weights()?.model, ctx, reply, wait, vision))
+    Some(scripted(&weights()?.model, ctx, reply, wait, vision, false))
 }
 
 fn transport(reply: &str) -> Rig {
-    scripted(fixture::model(), 4096, reply, Duration::from_secs(3), None)
+    scripted(
+        fixture::model(),
+        4096,
+        reply,
+        Duration::from_secs(3),
+        None,
+        false,
+    )
 }
 
 fn scripted(
@@ -104,11 +112,15 @@ fn scripted(
     reply: &str,
     wait: Duration,
     vision: Option<server::api::VisionApi>,
+    h20_side: bool,
 ) -> Rig {
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
     let mut app = App::new(m, ctx, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = wait;
     app.vision = vision;
+    if h20_side {
+        app.config["h20_side"] = json!(true);
+    }
     let app = Arc::new(app);
     let script = Arc::new(Mutex::new(Script {
         reply: reply.into(),
@@ -136,6 +148,7 @@ fn scripted(
                 s.max_tokens.push(req.max_tokens);
                 s.sampling.push(req.sampling);
                 s.cache_prompt.push(req.cache_prompt);
+                s.match_prefill.push(req.match_prefill);
                 s.seeds.push(req.seed);
                 s.images.push(
                     req.images
@@ -302,6 +315,53 @@ fn events(body: &str) -> Vec<String> {
 }
 
 const ANSWER: &str = "\nLet me think — größer.\n</think>\n\nHello, 世界! Done.";
+
+#[tokio::test]
+async fn greedy_tools_match_cold_prefill_with_or_without_caching() {
+    let r = transport("ok");
+    let mut body = json!({
+        "messages": user("Check the calendar."),
+        "tools": [{"type":"function", "function":{"name":"calendar","parameters":{"type":"object"}}}],
+        "temperature": 0.0,
+    });
+    for (cache, temp, choice) in [
+        (true, 0.0, "auto"),
+        (false, 0.0, "auto"),
+        (true, 0.7, "auto"),
+        (true, 0.0, "none"),
+    ] {
+        body["cache_prompt"] = json!(cache);
+        body["temperature"] = json!(temp);
+        body["tool_choice"] = json!(choice);
+        assert_eq!(chat(&r, body.clone()).await.0, StatusCode::OK);
+    }
+    assert_eq!(
+        r.script.lock().unwrap().match_prefill,
+        [true, true, false, false]
+    );
+}
+
+#[tokio::test]
+async fn private_side_keeps_its_fork_when_main_uses_greedy_tools() {
+    let r = scripted(
+        fixture::model(),
+        4096,
+        "ok",
+        Duration::from_secs(3),
+        None,
+        true,
+    );
+    let mut body = json!({
+        "messages": user("Check the calendar."),
+        "tools": [{"type":"function", "function":{"name":"calendar","parameters":{"type":"object"}}}],
+        "metadata": {"session_id":"one","branch_id":"main"},
+        "temperature": 0.0,
+    });
+    assert_eq!(chat(&r, body.clone()).await.0, StatusCode::OK);
+    body["h20_side"] = json!(2048);
+    assert_eq!(chat(&r, body).await.0, StatusCode::OK);
+    assert_eq!(r.script.lock().unwrap().match_prefill, [true, false]);
+}
 
 #[tokio::test]
 async fn cache_prompt_false_reaches_worker() {
@@ -2038,6 +2098,8 @@ async fn literal_tags_in_generated_tokens() {
     }
 }
 
+#[path = "lq2/capture.rs"]
+mod lq2;
 #[tokio::test]
 async fn chat_without_weights() {
     let r = transport("why</think>hello");
@@ -2094,4 +2156,51 @@ async fn timed_out_unload_cancels_the_queued_command() {
     );
     drop(queued);
     assert_eq!(post().await.unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+}
+
+#[tokio::test]
+async fn sleep_blocks_both_adapters_until_explicit_resume() {
+    let r = transport("ok");
+    assert_eq!(call(&r, "POST", "/sleep", None).await.0, StatusCode::OK);
+    let req = json!({"model":"amd-engine","max_tokens":20,"messages":user("hi")});
+    for path in ["/v1/chat/completions", "/v1/messages", "/chat/completions"] {
+        let (code, body) = call(&r, "POST", path, Some(req.clone())).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(body.contains("engine_asleep") && body.contains("/resume"));
+    }
+    assert!(r.script.lock().unwrap().prompts.is_empty());
+    assert_eq!(call(&r, "POST", "/resume", None).await.0, StatusCode::OK);
+    assert_eq!(chat(&r, req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sleep_timeout_keeps_the_release_barrier_and_admission_closed() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new(fixture::model(), 4096, tx, Arc::new(AtomicBool::new(true))).unwrap();
+    app.unload_timeout = Some(Duration::from_millis(5));
+    let service = router(Arc::new(app));
+    let post = |path: &str| {
+        service
+            .clone()
+            .oneshot(Request::post(path).body(Body::empty()).unwrap())
+    };
+    assert_eq!(
+        post("/sleep").await.unwrap().status(),
+        StatusCode::GATEWAY_TIMEOUT
+    );
+    let queued = rx.try_recv().unwrap();
+    let Command::Unload { done, .. } = &queued else {
+        panic!()
+    };
+    assert!(!done.is_closed());
+    assert_eq!(
+        post("/resume").await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        post("/v1/chat/completions").await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(queued);
+    assert_eq!(post("/resume").await.unwrap().status(), StatusCode::OK);
 }

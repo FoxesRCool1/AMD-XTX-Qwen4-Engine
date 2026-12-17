@@ -58,3 +58,15 @@ impl<'a> Config<'a> {
         (s, h)
     }
 }
+
+impl Settings<'_> {
+    pub(super) fn for_device(mut self) -> gpu::Result<Self> {
+        if gpu::window_prefill() {
+            if !self.images.is_empty() {
+                return Err(gpu::Error::Missing("window prefill is text only".into()));
+            }
+            self.prefill = false;
+        }
+        Ok(self)
+    }
+}

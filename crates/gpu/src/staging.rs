@@ -29,13 +29,19 @@ impl Staging {
                     .create_fence(&vk::FenceCreateInfo::default(), None)
                     .ctx("vkCreateFence")
             };
+            let release = |fence| gpu.device.destroy_fence(fence, None);
+            let fences = pair(f, release).inspect_err(|_| {
+                gpu.device.free_command_buffers(gpu.cmd_pool, &cbs);
+            })?;
+            let bufs =
+                pair(|| gpu.buffer(Heap::Host, chunk), |b| gpu.free(b)).inspect_err(|_| {
+                    fences.into_iter().for_each(release);
+                    gpu.device.free_command_buffers(gpu.cmd_pool, &cbs);
+                })?;
             Ok(Staging {
-                bufs: [
-                    gpu.buffer(Heap::Host, chunk)?,
-                    gpu.buffer(Heap::Host, chunk)?,
-                ],
+                bufs,
                 cbs: [cbs[0], cbs[1]],
-                fences: [f()?, f()?],
+                fences,
                 busy: [false; 2],
                 next: 0,
                 chunk,
@@ -45,6 +51,8 @@ impl Staging {
 
     fn wait(&mut self, gpu: &Gpu, i: usize) -> Result<()> {
         if self.busy[i] {
+            #[cfg(feature = "transfer-profile")]
+            let t = std::time::Instant::now();
             unsafe {
                 gpu.device
                     .wait_for_fences(&[self.fences[i]], true, u64::MAX)
@@ -52,6 +60,12 @@ impl Staging {
                 gpu.device
                     .reset_fences(&[self.fences[i]])
                     .ctx("vkResetFences")?;
+            }
+            #[cfg(feature = "transfer-profile")]
+            {
+                let mut v = gpu.transfers.get();
+                v.staging_wait += t.elapsed().as_secs_f64();
+                gpu.transfers.set(v);
             }
             self.busy[i] = false;
         }
@@ -89,6 +103,12 @@ impl Staging {
                     std::slice::from_raw_parts_mut(p.add((offset + at) as usize), n as usize)
                 };
                 fill(at, out)?;
+                #[cfg(feature = "transfer-profile")]
+                if dst.heap == Heap::Bar {
+                    let mut v = gpu.transfers.get();
+                    v.bar_upload += n;
+                    gpu.transfers.set(v);
+                }
                 at += n;
                 continue;
             }
@@ -121,6 +141,8 @@ impl Staging {
                     .end_command_buffer(cb)
                     .ctx("vkEndCommandBuffer")?;
                 let cbs = [cb];
+                #[cfg(feature = "transfer-profile")]
+                let t = std::time::Instant::now();
                 gpu.device
                     .queue_submit(
                         gpu.queue,
@@ -128,6 +150,13 @@ impl Staging {
                         self.fences[i],
                     )
                     .ctx("vkQueueSubmit")?;
+                #[cfg(feature = "transfer-profile")]
+                {
+                    let mut v = gpu.transfers.get();
+                    v.staging_submit += t.elapsed().as_secs_f64();
+                    v.copies.add(Heap::Host, dst.heap, n);
+                    gpu.transfers.set(v);
+                }
             }
             self.busy[i] = true;
             at += n;
@@ -155,4 +184,38 @@ impl Staging {
         gpu.free(a);
         gpu.free(b);
     }
+}
+
+fn pair<T>(mut allocate: impl FnMut() -> Result<T>, release: impl FnOnce(T)) -> Result<[T; 2]> {
+    let first = allocate()?;
+    match allocate() {
+        Ok(second) => Ok([first, second]),
+        Err(e) => {
+            release(first);
+            Err(e)
+        }
+    }
+}
+
+#[test]
+fn failed_second_stage_releases_first() {
+    let mut calls = 0;
+    let mut released = Vec::new();
+    let result = pair(
+        || {
+            calls += 1;
+            if calls == 2 {
+                Err(Error::OutOfBudget {
+                    heap: Heap::Host,
+                    need: 64,
+                    free: 63,
+                })
+            } else {
+                Ok(calls)
+            }
+        },
+        |id| released.push(id),
+    );
+    assert!(matches!(result, Err(Error::OutOfBudget { .. })));
+    assert_eq!(released, [1]);
 }

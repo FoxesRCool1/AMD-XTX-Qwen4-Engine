@@ -115,6 +115,7 @@ fn two_agents_equal_solo() {
     // (case, first job, second job, tokens of the first before the second arrives)
     let cases: Vec<(&str, Job, Job, usize)> = vec![
         ("greedy", copy.clone(), reason.clone(), 0),
+        ("swarm siblings", copy.clone(), reason.clone(), 0),
         (
             "sampled",
             Job {
@@ -248,7 +249,7 @@ fn two_agents_equal_solo() {
         let (sb, mut hb) = config(jb, &eog, &mut tb, &mut on_b).split(rb.as_mut());
         let t0 = Instant::now();
         let mut duo = Duo::default();
-        if *case != "a long answer first" {
+        if !matches!(*case, "a long answer first" | "swarm siblings") {
             // share the card from the first token on
             duo.long = 0;
         }
@@ -276,10 +277,15 @@ fn two_agents_equal_solo() {
                 continue;
             }
             match (a.as_mut(), b.as_mut()) {
-                (Some(x), Some(y)) => {
-                    shared += usize::from((x.phase(), y.phase()) == (Phase::Rounds, Phase::Rounds));
-                    duo.step(&mut dec, &mut sess, (x, &mut ha), (y, &mut hb))
-                }
+                (Some(x), Some(y)) => duo
+                    .step_scheduled(
+                        &mut dec,
+                        &mut sess,
+                        (x, &mut ha),
+                        (y, &mut hb),
+                        *case == "swarm siblings",
+                    )
+                    .map(|paired| shared += usize::from(paired)),
                 (Some(x), None) => duo.step_one(&mut dec, &mut sess, x, &mut ha),
                 (None, Some(y)) => duo.step_one(&mut dec, &mut sess, y, &mut hb),
                 (None, None) => unreachable!(),
@@ -307,6 +313,7 @@ fn two_agents_equal_solo() {
             let (o, s) = (out[q].as_ref().unwrap(), &solo[q].0);
             let eq = same(o, s);
             let st = &o.stats;
+            assert_eq!(st.pair_rounds, shared, "{case} shared window count");
             println!(
                 "  {:<10} prompt {:>5} tokens {:>3} (alone {:>3}) rounds {:>3} + {:>2} steps, accepted {}/{}, first token {:>6.1} ms (alone {:>6.1}), \
                  seq {} resume {:<10} logits differing {} tokens equal {}",

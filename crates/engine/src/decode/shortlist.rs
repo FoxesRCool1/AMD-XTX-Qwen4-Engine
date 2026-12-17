@@ -66,8 +66,8 @@ impl<'g> Decoder<'g> {
         let cap = list.len() as u32 + ring;
         let row = self.head.ty.row_bytes(2048);
         assert_eq!(row % 4, 0);
-        let head = self.gpu.buffer(Heap::Device, cap as u64 * row)?;
-        let mut map = self.gpu.buffer(Heap::Bar, cap as u64 * 4)?;
+        let head = crate::pending::buffer(self.gpu, Heap::Device, cap as u64 * row)?;
+        let mut map = crate::pending::buffer(self.gpu, Heap::Bar, cap as u64 * 4)?;
         {
             // SAFETY: nothing on the GPU uses the new buffer yet. Free ring slots repeat slot 0.
             let b = unsafe { map.bytes_mut() };
@@ -93,8 +93,8 @@ impl<'g> Decoder<'g> {
             r.barrier_host();
         })?;
         self.short = Some(Shortlist {
-            head,
-            map,
+            head: head.commit(),
+            map: map.commit(),
             cap,
             n_static: list.len() as u32,
             next: 0,

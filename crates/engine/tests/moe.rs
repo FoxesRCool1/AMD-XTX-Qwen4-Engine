@@ -2,6 +2,9 @@
 //! block (40, Q5_K experts), every token of a short prompt, input `hc_mixed-N#1` from the oracle's trace.
 //! `cargo test -p engine --release --test moe -- --ignored --nocapture`
 
+#[path = "support/placement.rs"]
+mod placement;
+
 use engine::matvec::MatVec;
 use engine::moe::{MoeKernels, MoeScratch, MoeW};
 use engine::weights::load;
@@ -54,8 +57,8 @@ fn moe_vs_reference() {
         &mut tm,
     );
 
-    let g = Gpu::new().unwrap();
-    let (dw, _) = load(&g, &w.model, 1 << 30).unwrap();
+    let mut g = Gpu::new().unwrap();
+    let (dw, _) = placement::load(&mut g, &w.model);
     let mv = MatVec::new(&g).unwrap();
     let mk = MoeKernels::new(&g).unwrap();
     let mut st = Staging::new(&g, 1 << 22).unwrap();
@@ -326,8 +329,8 @@ fn moe_cols() {
     const C: u64 = 4;
     let mp = gguf::locate::model_path();
     let m = gguf::Model::open(&mp).unwrap();
-    let g = Gpu::new().unwrap();
-    let (dw, _) = load(&g, &m, 1 << 30).unwrap();
+    let mut g = Gpu::new().unwrap();
+    let (dw, _) = placement::load(&mut g, &m);
     let mv = MatVec::new(&g).unwrap();
     let mk = MoeKernels::new(&g).unwrap();
     // every buffer holds C columns back to back; nothing below indexes past column C - 1

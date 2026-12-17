@@ -8,6 +8,10 @@
 //!   cargo run -p engine --release --example q91b -- [--worst N] [--pairs a:b,c:d]
 //!
 //!   cargo run -p engine --release --example q91b -- --gate eq8
+//!   cargo run -p engine --release --example q91b -- --pairs lvk:eq8 --ranks
+//!
+//! `--ranks` compares the recorded next token on scored rows, counting changes of rank
+//! and crossings into/out of the first five. Exact ties follow the same last-ID rule as stats.
 //!
 //! `--gate LABEL` requires all seven complete sets and the tokenizer. It checks
 //! 9.1b against the frozen CPU and Vulkan references and reports the historical
@@ -108,6 +112,7 @@ struct Row {
     margin: f64,
     nll_a: f64,
     nll_b: f64,
+    ranks: Option<(usize, usize)>,
 }
 
 #[derive(Default, Clone)]
@@ -115,7 +120,38 @@ struct Agg {
     rows: Vec<(usize, Row)>,
 }
 
+fn rank(lp: &[f64], target: usize) -> usize {
+    let y = lp[target];
+    1 + lp
+        .iter()
+        .enumerate()
+        .filter(|&(i, &x)| x.total_cmp(&y).then(i.cmp(&target)).is_gt())
+        .count()
+}
+
 impl Agg {
+    fn ranks(&self) -> String {
+        let mut counts = [0usize; 6];
+        for (_, row) in &self.rows {
+            let (a, b) = row.ranks.expect("missing target ranks");
+            for (count, event) in counts.iter_mut().zip([
+                b < a,
+                b > a,
+                b == 1 && a != 1,
+                b != 1 && a == 1,
+                b <= 5 && a > 5,
+                b > 5 && a <= 5,
+            ]) {
+                *count += usize::from(event);
+            }
+        }
+        let [up, down, gain, loss, enter, leave] = counts;
+        format!(
+            "{} | {up} | {down} | {gain} | {loss} | {enter} | {leave}",
+            self.rows.len()
+        )
+    }
+
     /// `--flips`: n | flips / positions per margin bin of a | worst KL | Δ NLL ± SE.
     fn flips(&self) -> String {
         const EDGES: [f64; 5] = [0.0, 0.5, 1.0, 2.0, f64::INFINITY];
@@ -177,6 +213,7 @@ fn main() {
 pub fn compare(a: &[String]) {
     let arg = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
     let worst: usize = arg("--worst").map_or(0, |v| v.parse().unwrap());
+    let ranks = a.iter().any(|s| s == "--ranks");
     let flips = a.iter().any(|x| x == "--flips");
     let mut per_set: Vec<(String, String, Agg)> = Vec::new();
     let root = root();
@@ -379,6 +416,7 @@ pub fn compare(a: &[String]) {
                             margin,
                             nll_a: -la[next],
                             nll_b: -lb[next],
+                            ranks: ranks.then(|| (rank(&la, next), rank(&lb, next))),
                         },
                     )
                 })
@@ -473,6 +511,16 @@ pub fn compare(a: &[String]) {
             println!("ALL (other turns) | {key} | {}", o.line());
         }
     }
+    if ranks {
+        for key in &order {
+            println!("\nnext-token ranks of {key}");
+            println!("set | n | better | worse | top1 in | top1 out | top5 in | top5 out");
+            for (_, set, agg) in per_set.iter().filter(|(k, _, _)| k == key) {
+                println!("{set} | {}", agg.ranks());
+            }
+            println!("ALL (plain text + assistant turns) | {}", all[key].ranks());
+        }
+    }
     if let Some(label) = gate {
         let key = format!("lvk vs {label}");
         gate::check(
@@ -495,4 +543,13 @@ pub fn compare(a: &[String]) {
             println!("ALL (plain text + assistant turns) | {}", all[key].flips());
         }
     }
+}
+
+#[test]
+fn target_rank_uses_argmax_tie_order() {
+    let (p, best, _) = stats(&[3., 2., 3., 1.]);
+    assert_eq!(rank(&p, best), 1);
+    assert_eq!(rank(&p, 0), 2);
+    assert_eq!(rank(&p, 1), 3);
+    assert_eq!(rank(&p, 3), 4);
 }

@@ -21,10 +21,11 @@ pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The model's first shard as every runner and the server find it ([`gguf::locate`]); without one,
-/// the first place it is looked for.
+/// Use the server's discovery rules for the hashes. Remote runs can have no local model.
 pub fn default_model() -> PathBuf {
-    gguf::locate::model().unwrap_or_else(|| gguf::locate::model_candidates().swap_remove(0))
+    model::default_model()
+        .unwrap_or_else(|e| panic!("cannot identify benchmark weights: {e}"))
+        .unwrap_or_else(|| gguf::locate::model_candidates().swap_remove(0))
 }
 
 /// `date +%Y%m%d-%H%M%S`, for result file names.
@@ -45,22 +46,8 @@ fn read(p: impl AsRef<Path>) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-/// sysfs directory of the engine's card: the AMD device with the most VRAM (the discrete card
-/// when an integrated GPU is present too).
-pub fn card() -> Option<PathBuf> {
-    let vram = |d: &PathBuf| {
-        read(d.join("mem_info_vram_total"))
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0)
-    };
-    std::fs::read_dir("/sys/class/drm")
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path().join("device"))
-        .filter(|d| read(d.join("vendor")).as_deref() == Some("0x1002"))
-        .filter_map(|d| d.canonicalize().ok())
-        .max_by_key(|d| (vram(d), std::cmp::Reverse(d.clone())))
-}
+mod card;
+pub use card::card;
 
 /// VRAM / GTT use (MiB) and the power level now.
 pub fn gpu_now() -> Value {
@@ -278,6 +265,11 @@ impl Jsonl {
         table: Option<&Path>,
         run: Value,
     ) -> std::io::Result<Jsonl> {
+        if std::env::var_os("AMD_ENGINE_BENCH_PCI").is_some() && card().is_none() {
+            return Err(std::io::Error::other(
+                "selected AMD benchmark PCI device not found",
+            ));
+        }
         let server = &run["server"]["entry"]["meta"]["engine"]["ngram"];
         let weights = ngram::manifest(model_path, table, server).map_err(std::io::Error::other)?;
         Self::start(path, environment(weights, run))

@@ -1,17 +1,24 @@
 //! amd-engine developer CLI: what the model file says, without the GPU (`USAGE`).
 use std::io::Read;
+mod storage;
 
 const USAGE: &str = "\
 amd-engine: look at the model file (no GPU involved)
 
-  amd-engine [--model FILE] [--ngram FILE] quant-check   check the model and host table
-  amd-engine [--model FILE] [--ngram FILE] info          the model's configuration
-  amd-engine [--model FILE] tokenize [--special] TEXT token ids of TEXT (TEXT - reads stdin)
-  amd-engine [--model FILE] render < request.json     an OpenAI chat request as the rendered prompt
+  amd-engine --offline COMMAND                          inspect local files offline
+  amd-engine agent --help                                isolated coding sessions
+  amd-engine [--model FILE|DIR] [--ngram FILE] quant-check   check the model and host table
+  amd-engine [--model FILE|DIR] [--ngram FILE] info          the model's configuration
+  amd-engine [--model FILE|DIR] tokenize [--special] TEXT token ids of TEXT (TEXT - reads stdin)
+  amd-engine [--model FILE|DIR] render < request.json     an OpenAI chat request as the rendered prompt
                                                           and its token ids
+  amd-engine [--model FILE|DIR] storage|doctor|cache list [--json]
+  amd-engine cache clean [--dry-run|--apply] [--json]     preview unless --apply
   amd-engine --help | --version
 
---model FILE      first shard of the model. Defaults to AMD_ENGINE_MODEL or the standard locations.
+--model FILE|DIR  first shard or directory. Default: AMD_ENGINE_MODEL, else look for a compatible
+                  pair in ./models/, the checkout's models/ or ~/.local/share/amd-engine/,
+                  then the original name in ~/Downloads/
 --ngram FILE      host table for info or quant-check (IQ4_NL or BF16). Overrides AMD_ENGINE_NGRAM.
 ";
 
@@ -22,6 +29,16 @@ fn fail(msg: &str) -> ! {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let offline = args.first().is_some_and(|s| s == "--offline");
+    if offline {
+        args.remove(0);
+    }
+    if args.first().is_some_and(|x| x == "agent") {
+        if offline {
+            args.insert(2.min(args.len()), "--offline".into());
+        }
+        return agent::main(&args[1..]).unwrap_or_else(|e| fail(&format!("{e:#}")));
+    }
     let mut model_arg = None;
     let mut ngram_arg = None;
     while matches!(
@@ -43,6 +60,9 @@ fn main() {
         *slot = Some(std::path::PathBuf::from(args.remove(0)));
     }
     match args.first().map(String::as_str) {
+        Some("storage" | "doctor" | "cache") => {
+            return storage::run(&args, model_arg, ngram_arg).unwrap_or_else(|e| fail(&e));
+        }
         Some("info" | "tokenize" | "render" | "quant-check") => {}
         Some("--help" | "-h") => return print!("{USAGE}"),
         Some("--version") => return println!("amd-engine {}", env!("ENGINE_VERSION")),
@@ -63,12 +83,12 @@ fn main() {
         }
         None
     };
-    let model_path = model_arg.unwrap_or_else(|| {
-        model::gguf::locate::find_model().unwrap_or_else(|e| {
-            eprintln!("amd-engine: {e}");
-            std::process::exit(1)
-        })
+    let source = model::model_source(model_arg.is_some());
+    let model_path = model::resolve_model(model_arg).unwrap_or_else(|e| {
+        eprintln!("amd-engine: {e}");
+        std::process::exit(1)
     });
+    eprintln!("amd-engine: {} via {source}", model_path.display());
     let weights = if args[0] == "quant-check" {
         let m = model::gguf::Model::open(&model_path).unwrap_or_else(|e| fail(&e.to_string()));
         let mut count = 0;

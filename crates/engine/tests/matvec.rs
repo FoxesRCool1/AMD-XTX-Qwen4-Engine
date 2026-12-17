@@ -1,6 +1,9 @@
 //! GPU mat-vec vs the CPU reference on real weights, every (type, K) combination of the model.
 //! `cargo test -p engine --release --test matvec -- --ignored --nocapture`
 
+#[path = "support/placement.rs"]
+mod placement;
+
 use engine::matvec::{MatVec, reference};
 use gguf::Model;
 use gpu::{Gpu, Heap, Staging};
@@ -312,12 +315,11 @@ fn mv_unrolled_slots() {
 #[ignore = "needs the GPU"]
 fn mv_cols() {
     use engine::matvec::Batch;
-    use engine::weights::load;
     use gpu::Heap;
     let mp = gguf::locate::model_path();
     let m = gguf::Model::open(&mp).unwrap();
-    let g = gpu::Gpu::new().unwrap();
-    let (dw, _) = load(&g, &m, 1 << 30).unwrap();
+    let mut g = gpu::Gpu::new().unwrap();
+    let (dw, _) = placement::load(&mut g, &m);
     // the column property belongs to the skeleton (the rows-walking expert kernels take one column)
     let mut mv = engine::matvec::MatVec::new(&g).unwrap();
     mv.rows_kernels = false;

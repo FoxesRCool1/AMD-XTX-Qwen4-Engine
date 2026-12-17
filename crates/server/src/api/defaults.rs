@@ -6,6 +6,47 @@ use crate::worker::Sampling;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
+/// Qwen4 GGUF sampling hints describe thinking mode. Plain answers and forced tool calls
+/// have separate presets. Ignore malformed or unsupported hints one field at a time.
+pub(super) fn thinking_defaults(m: &model::gguf::Model) -> Sampling {
+    let float = |key| m.kv_f64(key).ok().map(|n| n as f32);
+    thinking_preset(
+        float("general.sampling.temp"),
+        float("general.sampling.top_p"),
+        m.kv_u64("general.sampling.top_k").ok(),
+    )
+}
+
+fn thinking_preset(temp: Option<f32>, top_p: Option<f32>, top_k: Option<u64>) -> Sampling {
+    let card = Sampling::THINKING;
+    Sampling {
+        temp: temp
+            .filter(|&t| t.is_finite() && t >= 0.0)
+            .unwrap_or(card.temp),
+        top_p: top_p.filter(|&p| p > 0.0 && p <= 1.0).unwrap_or(card.top_p),
+        top_k: top_k
+            .filter(|k| (1..=64).contains(k))
+            .map_or(card.top_k, |k| k as i32),
+        ..card
+    }
+}
+
+impl super::App {
+    /// Settings before per-request overrides, shared by request preparation and reporting.
+    pub fn sampling_defaults(&self, thinking: bool, forced_call: bool) -> Sampling {
+        let mut preset = if thinking {
+            self.thinking
+        } else {
+            Sampling::PLAIN
+        };
+        if !thinking && forced_call {
+            // Avoid penalizing repeated quotes and braces in structured output.
+            preset.present = 0.0;
+        }
+        self.defaults.apply(preset)
+    }
+}
+
 /// `--temp`, `--top-p`, `--top-k`, `--presence-penalty`; `None` keeps the model card's default.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SamplingOverrides {
@@ -66,6 +107,28 @@ pub(super) fn think_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_hints_are_validated_and_overridden_independently() {
+        let hints = thinking_preset(Some(0.6), Some(0.85), Some(32));
+        assert_eq!((hints.temp, hints.top_p, hints.top_k), (0.6, 0.85, 32));
+        let cli = SamplingOverrides {
+            temp: Some(0.0),
+            ..Default::default()
+        };
+        assert_eq!(cli.apply(hints), Sampling { temp: 0.0, ..hints });
+        assert_eq!(
+            thinking_preset(Some(f32::NAN), None, Some(99)),
+            Sampling::THINKING
+        );
+        assert_eq!(
+            thinking_preset(None, Some(1.1), Some(10)),
+            Sampling {
+                top_k: 10,
+                ..Sampling::THINKING
+            }
+        );
+    }
 
     #[test]
     fn unset_keeps_the_default() {

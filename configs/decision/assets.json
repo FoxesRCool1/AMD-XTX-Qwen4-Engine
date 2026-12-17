@@ -1,0 +1,56 @@
+{
+  "README.md": {
+    "url": "https://huggingface.co/minishlab/blink-multilingual-64M-int8/resolve/6221f95907a4522e78e9e7663ec65bf86edcffa7/README.md",
+    "bytes": 12387,
+    "sha256": "d215c45b7c7730141abcb57c09e633201378d05759ab267f84b923b874a9a9ef",
+    "license": "mit"
+  },
+  "config.json": {
+    "url": "https://huggingface.co/minishlab/blink-multilingual-64M-int8/resolve/6221f95907a4522e78e9e7663ec65bf86edcffa7/config.json",
+    "bytes": 86,
+    "sha256": "829feadfefd9a20c0b23995cbc0d946b49c9b52f055580576d9f305facc55280",
+    "license": "mit"
+  },
+  "model.safetensors": {
+    "url": "https://huggingface.co/minishlab/blink-multilingual-64M-int8/resolve/6221f95907a4522e78e9e7663ec65bf86edcffa7/model.safetensors",
+    "bytes": 64000088,
+    "sha256": "728507cfe6788644c6186c18d883c3804468cd14fa317d938a596c12b34df88d",
+    "license": "mit"
+  },
+  "tokenizer.json": {
+    "url": "https://huggingface.co/minishlab/blink-multilingual-64M-int8/resolve/6221f95907a4522e78e9e7663ec65bf86edcffa7/tokenizer.json",
+    "bytes": 11647800,
+    "sha256": "ef35c27d219591f17dede1e0c14f4c5b9ccf5240faad4b1bb24bcbf51470b97d",
+    "license": "mit"
+  },
+  "SWE-Gym-train-00000-of-00001.parquet": {
+    "url": "https://huggingface.co/datasets/SWE-Gym/SWE-Gym/resolve/bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb/data/train-00000-of-00001.parquet",
+    "bytes": 43644473,
+    "sha256": "60569cea74bb281f7a5579467436a2bc1932c6e0c5f2f7fa0d084392abd9ad97",
+    "license": "mit"
+  },
+  "SWE-Gym-Lite-train-00000-of-00001.parquet": {
+    "url": "https://huggingface.co/datasets/SWE-Gym/SWE-Gym-Lite/resolve/f70b1a29ab120eb0a0ee7a1deb029825e735b2b0/data/train-00000-of-00001.parquet",
+    "bytes": 931193,
+    "sha256": "f3a7cd934e8cc523b6053298d0abb2c82fd7db2b83f9f2ccba5944545aaa4eb1",
+    "license": "unspecified"
+  },
+  "OpenHands-Sampled-Trajectories-train.raw-00000-of-00003.parquet": {
+    "url": "https://huggingface.co/datasets/SWE-Gym/OpenHands-Sampled-Trajectories/resolve/baf3a4e4bff514d48ddc08a93a2ade5c126212c7/data/train.raw-00000-of-00003.parquet",
+    "bytes": 70817777,
+    "sha256": "29d038b0c34eb0e50a19730f3cf3daa5a156c2d7e9c871c01b568acbab6aae07",
+    "license": "unspecified"
+  },
+  "OpenHands-Sampled-Trajectories-train.raw-00001-of-00003.parquet": {
+    "url": "https://huggingface.co/datasets/SWE-Gym/OpenHands-Sampled-Trajectories/resolve/baf3a4e4bff514d48ddc08a93a2ade5c126212c7/data/train.raw-00001-of-00003.parquet",
+    "bytes": 78471672,
+    "sha256": "64a5d435b777a47e2544de1cc3bf61e5452bab1237fc43e70220e13f2f901516",
+    "license": "unspecified"
+  },
+  "OpenHands-Sampled-Trajectories-train.raw-00002-of-00003.parquet": {
+    "url": "https://huggingface.co/datasets/SWE-Gym/OpenHands-Sampled-Trajectories/resolve/baf3a4e4bff514d48ddc08a93a2ade5c126212c7/data/train.raw-00002-of-00003.parquet",
+    "bytes": 151806160,
+    "sha256": "1e388384f0dbf65421b53ef37d4f92c10e1e458f597bf61326fa047b8e21b597",
+    "license": "unspecified"
+  }
+}

@@ -14,25 +14,43 @@ fn server_chunk(name: &str, format: PrefillFormat, fits: impl FnOnce() -> bool) 
 }
 
 impl Decoder<'_> {
+    /// Mapped prefill inputs and positions, separate from the device scratch.
+    pub fn prefill_bar_bytes(n: u32) -> u64 {
+        PS_ROUND + 16 * u64::from(n / ATT_ROUND) + u64::from(n) * 2048 * 4
+    }
+
     /// Only explicit overrides are known before loading a model.
     pub fn prefill_chunk() -> Option<u32> {
         format::configured_chunk()
     }
 
+    pub fn preferred_chunk(name: &str) -> u32 {
+        Self::prefill_chunk().unwrap_or_else(|| server_chunk(name, prefill_format(), || true))
+    }
+
     /// Keep this scope alive from scratch allocation through decoder teardown.
     #[must_use]
     pub fn select_server_chunk(&self) -> impl Drop + use<> {
+        self.select_planned_chunk(None)
+    }
+
+    /// Use the exact preflight choice for a budgeted load.
+    pub fn select_planned_chunk(&self, planned: Option<u32>) -> impl Drop + use<> {
         assert!(self.pf.is_none());
-        let n = format::configured_chunk().unwrap_or_else(|| {
-            server_chunk(&self.gpu.name, prefill_format(), || {
-                let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
-                let fits = fits_large(self.gpu, bytes).unwrap_or(false);
-                if !fits {
-                    eprintln!("engine: insufficient prefill budget for 2048 tokens, using 1024");
-                }
-                fits
-            })
-        });
+        let n = planned
+            .or_else(format::configured_chunk)
+            .unwrap_or_else(|| {
+                server_chunk(&self.gpu.name, prefill_format(), || {
+                    let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
+                    let fits = fits_large(self.gpu, bytes).unwrap_or(false);
+                    if !fits {
+                        eprintln!(
+                            "engine: insufficient prefill budget for 2048 tokens, using 1024"
+                        );
+                    }
+                    fits
+                })
+            });
         format::Load::start(n)
     }
 }
@@ -51,7 +69,7 @@ fn fits_large(gpu: &Gpu, scratch: u64) -> Result<bool> {
 // The token positions and host-written PLE rows live in BAR. With resizable BAR these
 // can share the same heap as scratch. Always leave the allocator's device reserve.
 fn has_room(scratch: u64, device_free: u64, bar_free: Option<u64>) -> bool {
-    let bar = PS_ROUND + 16 * u64::from(LARGE / ATT_ROUND) + u64::from(LARGE) * 2048 * 4;
+    let bar = Decoder::prefill_bar_bytes(LARGE);
     let device = scratch + gpu::DEVICE_KEEP;
     match bar_free {
         None => device_free >= device + bar,

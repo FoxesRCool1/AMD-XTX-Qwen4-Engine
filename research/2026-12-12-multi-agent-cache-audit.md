@@ -198,8 +198,32 @@ integration after 469 completed cycles on one loaded server (3,752 requests,
 Median paired throughput in the first and last 92 measured cycles was 239.3
 and 239.6 tokens/s. Anonymous memory rose from 402.8 to 416.5 MiB, the host
 cache stayed at 3,118.3 MiB and the descriptor count stayed at 19. These
-observations cannot establish long-term leak freedom. The two-hour test
-remains open. Keep two resident sequences opt-in.
+observations cover only the short runs.
+
+On 12 December 2026 the remote RX 7900 XTX completed the full test with one
+loaded process. The build used the working tree at `e3c66ed` with blocking
+waits, two Rayon threads and automatic clocks. The client used the same
+4,096-position ring, two Q8 slots of 65,536 tokens each and a 4 GiB host cache
+cap. Five warmup cycles preceded 7,200.00 seconds of measured traffic. All
+3,511 cycles including warmup completed in 7,226.78 seconds. The client
+verified both seats and the replayed answers throughout. The server recorded
+28,088 requests, zero failures and no pending work at the end. There were
+21,066 parks, 17,552 restores and 3,511 evictions. Peak host cache use was
+3,118.67 MiB.
+
+| Median over 701 measured cycles | First fifth | Last fifth |
+|---|---:|---:|
+| Cycle time (s) | 2.053 | 2.055 |
+| Paired throughput (tokens/s) | 184.25 | 184.16 |
+| Anonymous memory (MiB) | 210.32 | 210.34 |
+| Host cache (MiB) | 3,118.33 | 3,118.33 |
+| VRAM (MiB) | 20,245.39 | 20,245.39 |
+| GTT (MiB) | 3,151.49 | 3,151.49 |
+| File descriptors | 19 | 19 |
+| Threads | 15 | 15 |
+
+All drift checks passed. The container did not expose the host kernel log.
+Two resident sequences remain opt-in.
 
 **Outstanding XTX stress tests.** Use identical prompts, seeds and chunk boundaries for solo and interleaved controls. Compare resumed tokens and first logits, and separately record changes in chunk boundaries. Test both slot counts, default settings and increased count and budget separately.
 

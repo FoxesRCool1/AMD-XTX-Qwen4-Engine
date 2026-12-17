@@ -1,6 +1,7 @@
 //! A model made of GGUF shards.
 
 use super::*;
+mod positioned;
 
 /// A model made of one or more GGUF shards (`*-0000N-of-0000M.gguf`).
 pub struct Model {
@@ -29,6 +30,17 @@ pub fn shard_paths(path: &Path) -> Vec<PathBuf> {
             .collect();
     }
     vec![path.to_path_buf()]
+}
+
+/// Own the warm-up reader for exactly the lifetime of a device load.
+pub struct Prefetch(Arc<()>, Option<std::thread::JoinHandle<()>>);
+impl Drop for Prefetch {
+    fn drop(&mut self) {
+        self.0 = Arc::new(());
+        if let Some(worker) = self.1.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl Model {
@@ -83,6 +95,21 @@ impl Model {
             index,
             tensors,
         })
+    }
+
+    /// Keep the exact read-only mappings for reload, but release this
+    /// process's resident pages after the last user has finished.
+    #[cfg(target_os = "linux")]
+    pub fn discard_resident_pages(&mut self) -> std::io::Result<()> {
+        for file in &mut self.files {
+            let map = Arc::get_mut(&mut file.mmap).ok_or(std::io::ErrorKind::ResourceBusy)?;
+            // SAFETY: mutable access to both Model and the unique mapping
+            // excludes borrowed slices. No changes are made to the file.
+            unsafe {
+                map.unchecked_advise(memmap2::UncheckedAdvice::DontNeed)?;
+            }
+        }
+        Ok(())
     }
 
     /// Replace an entire single-tensor data shard in an already opened model.
@@ -154,62 +181,85 @@ impl Model {
         dst: &mut [u8],
         lane: usize,
     ) -> std::io::Result<()> {
-        use std::os::unix::fs::FileExt;
         assert!(
-            off + dst.len() as u64 <= t.n_bytes(),
+            off.checked_add(dst.len() as u64)
+                .is_some_and(|end| end <= t.n_bytes()),
             "{}: read out of bounds",
             t.name
         );
         let f = &self.files[t.shard];
-        f.lanes[lane % f.lanes.len()].read_exact_at(dst, f.data_offset + t.offset + off)
+        positioned::read(
+            &f.lanes[lane % f.lanes.len()],
+            dst,
+            f.data_offset + t.offset + off,
+        )
     }
     /// Warm the page cache using sequential reads. On Linux, also install the
     /// page table entries for each completed range. This avoids thousands of
     /// first-touch faults when the process cannot lock the table in RAM.
-    pub fn prefetch(&self, t: &TensorInfo) {
-        use std::os::unix::fs::FileExt;
+    pub fn prefetch(&self, t: &TensorInfo) -> Option<Prefetch> {
         let f = &self.files[t.shard];
         // Keep reading the selected file even if its directory entry is replaced.
-        let Ok(file) = f.lanes[0].try_clone() else {
-            return;
-        };
+        let file = f.lanes[0].try_clone().ok()?;
+        let owner = Arc::new(());
+        let alive = Arc::downgrade(&owner);
         let mut off = f.data_offset + t.offset;
         let end = off + t.n_bytes();
         let mapping = Arc::downgrade(&f.mmap);
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 4 << 20];
-            #[cfg(target_os = "linux")]
-            let mut populate = true;
-            while off < end {
-                // A failed load or a replaced shard must not keep warming a stale file.
-                let Some(_map) = mapping.upgrade() else {
-                    return;
-                };
-                let n = buf.len().min((end - off) as usize);
-                if file.read_exact_at(&mut buf[..n], off).is_err() {
-                    return;
-                }
-                // Only advise bytes we just read, never the entire file in one
-                // call. Older kernels and restricted hosts can reject the advice.
+        let worker = std::thread::Builder::new()
+            .name("ple-prefetch".into())
+            .spawn(move || {
+                let mut buf = vec![0u8; 4 << 20];
                 #[cfg(target_os = "linux")]
-                if populate {
-                    populate = _map
-                        .advise_range(memmap2::Advice::PopulateRead, off as usize, n)
-                        .is_ok();
+                let mut populate = true;
+                while off < end && alive.strong_count() > 0 {
+                    // A failed load or a replaced shard must not keep warming a stale file.
+                    let Some(_map) = mapping.upgrade() else {
+                        return;
+                    };
+                    let n = buf.len().min((end - off) as usize);
+                    if positioned::read(&file, &mut buf[..n], off).is_err() {
+                        return;
+                    }
+                    // Only advise bytes we just read, never the entire file in one
+                    // call. Older kernels and restricted hosts can reject the advice.
+                    #[cfg(target_os = "linux")]
+                    if populate {
+                        populate = _map
+                            .advise_range(memmap2::Advice::PopulateRead, off as usize, n)
+                            .is_ok();
+                    }
+                    off += n as u64;
                 }
-                off += n as u64;
-            }
-        });
+            })
+            .ok()?;
+        Some(Prefetch(owner, Some(worker)))
     }
     /// Pins the shard that holds `t` in RAM (`mlock` of its whole mapping: what is not cached yet is
     /// read, and memory pressure cannot evict it afterwards). Meant for the n-gram table, which is its
     /// shard. Fails with the OS error when `RLIMIT_MEMLOCK` is too small.
     pub fn lock(&self, t: &TensorInfo) -> std::io::Result<()> {
-        self.files[t.shard].mmap.lock()
+        #[cfg(unix)]
+        {
+            self.files[t.shard].mmap.lock()
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = t;
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
     }
     /// Undoes [`Model::lock`]: the pages are ordinary page cache again.
     pub fn unlock(&self, t: &TensorInfo) -> std::io::Result<()> {
-        self.files[t.shard].mmap.unlock()
+        #[cfg(unix)]
+        {
+            self.files[t.shard].mmap.unlock()
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = t;
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
     }
     /// Raw bytes of rows `[r0, r0 + n)` of a tensor viewed as a 2-D matrix of `row_len` columns.
     pub fn rows(&self, t: &TensorInfo, r0: u64, n: u64) -> &[u8] {

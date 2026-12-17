@@ -36,6 +36,14 @@ void gate(F32Buf ba, uint col, uint j, out float beta, out float decay) {
 void main() {
     uint j = gl_WorkGroupID.y, h = j % 16u, lane = gl_SubgroupInvocationID;
     uint n = min(p.step.v[2], 4u);
+#ifdef PRELOAD_DELTA
+    // Experimental 128x4 schedule. Bring all four independent state rows in
+    // before calculating the gates. Preserve the step's arithmetic below.
+    uint first = (gl_WorkGroupID.x * 4u + gl_SubgroupID) * 4u;
+    vec4 initial[4];
+    [[unroll]] for (uint z = 0u; z < 4u; ++z)
+        initial[z] = p.s.v[(j * 128u + first + z) * 32u + lane];
+#endif
     float beta_c[4], decay_c[4], beta_n[4], decay_n[4];
     vec4 k_c[4], k_n[4], q_n[4];
     for (uint i = 0u; i < n; i++) {
@@ -59,7 +67,11 @@ void main() {
 #endif
         uint r = r0 + rr;
         uint idx = (j * 128u + r) * 32u + lane;
+#ifdef PRELOAD_DELTA
+        vec4 s = initial[rr];
+#else
         vec4 s = p.s.v[idx];
+#endif
         for (uint i = 0u; i < n; i++) {
             s = s * decay_c[i];
             float kv = subgroupAdd(dot(s, k_c[i]));

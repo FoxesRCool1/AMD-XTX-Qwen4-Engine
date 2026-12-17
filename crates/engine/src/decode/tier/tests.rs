@@ -37,7 +37,7 @@ impl Model {
     /// every cell up to their own position using the same cutoff for every round.
     fn run(&mut self, pos: u32, n: u32, bases: &[u32]) {
         assert_eq!(self.seq.len() as u32, pos);
-        let next = crate::attn::shallow_next(self.shallow, self.hot, pos + n);
+        let next = crate::attn::shallow_for_write(self.shallow, self.hot, pos, n);
         self.seen[4] += (next != self.shallow) as u64;
         self.shallow = next;
         assert!(!next || (pos + n <= self.hot && pos + n <= 131072));
@@ -82,6 +82,19 @@ impl Model {
     /// The sequence is cut back to `len` (rejected columns, a restore).
     fn cut(&mut self, len: u32) {
         self.seq.truncate(len as usize);
+    }
+}
+
+#[test]
+fn new_prompt_after_wrap_uses_fresh_form() {
+    use crate::attn::shallow_for_write;
+    for hot in [4096, 41984, 106496] {
+        let wrapped = shallow_for_write(true, hot, hot, 1);
+        assert!(!wrapped);
+        assert!(!shallow_for_write(wrapped, hot, hot - 2, 1));
+        for n in [1, 406, 1024, 4096] {
+            assert!(shallow_for_write(wrapped, hot, 0, n));
+        }
     }
 }
 

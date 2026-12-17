@@ -1,0 +1,122 @@
+{
+  "conan-io__conan-11560": {
+    "image": "xingyaoww/sweb.eval.x86_64.conan-io_s_conan-11560@sha256:2ab97e51d7c77d280b6e818043472af58b388043171bfb6a725deda81583b44e",
+    "size": 1056673439
+  },
+  "conan-io__conan-13610": {
+    "image": "xingyaoww/sweb.eval.x86_64.conan-io_s_conan-13610@sha256:45e8b56cc1ef58eb92d0de0ae7a2672e1d76f8b250cfc58e600e44b9f329524f",
+    "size": 1052245029
+  },
+  "dask__dask-6818": {
+    "image": "xingyaoww/sweb.eval.x86_64.dask_s_dask-6818@sha256:21be37a56aeb20e827895bb6d056b6958bced8db0071bd9d628ef45a41b55cef",
+    "size": 1793919446
+  },
+  "dask__dask-7138": {
+    "image": "xingyaoww/sweb.eval.x86_64.dask_s_dask-7138@sha256:91df52cb66bb64003ecf4721832eae373c701536aa3dcb85ddc7d9e0ea757736",
+    "size": 1783802843
+  },
+  "dask__dask-7656": {
+    "image": "xingyaoww/sweb.eval.x86_64.dask_s_dask-7656@sha256:27d11a070a6af9472f390a39258cfafd3ddcd0a768963a4bc903c797c9d7b601",
+    "size": 1870588122
+  },
+  "dask__dask-8597": {
+    "image": "xingyaoww/sweb.eval.x86_64.dask_s_dask-8597@sha256:ab148b56dbf9f55be6818848d9e6b440c7d19945f0a2d546d1c4b733b9bc03fb",
+    "size": 1859232357
+  },
+  "dask__dask-9212": {
+    "image": "xingyaoww/sweb.eval.x86_64.dask_s_dask-9212@sha256:1ebd15608be434ffca4d9b89287b8d7a43662682675fdd7e73c16cf19e43ed60",
+    "size": 2518296816
+  },
+  "facebookresearch__hydra-1006": {
+    "image": "xingyaoww/sweb.eval.x86_64.facebookresearch_s_hydra-1006@sha256:ed27e439e67692f27afad7a152f59d27cf9ca9a67bb08cc7c22ec9d0bce9a967",
+    "size": 1622852885
+  },
+  "facebookresearch__hydra-1661": {
+    "image": "xingyaoww/sweb.eval.x86_64.facebookresearch_s_hydra-1661@sha256:5de6f3ee10b08dde4ebb7c8ba3be8337e0d5616241a8aebff63a4c5a11c174ae",
+    "size": 1634442918
+  },
+  "facebookresearch__hydra-1783": {
+    "image": "xingyaoww/sweb.eval.x86_64.facebookresearch_s_hydra-1783@sha256:672417df979cb389390262a7146b23cd9062d406397b46a2ecdea2380ba0ad61",
+    "size": 1634484860
+  },
+  "facebookresearch__hydra-1824": {
+    "image": "xingyaoww/sweb.eval.x86_64.facebookresearch_s_hydra-1824@sha256:4663cb9bfc4ea3bc79fd1fd01ce6f9d522b34d6e5be3defa0d00f5eba8c4a541",
+    "size": 1634490193
+  },
+  "facebookresearch__hydra-2290": {
+    "image": "xingyaoww/sweb.eval.x86_64.facebookresearch_s_hydra-2290@sha256:cbb52bca4875ca6b6cab1e97e83974434d7cf458ed77ba826d5c71a1983f1a59",
+    "size": 1610040064
+  },
+  "getmoto__moto-4990": {
+    "image": "xingyaoww/sweb.eval.x86_64.getmoto_s_moto-4990@sha256:0baab6251654a93bc2de5cf4ac5d6d6dad3ab07a77bc21924ce650aadcbce388",
+    "size": 1109778837
+  },
+  "getmoto__moto-5321": {
+    "image": "xingyaoww/sweb.eval.x86_64.getmoto_s_moto-5321@sha256:ddf509f536b366b8f2a28f68d1118d3c9d454f7e5b3385d87c29572a7ba8c975",
+    "size": 1118957511
+  },
+  "getmoto__moto-5562": {
+    "image": "xingyaoww/sweb.eval.x86_64.getmoto_s_moto-5562@sha256:71d5c7a79e2f474444f19b81017bf82eebbf26a6fe9ee295d4aedf549e644cf7",
+    "size": 1188592709
+  },
+  "getmoto__moto-6408": {
+    "image": "xingyaoww/sweb.eval.x86_64.getmoto_s_moto-6408@sha256:db52bf5253616c8662863703accf3ad9e5c20e809e63f2e5829b48fb1212f8a4",
+    "size": 1171730110
+  },
+  "getmoto__moto-6701": {
+    "image": "xingyaoww/sweb.eval.x86_64.getmoto_s_moto-6701@sha256:f63a729a0254948dd46dda7051006e32f9b061572d796bb2360bb6a1f7902029",
+    "size": 1171705800
+  },
+  "iterative__dvc-1681": {
+    "image": "xingyaoww/sweb.eval.x86_64.iterative_s_dvc-1681@sha256:47f2213bba1f71e6674cef8027d6cd7df892c480bb2a27a58391162a268eee8e",
+    "size": 1150846529
+  },
+  "iterative__dvc-4166": {
+    "image": "xingyaoww/sweb.eval.x86_64.iterative_s_dvc-4166@sha256:f32dbb8cd78ee8146529185f79532b3e3dca61c06a10c4ede6ca48ba26b15041",
+    "size": 1334989442
+  },
+  "iterative__dvc-4961": {
+    "image": "xingyaoww/sweb.eval.x86_64.iterative_s_dvc-4961@sha256:774eb1c3644fbfd6842034273f8f9b9649ee3949f5e622750cc2b9a1355fd625",
+    "size": 1294967291
+  },
+  "pandas-dev__pandas-50319": {
+    "image": "xingyaoww/sweb.eval.x86_64.pandas-dev_s_pandas-50319@sha256:e645e4346df9200174e8b879ad8fb7a09f64f91c7375311e2569596d054ba21e",
+    "size": 3195522522
+  },
+  "pandas-dev__pandas-51605": {
+    "image": "xingyaoww/sweb.eval.x86_64.pandas-dev_s_pandas-51605@sha256:030bdab9144f93f67be2152375db00d2d8de10afbcfec2ddf509a8ff9cb5eccd",
+    "size": 2955834613
+  },
+  "pydantic__pydantic-5386": {
+    "image": "xingyaoww/sweb.eval.x86_64.pydantic_s_pydantic-5386@sha256:f4849755e4214d2e7572050cbcc129c6709198d9a1d6b4fd147bcc3126d05fb0",
+    "size": 1310137474
+  },
+  "pydantic__pydantic-8500": {
+    "image": "xingyaoww/sweb.eval.x86_64.pydantic_s_pydantic-8500@sha256:c4023786455f3f2cc28225e00d307b71e3c21d62dac513e1470c16bbb245a637",
+    "size": 1411639027
+  },
+  "pydantic__pydantic-9214": {
+    "image": "xingyaoww/sweb.eval.x86_64.pydantic_s_pydantic-9214@sha256:96e382c93a7e877a2602b4c7c4654e23c706c3dd62251ade31215db3771c99bd",
+    "size": 1414004210
+  },
+  "python__mypy-11966": {
+    "image": "xingyaoww/sweb.eval.x86_64.python_s_mypy-11966@sha256:a26d2701efaa1f61c8148bd181042e2b53184f08abfebaf781a2144a41564500",
+    "size": 1043332027
+  },
+  "python__mypy-12222": {
+    "image": "xingyaoww/sweb.eval.x86_64.python_s_mypy-12222@sha256:aa6dc259821b693ab24c8dc5fd63c8da950b61c4587e14212f176ba09f1f85c9",
+    "size": 1043380783
+  },
+  "python__mypy-15184": {
+    "image": "xingyaoww/sweb.eval.x86_64.python_s_mypy-15184@sha256:affb925329f2dfb2173482c64a1b65648b250777b66b0d7417ee5340fce74835",
+    "size": 1057697427
+  },
+  "python__mypy-16869": {
+    "image": "xingyaoww/sweb.eval.x86_64.python_s_mypy-16869@sha256:37fb1870cc8802ad1f6d3f87ff294181c9dcd86f4d13a7533ea76a875f9a6a02",
+    "size": 1089888843
+  },
+  "python__mypy-17071": {
+    "image": "xingyaoww/sweb.eval.x86_64.python_s_mypy-17071@sha256:ffc5cb69679917b638305b44d91ad941f22934fbb49acb20eac12f2fdae3ed99",
+    "size": 1089773077
+  }
+}

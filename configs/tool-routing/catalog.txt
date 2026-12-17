@@ -1,0 +1,94 @@
+# source | tool | effects | parameters | description | synonyms | German request | English request
+# Parameters: name[?]:type, type is str, int, num, bool, list or a|b|c. Effects: r w x n c.
+tickets|find_tickets|r|query:str status?:open/closed/all limit?:int|Search issues in the tracker by text and status.|issue bug report Fehlerbericht Vorgang|Welche offenen Tickets gibt es zum Login?|Find open issues about the login
+tickets|get_ticket|r|id:int|Read one issue with description, comments and assignee.|issue details Vorgang|Was steht in Ticket 4711?|Show me issue 4711
+tickets|create_ticket|wn|title:str body:str labels?:list|Open a new issue in the tracker.|file report anlegen melden|Leg ein Ticket für den Absturz an|File an issue for this crash
+tickets|close_ticket|wn|id:int reason?:done/duplicate/wontfix|Close an issue with a reason.|resolve schließen erledigt|Schließe Ticket 12 als Duplikat|Close issue 12 as a duplicate
+tickets|assign_ticket|wn|id:int user:str|Set the person responsible for an issue.|owner zuweisen verantwortlich|Weise Ticket 9 der Frontend-Kollegin zu|Assign issue 9 to the frontend lead
+tickets|comment_ticket|wn|id:int body:str|Add a comment to an issue.|reply note kommentieren|Schreib einen Kommentar in Ticket 30|Add a comment to issue 30
+tickets|ticket_history|r|id:int|List every status change of an issue with time and author.|changelog Verlauf|Wer hat Ticket 5 wieder geöffnet?|Who reopened issue 5?
+pulls|list_pulls|r|state?:open/merged/closed author?:str|List pull requests.|merge request PR|Welche Pull Requests sind offen?|Which pull requests are open?
+pulls|get_pull_diff|r|number:int|Read the changed lines of a pull request.|PR patch Änderungen|Was ändert PR 88?|What does PR 88 change?
+pulls|pull_checks|r|number:int|Show the CI results attached to a pull request.|PR status pipeline|Sind die Checks von PR 88 grün?|Did the checks on PR 88 pass?
+pulls|review_comments|r|number:int unresolved_only?:bool|Read reviewer remarks on a pull request.|feedback Review Anmerkungen|Welche Review-Anmerkungen sind in PR 88 noch offen?|Which review remarks on PR 88 are unresolved?
+pulls|merge_pull|wn|number:int method?:merge/squash/rebase|Merge a pull request into its target branch.|zusammenführen|Merge PR 88 per Squash|Squash and merge PR 88
+pulls|request_review|wn|number:int user:str|Ask a person to review a pull request.|reviewer anfragen|Bitte das Backend-Team um ein Review von PR 88|Ask the backend team to review PR 88
+ci|list_builds|r|branch?:str limit?:int|List recent CI pipeline runs with their result.|pipeline job Durchlauf|Wie liefen die letzten Builds auf main?|How did the last builds on main go?
+ci|build_log|r|build:int tail?:int|Read the log output of one CI run.|pipeline output Protokoll|Zeig mir das Log von Build 1203|Show the log of build 1203
+ci|retry_build|xn|build:int|Start a failed CI run again.|rerun restart pipeline neu starten|Starte Build 1203 neu|Retry build 1203
+ci|cancel_build|xn|build:int|Stop a running CI job.|abort pipeline abbrechen|Brich den laufenden Build 1204 ab|Cancel the running build 1204
+ci|flaky_tests|r|days?:int|List tests that fail and pass without a code change.|unstable instabil wackelig|Welche Tests sind in letzter Zeit instabil?|Which tests have been flaky lately?
+ci|coverage_report|r|build?:int path?:str|Show line coverage by file from a CI run.|Testabdeckung|Wie hoch ist die Testabdeckung von src/auth?|What is the test coverage of src/auth?
+database|list_tables|r|schema?:str|List the tables of the connected database.|schema Tabellen|Welche Tabellen hat die Datenbank?|Which tables does the database have?
+database|describe_table|r|table:str|Show columns, types and indexes of a table.|schema Spalten|Welche Spalten hat die Tabelle orders?|Which columns does the orders table have?
+database|run_query|r|sql:str limit?:int|Run a read-only SQL query and return the rows.|select Abfrage|Wie viele Bestellungen gab es gestern?|Count yesterday's orders with SQL
+database|explain_query|r|sql:str|Show the execution plan of a SQL statement without running it.|performance Ausführungsplan|Warum ist diese Abfrage so langsam?|Why is this query slow?
+database|apply_migration|w|file:str dry_run?:bool|Apply a schema migration to the database.|Schemaänderung|Spiel die Migration 0042 ein|Apply migration 0042
+database|list_migrations|r||Show which schema migrations are applied and which are pending.|Schemaänderung offen|Welche Migrationen fehlen noch?|Which migrations are still pending?
+deploy|deploy_service|xn|service:str version:str environment:staging/production|Roll out a service version to an environment.|release ausrollen|Bring Version 2.3 vom Checkout auf Staging|Deploy checkout 2.3 to staging
+deploy|rollback_service|xn|service:str environment:staging/production|Return a service to the version before.|revert zurückrollen|Roll den Checkout in Produktion zurück|Roll back checkout in production
+deploy|service_status|r|service:str environment?:staging/production|Show the deployed version and health of a service.|running health läuft|Welche Version vom Checkout läuft in Produktion?|Which version of checkout runs in production?
+deploy|list_releases|r|service:str limit?:int|List past rollouts of a service with time and author.|history deployments|Wann wurde der Checkout zuletzt ausgerollt?|When was checkout last deployed?
+deploy|scale_service|xn|service:str replicas:int|Change the number of running instances.|replicas hochfahren|Erhöhe den Checkout auf vier Instanzen|Scale checkout to four replicas
+logs|search_logs|r|query:str service?:str since?:str|Search application log lines of running services.|errors Laufzeit Protokoll|Welche Fehler loggt der Zahlungsdienst seit heute früh?|Which errors has the payment service logged since this morning?
+logs|tail_logs|r|service:str lines?:int|Read the newest log lines of a service.|latest live aktuell|Zeig die letzten 50 Logzeilen vom Worker|Show the last 50 log lines of the worker
+logs|log_volume|r|service?:str days?:int|Count log lines per service and day.|amount Menge|Welcher Dienst schreibt am meisten Logs?|Which service writes the most logs?
+metrics|query_metric|r|name:str minutes?:int|Read a time series such as latency, error rate or memory.|monitoring graph Messwert|Wie hoch war die Latenz in der letzten Stunde?|What was the latency over the last hour?
+metrics|list_alerts|r|state?:firing/resolved|List monitoring alerts.|alarm Warnung|Gibt es gerade aktive Alarme?|Are any alerts firing right now?
+metrics|silence_alert|wn|id:str minutes:int|Mute a monitoring alert for a while.|mute stummschalten|Schalte den Plattenalarm für eine Stunde stumm|Mute the disk alert for an hour
+metrics|slo_report|r|service:str|Show the remaining error budget of a service.|reliability Fehlerbudget|Wie viel Fehlerbudget hat der Checkout noch?|How much error budget does checkout have left?
+docs_site|search_docs|r|query:str|Search the project's published documentation.|manual handbook Handbuch Doku|Was sagt die Doku zur Konfiguration von Timeouts?|What do the docs say about configuring timeouts?
+docs_site|get_page|r|path:str|Read one documentation page.|manual Seite|Öffne die Doku-Seite zur Installation|Open the installation page of the docs
+docs_site|update_page|w|path:str content:str|Replace the content of a documentation page.|edit manual bearbeiten|Aktualisiere die Doku-Seite zum Setup|Update the setup page in the docs
+docs_site|broken_links|r||List dead links in the published documentation.|404 kaputte Links|Gibt es tote Links in der Doku?|Are there dead links in the docs?
+packages|latest_version|r|name:str registry?:crates/pypi/npm|Look up the newest published version of a package.|dependency release Bibliothek|Was ist die neueste Version von serde?|What is the newest version of serde?
+packages|package_info|r|name:str registry?:crates/pypi/npm|Read licence, size and description of a package.|dependency license Lizenz|Welche Lizenz hat tokio?|Which licence does tokio have?
+packages|list_vulnerabilities|r|name?:str|List known security advisories for the project's dependencies.|CVE audit Sicherheitslücken|Haben unsere Abhängigkeiten bekannte Sicherheitslücken?|Do our dependencies have known vulnerabilities?
+packages|dependents|r|name:str|Show which of the project's crates use a package.|reverse dependency wer nutzt|Welche Crates hängen von rand ab?|Which crates depend on rand?
+packages|bump_dependency|w|name:str version:str|Raise a dependency to a given version in the manifest.|upgrade aktualisieren|Heb serde auf 1.0.220 an|Upgrade serde to 1.0.220
+calendar|list_events|r|day?:str|List appointments of a day.|meeting Termin|Welche Termine habe ich morgen?|What meetings do I have tomorrow?
+calendar|create_event|wn|title:str start:str minutes:int|Add an appointment.|meeting Termin eintragen|Trag morgen um zehn ein Treffen ein|Put a meeting in for ten tomorrow
+calendar|find_slot|r|people:list minutes:int|Find a time when several people are free.|availability freie Zeit|Wann haben wir alle drei eine halbe Stunde Zeit?|When are all three of us free for half an hour?
+calendar|cancel_event|wn|id:str|Remove an appointment.|delete absagen|Sag das Treffen am Freitag ab|Cancel the Friday meeting
+messages|send_message|wn|channel:str text:str|Post a message to a team channel.|chat notify schreiben|Schreib dem Team, dass der Build wieder läuft|Tell the team channel that the build is fixed
+messages|search_messages|r|query:str channel?:str|Search past team chat messages.|chat history Verlauf|Was wurde im Chat über den Ausfall gesagt?|What was said in chat about the outage?
+messages|read_thread|r|id:str|Read one chat thread.|conversation Unterhaltung|Lies den Thread zur Migration|Read the thread about the migration
+email|search_mail|r|query:str|Search the mailbox.|inbox Postfach|Such die Mail vom Hoster|Find the mail from the hosting provider
+email|draft_mail|w|to:str subject:str body:str|Save an email draft without sending it.|compose Entwurf|Entwirf eine Mail an den Kunden|Draft a mail to the customer
+email|send_mail|wn|draft:str|Send a saved email draft.|deliver abschicken|Schick den Entwurf ab|Send that draft
+files_cloud|find_document|r|query:str|Search shared cloud documents.|drive Ablage Freigabe|Such das Dokument mit der Roadmap|Find the roadmap document
+files_cloud|read_document|r|id:str|Read a shared cloud document as text.|drive open Ablage|Lies die Roadmap aus der Ablage|Read the roadmap from the shared drive
+files_cloud|share_document|wn|id:str user:str|Give a person access to a cloud document.|permission freigeben|Gib der Kollegin Zugriff auf die Roadmap|Share the roadmap with my colleague
+files_cloud|upload_file|wn|path:str folder?:str|Copy a project file to the shared cloud folder.|drive hochladen|Lade den Bericht in die Ablage hoch|Upload the report to the shared folder
+profiler|cpu_profile|x|command:str seconds?:int|Sample where a program spends CPU time.|hotspot flamegraph langsam|Wo verbrennt das Programm CPU-Zeit?|Where does the program spend CPU time?
+profiler|heap_profile|x|command:str|Show which code allocates memory.|leak allocation Speicherleck|Wer belegt so viel Speicher?|Which code allocates so much memory?
+profiler|compare_profiles|r|before:str after:str|Compare two saved profiles.|regression vergleichen|Vergleiche das Profil von gestern mit dem von heute|Compare yesterday's profile with today's
+analysis|find_references|r|symbol:str|List every place that uses a function or type.|usages callers Aufrufer Verwendung|Wo wird parse_date verwendet?|Where is parse_date used?
+analysis|project_map|r|depth?:int|Outline modules, their size and how they depend on each other.|architecture overview Struktur|Gib mir einen Überblick über die Module|Give me an overview of the modules
+analysis|recent_changes|r|days?:int path?:str|Summarize commits by file for a period.|git log history Commits|Was hat sich diese Woche in src/auth getan?|What happened in src/auth this week?
+analysis|dead_code|r||List functions nobody calls.|unused ungenutzt|Welche Funktionen werden nirgends benutzt?|Which functions are never used?
+analysis|complexity_report|r|path?:str|Rank functions by branching complexity.|metrics kompliziert|Welche Funktionen sind am kompliziertesten?|Which functions are the most complex?
+analysis|git_blame|r|path:str line:int|Show who last changed a line and in which commit.|author annotate Autor|Wer hat Zeile 40 in server.rs zuletzt geändert?|Who last changed line 40 of server.rs?
+containers|list_containers|r|all?:bool|List containers on this machine.|docker Container|Welche Container laufen?|Which containers are running?
+containers|container_logs|r|name:str lines?:int|Read the output of one local container.|docker output Ausgabe|Zeig die Ausgabe vom Container redis|Show the output of the redis container
+containers|start_container|x|image:str name?:str|Start a local container from an image.|docker run starten|Starte lokal einen Postgres-Container|Start a local Postgres container
+containers|stop_container|x|name:str|Stop a local container.|docker halt beenden|Stopp den Container redis|Stop the redis container
+containers|image_size|r|image:str|Show the layers of a container image and their size.|docker layers groß|Warum ist das Image so groß?|Why is the image so big?
+hardware|gpu_usage|r||Read load, memory, temperature and power of the graphics card.|VRAM Grafikkarte Auslastung|Wie viel VRAM ist belegt?|How much VRAM is in use?
+hardware|disk_usage|r|path?:str|Show used and free disk space.|storage Speicherplatz Festplatte|Ist die Festplatte voll?|Is the disk full?
+hardware|process_list|r|sort?:cpu/memory|List processes by load.|top tasks Prozesse|Welcher Prozess lastet die CPU aus?|Which process is using all the CPU?
+hardware|temperatures|r||Read temperature sensors.|heat thermal Sensoren|Wie heiß ist die CPU?|How hot is the CPU?
+weather|get_forecast|r|city:str days?:int|Weather forecast for a city.|rain Wetter Regen|Regnet es morgen in Hamburg?|Will it rain in Hamburg tomorrow?
+weather|air_quality|r|city:str|Current air quality of a city.|pollution Luft Feinstaub|Wie ist die Luft in Stuttgart?|How is the air in Stuttgart?
+money|convert_currency|r|amount:num from:str to:str|Convert an amount between currencies at today's rate.|exchange Wechselkurs|Wie viel Euro sind 50 Dollar?|How many euros is 50 dollars?
+money|list_invoices|r|status?:open/paid/overdue|List invoices.|bill Rechnung|Welche Rechnungen sind überfällig?|Which invoices are overdue?
+money|cloud_costs|r|month?:str|Show cloud spending by service.|billing Kosten|Was hat uns die Cloud letzten Monat gekostet?|What did the cloud cost us last month?
+translate|translate_text|r|text:str to:str|Translate text into another language.|Übersetzung Sprache|Übersetze den Satz ins Französische|Translate the sentence into French
+translate|detect_language|r|text:str|Tell which language a text is written in.|identify Sprache erkennen|In welcher Sprache ist dieser Text?|Which language is this text in?
+translate|missing_keys|r|locale:str|List interface texts without a translation.|i18n localization fehlende Übersetzungen|Welche Übersetzungen fehlen für Spanisch?|Which strings lack a Spanish translation?
+secrets_admin|list_secret_names|r|environment:str|List the names of stored secrets, never their values.|vault credentials Zugangsdaten|Welche Geheimnisse sind für Staging hinterlegt?|Which secrets are set for staging?
+secrets_admin|rotate_secret|wn|name:str|Replace a stored secret with a new random value.|renew key erneuern|Erneuere den Schlüssel für den Mailversand|Rotate the mail delivery key
+browser|open_page|rn|url:str|Load a web page and return its text.|visit website Webseite|Öffne die Startseite unserer App|Open our app's home page
+browser|take_screenshot|rn|url:str width?:int|Take a picture of a web page.|image Bildschirmfoto|Mach ein Bild von der Startseite|Take a picture of the home page
+browser|run_accessibility_audit|rn|url:str|Check a web page for accessibility problems.|a11y contrast Barrierefreiheit|Ist die Anmeldeseite barrierefrei?|Is the login page accessible?
+browser|measure_page_speed|rn|url:str|Measure loading time and layout shifts of a web page.|lighthouse performance Ladezeit|Wie schnell lädt die Startseite?|How fast does the home page load?

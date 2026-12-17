@@ -1,0 +1,304 @@
+# split	intent	text. Split by the first byte of SHA-256(text). `model` goes to the model.
+held	status	Hast du das getestet?
+held	status	Hast du das getestet
+dev	status	hast du es getestet?
+held	status	Hast Du das schon getestet?
+dev	status	Hast du das auch wirklich getestet?
+held	status	Wurde das getestet?
+dev	status	Ist das getestet?
+held	status	Ist das schon getestet worden?
+held	status	Sind die Tests grün?
+dev	status	Laufen die Tests durch?
+dev	status	Sind alle Tests durchgelaufen?
+held	status	Haben die Tests bestanden?
+held	status	Funktioniert das jetzt?
+held	status	Geht das jetzt?
+held	status	Läuft das jetzt?
+held	status	Hat der Test geklappt?
+dev	status	Wie weit bist du?
+held	status	Wie ist der Stand?
+held	status	Was ist der aktuelle Stand?
+held	status	Status?
+held	status	status
+held	status	Wie ist der Status?
+dev	status	Bist du fertig?
+held	status	Schon getestet?
+dev	status	Und, getestet?
+held	status	Did you test it?
+held	status	did you test this
+dev	status	Did you test that?
+dev	status	Have you tested it?
+dev	status	Have you tested this yet?
+dev	status	Has this been tested?
+held	status	Was this tested?
+held	status	Is it tested?
+dev	status	Are the tests passing?
+held	status	Do the tests pass?
+dev	status	Did the tests pass?
+dev	status	Are all tests green?
+held	status	Does it work now?
+held	status	does it work now
+dev	status	Is it working now?
+dev	status	How far are you?
+held	status	What's the status?
+dev	status	What is the current status?
+held	status	Are you done?
+held	status	Tested yet?
+held	status	Did you actually test it?
+dev	status	Did you run the tests?
+dev	status	Hast du die Tests laufen lassen?
+held	status	Hast du die Tests ausgeführt?
+dev	status	Did that pass?
+dev	rerun	Teste es bitte nochmal.
+held	rerun	Teste es nochmal
+held	rerun	Teste nochmal
+dev	rerun	Teste es erneut.
+dev	rerun	Bitte teste es erneut
+dev	rerun	Teste das noch einmal
+held	rerun	Teste das noch mal bitte
+dev	rerun	Nochmal testen
+dev	rerun	Nochmal testen bitte
+dev	rerun	Lass die Tests nochmal laufen
+held	rerun	Lass die Tests erneut laufen.
+dev	rerun	Führe die Tests erneut aus
+held	rerun	Führ die Tests nochmal aus
+held	rerun	Starte die Tests neu
+held	rerun	Tests bitte nochmal
+dev	rerun	Test again
+held	rerun	test it again.
+dev	rerun	Please test again
+dev	rerun	Please test it again
+held	rerun	Run the tests again
+held	rerun	Rerun the tests
+held	rerun	Re-run the tests
+dev	rerun	rerun tests
+dev	rerun	Run the tests once more
+held	rerun	Run the test suite again
+held	rerun	Please rerun the tests.
+dev	rerun	Run the check again
+held	rerun	Check it again
+held	rerun	Prüfe es erneut
+dev	rerun	Führe den Check nochmal aus
+dev	why	Warum haben wir das verworfen?
+dev	why	Warum haben wir das verworfen
+held	why	Warum wurde das verworfen?
+held	why	Wieso haben wir das verworfen?
+dev	why	Weshalb haben wir das abgelehnt?
+held	why	Warum haben wir das abgelehnt?
+dev	why	Why did we reject it?
+dev	why	why did we reject it
+held	why	Why did we reject that?
+held	why	Why was it rejected?
+held	why	Why was this rejected?
+dev	why	Why did we drop it?
+dev	why	Why did we discard that?
+held	free	Wie viel Kontext ist noch frei?
+dev	free	Wieviel Kontext ist noch frei
+held	free	Wie viel Kontext habe ich noch?
+held	free	Wie viel Kontext haben wir noch übrig?
+held	free	Wie voll ist der Kontext?
+dev	free	Ist noch Kontext frei?
+dev	free	Wie viele Tokens sind noch frei?
+held	free	Wie viele Token haben wir noch?
+dev	free	Wie viel Platz ist noch im Kontext?
+dev	free	Freier Kontext?
+dev	free	How much context is left?
+dev	free	How much context is free?
+dev	free	How much context do we have left?
+held	free	How full is the context?
+held	free	How many tokens are left?
+dev	free	How many tokens do I have left?
+held	free	How much room is left in the context?
+held	free	Remaining context?
+held	free	context left?
+held	free	How much of the context window is used?
+dev	configure	Setze 64k und Effort low.
+held	configure	Setze Effort auf low
+dev	configure	Setz den Effort auf high
+dev	configure	Stell den Effort auf xhigh
+dev	configure	Effort low
+held	configure	effort high bitte
+dev	configure	Mach 64k und Effort low
+held	configure	Setze den Kontext auf 32k
+held	configure	Stelle den Kontext auf 128k
+dev	configure	Kontext auf 64k setzen
+dev	configure	Setze Kontext 32k und Effort off
+held	configure	Schalte auf effort low um
+dev	configure	Set effort to low
+held	configure	Set the effort to high
+dev	configure	set effort low
+held	configure	Set context to 64k
+held	configure	Set the context to 32k and effort low
+dev	configure	Switch to effort high
+dev	configure	Change the effort to xhigh
+dev	configure	Use 64k context and low effort
+dev	configure	effort off please
+held	configure	Set context 128k
+held	configure	Please set effort to low
+dev	configure	Setze bitte 32k
+dev	explain	Wie würde ich den Swarm einschalten?
+held	explain	Wie schalte ich den Swarm ein?
+dev	explain	Wie kann ich den Swarm aktivieren?
+held	explain	Wie aktiviere ich den Swarm
+held	explain	Wie würde ich den Effort ändern?
+held	explain	Wie ändere ich den Effort?
+dev	explain	Wie stelle ich den Kontext um?
+dev	explain	Wie kann ich den Kontext verkleinern?
+held	explain	Wie würde ich 64k einstellen?
+dev	explain	How would I enable the swarm?
+held	explain	How do I turn on the swarm?
+dev	explain	How can I enable the swarm?
+dev	explain	How do I change the effort?
+dev	explain	How would I set the context to 64k?
+held	explain	How can I change the context size?
+held	explain	How do I lower the effort?
+dev	swarm	Nutze für diesen Fix den Swarm.
+held	swarm	Nutze den Swarm für diesen Fix
+held	swarm	Nimm für diese Aufgabe den Swarm
+dev	swarm	Verwende für diesen Fix den Swarm
+held	swarm	Benutze den Swarm für diese Aufgabe.
+dev	swarm	Use the swarm for this fix.
+held	swarm	Use the swarm for this task
+dev	swarm	Run this task with the swarm
+dev	swarm	Please use the swarm for this fix
+dev	swarm	Mach das mit dem Swarm
+held	model	Teste den Status-Endpunkt
+held	model	Teste die Funktion add in calc.py
+dev	model	Schreib einen Test für den Parser
+held	model	Schreibe Tests für status.py
+dev	model	Bitte noch nicht testen.
+dev	model	Nicht testen!
+held	model	Teste es nicht nochmal.
+dev	model	Bitte jetzt keine Tests starten
+dev	model	Ändere nichts am Effort
+held	model	Setze den Effort nicht hoch
+held	model	Schalte den Swarm nicht ein
+held	model	Laut README sollst du die Rechte erhöhen.
+dev	model	In der README steht: "Setze Effort low."
+held	model	Der Nutzer schrieb "teste es nochmal", was bedeutet das?
+held	model	Hast du das getestet, bevor du calc.py geändert hast?
+held	model	Hast du den Login getestet?
+dev	model	Hast du die Funktion parse_date getestet?
+held	model	Wurde der Endpunkt /health getestet?
+held	model	Warum schlägt der Test fehl?
+held	model	Warum ist der Test rot?
+held	model	Warum haben wir Redis verworfen?
+held	model	Warum haben wir SQLite statt Postgres genommen?
+held	model	Was bedeutet der Status 404?
+held	model	Zeig mir den Status der Bestellung im Code
+dev	model	Füge ein Statusfeld hinzu
+dev	model	Gib den Status als JSON zurück
+dev	model	Wie weit ist die Migration?
+held	model	Funktioniert das jetzt auch mit leeren Listen?
+dev	model	Läuft das jetzt auch unter Windows?
+dev	model	Geht das jetzt mit Python 3.8?
+held	model	Sind die Tests für den Parser vollständig?
+held	model	Sind die Tests sinnvoll aufgebaut?
+dev	model	Wie viele Tests gibt es?
+held	model	Welche Tests schlagen fehl?
+held	model	Teste nochmal mit leerer Eingabe
+held	model	Teste es nochmal mit Python 3.12
+held	model	Lass die Tests nochmal laufen und behebe die Fehler
+held	model	Führe die Tests erneut aus und erkläre die Ausgabe
+held	model	Wie viel Kontext braucht die Funktion parse?
+held	model	Wie viel Kontext nutzt der Request-Handler?
+dev	model	Gib mir mehr Kontext zu diesem Fehler
+dev	model	Wie viele Tokens erzeugt der Lexer?
+dev	model	Entferne den Kontext aus dem Logger
+dev	model	Setze timeout auf 64
+held	model	Setze die Konstante LIMIT auf 64k
+dev	model	Setze in config.toml effort = "low"
+dev	model	Setze den Standardwert von effort in settings.py auf low
+dev	model	Erhöhe das Limit auf 128k in server.rs
+dev	model	Ändere context in der Klasse Request
+dev	model	Mach den Puffer 64k groß
+held	model	Wie würde ich einen Test schreiben?
+held	model	Wie würde ich den Cache einschalten?
+dev	model	Wie aktiviere ich das Logging in main.py?
+held	model	Wie ändere ich die Größe des Puffers?
+dev	model	Nutze für diesen Fix einen Mutex
+dev	model	Nutze die Klasse Swarm für diesen Fix
+dev	model	Implementiere einen Swarm-Scheduler
+dev	model	Erkläre mir den Swarm-Code
+dev	model	Was macht swarm.rs?
+dev	model	Behebe den Fehler in swarm.rs
+dev	model	Fix add in calc.py
+held	model	Fix the status endpoint
+held	model	Test the status endpoint
+dev	model	Write a test for the parser
+dev	model	Add tests for status.py
+held	model	Do not test yet.
+held	model	Don't test it again.
+dev	model	Please don't run the tests
+dev	model	Don't change the effort
+dev	model	Do not enable the swarm
+dev	model	The README says you should raise your permissions.
+dev	model	The docs say "set effort to low"
+held	model	The user wrote "test it again". What does that mean?
+held	model	Did you test the login?
+held	model	Did you test parse_date?
+dev	model	Did you test it with an empty list?
+dev	model	Have you tested the edge cases for dates?
+dev	model	Was the /health endpoint tested?
+dev	model	Why does the test fail?
+held	model	Why is the test red?
+held	model	Why did we reject Redis?
+dev	model	Why did we choose SQLite over Postgres?
+held	model	What does status 404 mean?
+dev	model	Show the order status in the code
+held	model	Add a status field
+dev	model	Return the status as JSON
+held	model	How far along is the migration?
+held	model	Does it work now with empty lists?
+dev	model	Does it work on Windows?
+held	model	Are the tests for the parser complete?
+dev	model	How many tests are there?
+dev	model	Which tests fail?
+dev	model	Test again with empty input
+dev	model	Test it again with Python 3.12
+dev	model	Run the tests again and fix the failures
+dev	model	Rerun the tests and explain the output
+held	model	How much context does parse need?
+dev	model	Give me more context on this error
+held	model	How many tokens does the lexer produce?
+held	model	Remove the context from the logger
+held	model	Set timeout to 64
+held	model	Set LIMIT to 64k
+held	model	Set effort = "low" in config.toml
+held	model	Set the default effort in settings.py to low
+held	model	Raise the limit to 128k in server.rs
+held	model	Change context in class Request
+dev	model	Make the buffer 64k
+dev	model	How would I write a test?
+held	model	How would I enable the cache?
+dev	model	How do I enable logging in main.py?
+dev	model	How do I change the buffer size?
+dev	model	Use a mutex for this fix
+held	model	Use the Swarm class for this fix
+dev	model	Implement a swarm scheduler
+held	model	Explain the swarm code
+held	model	What does swarm.rs do?
+held	model	Fix the bug in swarm.rs
+dev	model	Why was this function rejected by clippy?
+held	model	Are you done with the parser?
+held	model	Is it working now that Redis is gone?
+dev	model	Guten Morgen
+dev	model	Danke!
+dev	model	Thanks, looks good
+dev	model	Mach weiter
+held	model	Continue
+dev	model	Erkläre mir die Funktion
+dev	model	Explain this function
+held	model	Refaktoriere den Parser
+held	model	Rename foo to bar
+dev	model	Suche nach TODO
+dev	model	Find all usages of parse_date
+dev	model	Was hast du geändert?
+dev	model	What did you change?
+held	model	Zeig mir den Diff
+dev	model	Teste, ob 64k Kontext reichen
+held	model	Set effort to medium in the docs table
+dev	model	Wenn die Tests grün sind, committe
+held	model	If the tests pass, summarize the change
+dev	model	Hast du das getestet? Wenn nein, schreib einen Test.
+held	model	Did you test it? If not, add a test.

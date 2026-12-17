@@ -1,0 +1,6 @@
+{
+  "ascii": false,
+  "high_contrast": true,
+  "hide": ["git"],
+  "keys": {"f8": "f5", "ctrl+k": "ctrl+p"}
+}

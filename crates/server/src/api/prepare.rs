@@ -28,8 +28,16 @@ pub struct Prepared {
 
 /// Renders the chat template for `req` (`messages`, `tools`, `reasoning_effort`) and tokenizes it.
 pub fn prepare(app: &App, req: &Value) -> Result<Prepared, ApiError> {
+    tokenize_request(app, req, true)
+}
+
+pub(super) fn tokenize_request(
+    app: &App,
+    req: &Value,
+    generation: bool,
+) -> Result<Prepared, ApiError> {
     let mut spans = None;
-    let mut p = prepare_with(app, req, |prompt| {
+    let mut p = prepare_with(app, req, generation, |prompt| {
         match (&app.prompt_tokens, req.get("cache_prompt")) {
             (Some(cache), None | Some(Value::Bool(true) | Value::Null)) => {
                 let (ids, pending) = cache.encode(&app.tok, prompt);
@@ -44,13 +52,14 @@ pub fn prepare(app: &App, req: &Value) -> Result<Prepared, ApiError> {
 }
 
 pub(super) fn render_prompt(app: &App, req: &Value) -> Result<(String, usize), ApiError> {
-    let p = prepare_with(app, req, |_| Vec::new())?;
+    let p = prepare_with(app, req, false, |_| Vec::new())?;
     Ok((p.prompt, p.image_tokens))
 }
 
 fn prepare_with(
     app: &App,
     req: &Value,
+    _generation: bool,
     encode: impl FnOnce(&str) -> Vec<u32>,
 ) -> Result<Prepared, ApiError> {
     let msgs = req
@@ -79,6 +88,13 @@ fn prepare_with(
         .map(|(px, _)| px.grid().tokens() as usize)
         .sum();
     let effort = effort::from_request(req)?;
+    #[cfg(feature = "decision")]
+    // Template previews never cause an inference or consume a queue slot.
+    let effort = if _generation {
+        routing::select(app, req, msgs, effort)
+    } else {
+        effort
+    };
     let choice = req.get("tool_choice");
     let tools = match choice.and_then(Value::as_str) {
         Some("none") => None,
@@ -313,17 +329,7 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
             break;
         }
     }
-    // Default to zero presence penalty for forced calls so repeated quotes and braces
-    // escape the model card's 1.5 penalty for prose. Explicit overrides still apply.
-    let card = match (p.think_mode, &p.call_seed) {
-        (true, _) => Sampling::THINKING,
-        (false, None) => Sampling::PLAIN,
-        (false, Some(_)) => Sampling {
-            present: 0.0,
-            ..Sampling::PLAIN
-        },
-    };
-    let d = app.defaults.apply(card);
+    let d = app.sampling_defaults(p.think_mode, p.call_seed.is_some());
     let get = |key: &str, d: f32| {
         let v = num(req, key)?.map_or(d, |v| v as f32);
         if v.is_finite() {

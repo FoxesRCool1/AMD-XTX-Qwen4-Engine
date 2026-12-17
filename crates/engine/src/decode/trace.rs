@@ -31,17 +31,29 @@ pub fn on() -> bool {
     *ON.get_or_init(|| std::env::var("PF_TRACE").is_ok_and(|v| v == "1"))
 }
 
+#[cfg(target_os = "linux")]
 #[repr(C)]
 struct Timespec {
     sec: i64,
     nsec: i64,
 }
 
+#[cfg(target_os = "linux")]
 unsafe extern "C" {
     fn clock_gettime(clock: i32, ts: *mut Timespec) -> i32;
 }
 
+#[cfg(not(target_os = "linux"))]
+pub fn mono() -> f64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+}
+
 /// Seconds of `CLOCK_MONOTONIC`.
+#[cfg(target_os = "linux")]
 pub fn mono() -> f64 {
     const CLOCK_MONOTONIC: i32 = 1;
     let mut ts = Timespec { sec: 0, nsec: 0 };

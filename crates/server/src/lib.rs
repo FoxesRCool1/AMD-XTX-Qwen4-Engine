@@ -7,9 +7,12 @@
 //! * [`text`]: token bytes → reasoning / content deltas, stop strings.
 
 pub mod api;
+mod args;
 pub mod budget;
 pub mod engine_worker;
+mod profile;
 pub mod rounds;
+pub mod startup;
 pub mod text;
 pub mod tower;
 pub mod worker;

@@ -10,6 +10,9 @@
 //!
 //! `cargo test -p engine --release --test window -- --ignored --nocapture`
 
+#[path = "support/placement.rs"]
+mod placement;
+
 use engine::decode::Decoder;
 use engine::sample::{N_VOCAB, SampleParams};
 use engine::weights::load;
@@ -39,8 +42,8 @@ fn window_vs_steps() {
     let text = gguf::locate::prompt("long");
     let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(n).collect();
     assert_eq!(ids.len(), n, "prompt too short");
-    let g = Gpu::new().unwrap();
-    let (dw, _) = load(&g, &w.model, 1 << 30).unwrap();
+    let mut g = Gpu::new().unwrap();
+    let (dw, _) = placement::load(&mut g, &w.model);
     let mut dec = Decoder::new(
         &g,
         &dw,

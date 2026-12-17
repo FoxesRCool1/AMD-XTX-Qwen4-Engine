@@ -12,6 +12,7 @@ name = "amd-engine"
 path = "src/main.rs"
 
 [dependencies]
+agent = { path = "../agent" }
 model = { path = "../model" }
 tokenizer = { path = "../tokenizer" }
 template = { path = "../template" }
@@ -19,3 +20,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 
 [lints]
 workspace = true
+
+[features]
+h20-demo = ["agent/h20-demo"]
+native = ["agent/native"]
+blink = ["agent/blink"]

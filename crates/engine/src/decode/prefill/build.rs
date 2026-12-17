@@ -126,7 +126,9 @@ impl Prefill {
         let use_prep = format::check_experiments(t, split, hot, a.fam_bytes)?;
         let pstep_bytes = PS_ROUND + 16 * u64::from(pf_max() / ATT_ROUND);
         let ple_bytes = t * 2048 * 4;
-        let buf = gpu.buffer(Heap::Device, bytes)?;
+        let buf = crate::pending::buffer(gpu, Heap::Device, bytes)?;
+        let pstep = crate::pending::buffer(gpu, Heap::Bar, pstep_bytes)?;
+        let ple_emb = crate::pending::buffer(gpu, Heap::Bar, ple_bytes)?;
         let o = buf.addr;
         for x in &mut a.inj {
             *x += o;
@@ -320,11 +322,11 @@ impl Prefill {
                 && !std::env::var("PF_INT2_OFF").is_ok_and(|v| v.split(',').any(|x| x == "dense")),
             moe_mv: std::env::var("PF_MOE_MV").is_ok_and(|v| v == "1")
                 || std::env::var("PF_EXACT").is_ok_and(|v| v == "1"),
-            buf,
+            buf: buf.commit(),
             exp_split: split,
             exact: std::env::var("PF_EXACT").is_ok_and(|v| v == "1"),
-            pstep: gpu.buffer(Heap::Bar, pstep_bytes)?,
-            ple_emb: gpu.buffer(Heap::Bar, ple_bytes)?,
+            pstep: pstep.commit(),
+            ple_emb: ple_emb.commit(),
             a,
             img: None,
             img_on: false,

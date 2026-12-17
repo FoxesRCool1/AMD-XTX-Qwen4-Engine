@@ -1,8 +1,17 @@
 //! Heaps as buffers and bump arenas.
 
 use super::*;
+mod cap;
+pub(crate) use cap::Admission;
+mod cgroup;
 mod limits;
+pub use cgroup::placement_ram;
+mod report;
 pub use limits::available_ram;
+
+fn sysfs_bytes(path: &std::path::Path) -> Option<u64> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
 
 impl Gpu {
     fn memory_type(&self, heap: Heap) -> Result<u32> {
@@ -20,7 +29,7 @@ impl Gpu {
     }
 
     /// Current budget and usage of the heap behind `heap`.
-    pub fn budget(&self, heap: Heap) -> Result<HeapBudget> {
+    pub fn raw_budget(&self, heap: Heap) -> Result<HeapBudget> {
         let hi = self.heap_index(heap)? as usize;
         let mut b = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
         let mut p2 = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut b);
@@ -29,37 +38,42 @@ impl Gpu {
                 .get_physical_device_memory_properties2(self.pdev, &mut p2)
         };
         let heaps = p2.memory_properties.memory_heaps;
-        let size = heaps[hi].size;
-        let mut budget = b.heap_budget[hi];
-        // Without Resizable BAR radv reports the invisible VRAM and the 1 GiB host-visible window as two
-        // heaps, but charges the other processes' whole VRAM use to the invisible one — also the part
-        // that sits in the window (measured 2026-12-06: budget = size − 1,663 MiB with a desktop holding
-        // 1,627–1,663 MiB of which 502 visible; the window's own budget was size − 503 MiB). Our
-        // device-heap memory cannot be placed in the window, so that part is not competing for it: give
-        // it back. Keeps [`DEVICE_KEEP`] and the whole of the others' invisible use.
-        let shared = self.heap_index(Heap::Bar).ok() == self.heap_index(Heap::Device).ok();
+        let heap_budget = |i: usize| HeapBudget {
+            size: heaps[i].size,
+            budget: b.heap_budget[i],
+            usage: b.heap_usage[i],
+        };
+        let mut result = heap_budget(hi);
+        let bar = self.heap_index(Heap::Bar).ok();
+        let shared = bar == self.heap_index(Heap::Device).ok();
         if heap == Heap::Device || (heap == Heap::Bar && shared) {
-            if !shared && let Ok(bi) = self.heap_index(Heap::Bar) {
-                let others_visible = heaps[bi as usize]
-                    .size
-                    .saturating_sub(b.heap_budget[bi as usize]);
-                budget = budget.saturating_add(others_visible).min(size);
-            }
-            // RADV can keep reporting free space after allocations spill into GTT.
-            // Cap both views of a shared heap by total unused physical VRAM.
-            if let Some(free) = self.kernel_free(shared) {
-                budget = budget.min(b.heap_usage[hi].saturating_add(free));
+            let free = self.kernel_free(shared);
+            // RADV subtracts all visible VRAM from the split device heap.
+            // Account for other processes' visible usage separately, as before.
+            if let Some(bi) = bar.filter(|_| !shared) {
+                result.budget = self.admission.split_budget(
+                    result,
+                    heap_budget(bi as usize),
+                    self.held(Heap::Bar).bytes,
+                    free,
+                );
+            } else if let Some(free) = free {
+                // Both views of a shared heap must respect total unused VRAM.
+                result.budget = result.budget.min(result.usage.saturating_add(free));
             }
         } else if heap == Heap::Host
             && let Some(free) = available_ram()
         {
-            budget = budget.min(b.heap_usage[hi].saturating_add(free));
+            result.budget = result.budget.min(result.usage.saturating_add(free));
         }
-        Ok(HeapBudget {
-            size,
-            budget,
-            usage: b.heap_usage[hi],
-        })
+        Ok(result)
+    }
+
+    /// Read the selected PCI device after the Vulkan instance is gone.
+    /// The kernel may retire the last large allocation asynchronously.
+    pub fn vram_counter(&self) -> impl Fn() -> Option<u64> + use<> {
+        let path = self.sysfs.as_ref().map(|p| p.join("mem_info_vram_used"));
+        move || sysfs_bytes(path.as_ref()?)
     }
 
     /// Unused VRAM outside the host-visible window, from the kernel's counters (`mem_info_vram_*`
@@ -70,13 +84,7 @@ impl Gpu {
 
     fn kernel_free(&self, shared: bool) -> Option<u64> {
         let dir = self.sysfs.as_ref()?;
-        let rd = |f: &str| -> Option<u64> {
-            std::fs::read_to_string(dir.join(f))
-                .ok()?
-                .trim()
-                .parse()
-                .ok()
-        };
+        let rd = |f: &str| sysfs_bytes(&dir.join(f));
         let total = rd("mem_info_vram_total")?;
         let used = rd("mem_info_vram_used")?;
         let visible = if shared {
@@ -134,11 +142,6 @@ impl Gpu {
             size > 0 && size <= ARENA_MAX,
             "buffer size {size} out of range"
         );
-        if heap == Heap::Device
-            || (heap == Heap::Bar && self.heap_index(heap)? == self.heap_index(Heap::Device)?)
-        {
-            self.check_budget(heap, size, DEVICE_KEEP)?;
-        }
         unsafe {
             let usage = vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_SRC
@@ -153,6 +156,11 @@ impl Gpu {
                 )
                 .ctx("vkCreateBuffer")?;
             let req = self.device.get_buffer_memory_requirements(buf);
+            // Recheck the actual Vulkan allocation, including driver padding.
+            if let Err(e) = self.admit_buffer(heap, req.size) {
+                self.device.destroy_buffer(buf, None);
+                return Err(e);
+            }
             assert!(req.memory_type_bits & (1 << mt) != 0);
             let mut flags = vk::MemoryAllocateFlagsInfo::default()
                 .flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);

@@ -8,6 +8,7 @@ pub(super) fn free(total: u64, used: u64, visible: Option<(u64, u64)>) -> u64 {
         .min(total.saturating_sub(used))
 }
 
+#[cfg(any(test, not(windows)))]
 fn available(text: &str) -> Option<u64> {
     let mut fields = text
         .lines()
@@ -19,6 +20,7 @@ fn available(text: &str) -> Option<u64> {
 }
 
 /// Linux's estimate, including reclaimable cache. Other systems retain their driver limits.
+#[cfg(not(windows))]
 pub fn available_ram() -> Option<u64> {
     available(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
@@ -35,4 +37,28 @@ fn shared_and_split_vram() {
     );
     assert_eq!(available("MemFree: 1 kB"), None);
     assert_eq!(available("MemAvailable: 10 MB"), None);
+}
+
+/// Physical RAM currently available to Windows applications.
+#[cfg(windows)]
+pub fn available_ram() -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Status {
+        length: u32,
+        load: u32,
+        total: u64,
+        available: u64,
+        other: [u64; 5],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut Status) -> i32;
+    }
+    let mut status = Status {
+        length: std::mem::size_of::<Status>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: writable MEMORYSTATUSEX including its size and all seven DWORDLONG fields.
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.available)
 }

@@ -68,7 +68,13 @@ impl Session {
     /// last turn); else an empty one; else the least recently used, which [`resume`] then parks as
     /// it would the only one. Returns whether the decoder changed
     /// sequences. No-op for a session without resident sequences.
-    pub(super) fn route(&mut self, dec: &mut Decoder, prompt: &[u32], spec: bool) -> Result<bool> {
+    pub(super) fn route(
+        &mut self,
+        dec: &mut Decoder,
+        prompt: &[u32],
+        spec: bool,
+        st: &mut Stats,
+    ) -> Result<bool> {
         if self.away.is_empty() {
             return Ok(false);
         }
@@ -105,6 +111,27 @@ impl Session {
             .or_else(|| seats.iter().min_by_key(|s| s.4))
             .unwrap()
             .0;
+        let to = if let (Some(h), Some(d)) = (&self.hint, &mut st.swarm) {
+            let now = Instant::now();
+            let candidates: Vec<_> = seats
+                .iter()
+                .map(|&(i, same, k, empty, _)| {
+                    let marks = self.away[i].as_ref().map_or(&self.marks, |a| &a.marks);
+                    swarm::Seat {
+                        index: i,
+                        value: marks.value(h, now),
+                        empty,
+                        continuation: k == 2,
+                        reuse: dec.seq_checkpoint_at(i, same as u32).unwrap_or_default() as usize,
+                    }
+                })
+                .collect();
+            d.original = to;
+            d.proposed = swarm::choose(&candidates, to);
+            if h.shadow { to } else { d.proposed }
+        } else {
+            to
+        };
         if to != live {
             // the sequence that is left goes on from its end when the decoder comes back to it
             let end = self.live_end();
@@ -157,13 +184,14 @@ impl Session {
         prompt: &[u32],
         spec: bool,
         most: &mut usize,
+        limit: impl Fn(usize, &session::Marks) -> usize,
     ) -> Option<(usize, usize)> {
         (self.away.iter().enumerate())
             .filter_map(|(i, a)| {
                 let a = a.as_ref()?;
                 let (same, _) = shared(prompt, &a.seq, a.fed, a.np, a.spec == spec);
                 *most = (*most).max(same);
-                let r = dec.seq_checkpoint_at(i, same as u32)? as usize;
+                let r = dec.seq_checkpoint_at(i, limit(same, &a.marks) as u32)? as usize;
                 (r > 0).then_some((r, i))
             })
             .max()

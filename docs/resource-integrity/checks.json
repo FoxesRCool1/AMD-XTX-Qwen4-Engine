@@ -1,0 +1,111 @@
+{
+  "schema": 1,
+  "base": "5c2dd25d450d08933e7708efe181544731d71928",
+  "effective_baseline": "57136b63311b98096f6af74227de48ef62bce096",
+  "code": "7b7c1112c46b3b3de15b61e7e25dec2b2daf4c82",
+  "model": {
+    "layout": "Qwen4-35B-A3B UD-IQ4_XS",
+    "sha256": {
+      "shard1": "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832",
+      "shard2": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+      "projector_bf16": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"
+    }
+  },
+  "release": "OPEN",
+  "tests": {
+    "T01": {
+      "R9700": "PASS on 0761dec",
+      "runs": 2,
+      "current": "BLOCKED"
+    },
+    "T02": {
+      "R9700": "INCOMPLETE",
+      "completed_switches": 4,
+      "required": 10,
+      "rerun": "live.py matrix"
+    },
+    "T03": {
+      "linux": "PASS",
+      "valid_alternative": true
+    },
+    "T04": {
+      "linux": "PASS",
+      "tests": "fast.py, harness retention"
+    },
+    "T05": {
+      "R9700": "OPEN rising RSS",
+      "XTX": "INCOMPLETE",
+      "rerun": "gpu.py calibrate --count 8, analyze.py calibrate, gpu.py long, analyze.py series"
+    },
+    "T06": {
+      "R9700": "PASS lazy on 39259ad. Loaded stop OPEN",
+      "lazy_count": 100,
+      "loaded_in_lazy_series": 0,
+      "XTX": "PASS interrupted preload only",
+      "rerun": "gpu.py starts and live.py cancel-load"
+    },
+    "T07": {
+      "R9700": "PASS on 5d40cf1",
+      "current": "BLOCKED",
+      "rerun": "live.py races"
+    },
+    "T08": {
+      "linux": "PASS",
+      "recovery": "child SIGKILL, ENOSPC, restart and replacement"
+    },
+    "T09": {
+      "linux": "PASS targeted",
+      "optional_blink_assets": "BLOCKED"
+    },
+    "T10": {
+      "windows": "BLOCKED",
+      "rerun": "py -3 -B tools/integrity/windows.py"
+    },
+    "T11": {
+      "linux": "PASS targeted host tests and paired XTX comparison",
+      "R9700": "PASS streaming on 5d40cf1",
+      "current_streaming": "BLOCKED"
+    }
+  },
+  "workspace_reported": {
+    "before": {
+      "passed": 274,
+      "failed": 0,
+      "ignored": 127
+    },
+    "after": {
+      "passed": 280,
+      "failed": 0,
+      "ignored": 129
+    },
+    "note": "Optional reference or asset checks that return early are not acceptance evidence."
+  },
+  "user_tests": {
+    "fast": 4,
+    "profile_each_build": 6,
+    "http_each_build": 33,
+    "http_ignored_each_build": 1,
+    "tune": 33,
+    "multiagent": 18,
+    "q91b": 4,
+    "harness_passed": 49,
+    "harness_skipped": 2,
+    "focused_native_blink": 5
+  },
+  "reference": {
+    "tokenizer_cases": 94,
+    "tokens": 30839,
+    "token_mismatches": 0,
+    "template_cases": 13,
+    "template_mismatches": 0,
+    "ple_match": true
+  },
+  "clock_service_restored": true,
+  "ci": {
+    "format": "PASS",
+    "clippy": "PASS",
+    "optional_features": "PASS",
+    "line_lint": "PASS",
+    "python_integrity": "PASS"
+  }
+}

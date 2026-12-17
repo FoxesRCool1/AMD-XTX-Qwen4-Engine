@@ -1,6 +1,7 @@
 //! What the decoder holds between requests: the live sequence, its checkpoints, parked sequences.
 
 use super::*;
+mod snapshot;
 
 /// What the decoder still holds from the last requests (TODO 7.0 / 7.6): give the same one to every
 /// [`generate_in`] call on a decoder and a request whose prompt starts like an earlier one only decodes
@@ -27,6 +28,10 @@ use super::*;
 /// decoder's and the parked one's (or a spare set once the parked one is back).
 #[derive(Default)]
 pub struct Session {
+    pub(super) private_side: bool,
+    pub(super) hint: Option<swarm::Hint>,
+    /// The next generation continues the last one ([`Session::continue_swarm`]).
+    pub(super) continued: bool,
     /// Every token of the last sequence with a known id.
     pub(super) seq: Vec<u32>,
     /// The decoder holds the state of `seq[..fed]`.
@@ -40,7 +45,7 @@ pub struct Session {
     pub(super) clock: u64,
     pub(super) marks: Marks,
     /// Incoming request metadata is independent of the seat chosen during routing.
-    pub(super) next_headers: Option<Vec<usize>>,
+    pub(super) next: header::Incoming,
     /// The suffix index of the last prompt (TODO DC11), for the next request to extend.
     pub(super) index: Option<suffix::SuffixIndex>,
     /// The other resident sequences of the decoder (TODO MA2, `route.rs`), by the decoder's index
@@ -48,18 +53,22 @@ pub struct Session {
     pub(super) away: Vec<Option<route::Away>>,
     /// When the live sequence last took a request (`clock`).
     pub(super) used: u64,
-    /// A resident sequence the next request must not take: a generation is running on it (TODO
-    /// MA3, [`Gen::start_beside`]).
+    /// The resident sequence occupied by [`Gen::start_beside`].
     pub(super) pinned: Option<usize>,
 }
 
 /// Checkpoint protection belongs to a conversation, including while it is parked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Marks {
+    pub(super) lease: Option<swarm::Lease>,
     /// Ends of the last two distinct prompts.
     pins: Vec<usize>,
     /// System and tool boundaries in that conversation.
     headers: Vec<usize>,
+    /// Actual batched prefill ranges. Gaps used step arithmetic, including
+    /// generated tokens that later became part of the prompt.
+    pub(super) chunks: Vec<std::ops::Range<usize>>,
+    pub(super) side: Vec<usize>,
 }
 
 impl Marks {
@@ -67,9 +76,12 @@ impl Marks {
         self.pins
             .iter()
             .chain(&self.headers)
-            .chain([&end])
-            .filter(|&&l| l <= end)
-            .map(|&l| l as u32)
+            .chain(&self.side)
+            .copied()
+            .chain(self.fork_pin())
+            .chain([end])
+            .filter(|&l| l <= end)
+            .map(|l| l as u32)
             .collect()
     }
 }
@@ -129,21 +141,10 @@ fn allow_host_refusal<T>(result: Result<T>) -> Result<Option<T>> {
 }
 
 impl Session {
-    /// Where the system part of the next prompt ends: `marks` = the positions of its message starts
-    /// that can be such a point, ascending — the server passes the prompt's second `<|im_start|>`
-    /// (the template's own system block with the tool list ends there) and the first one that opens
-    /// a turn other than `system`. A prompt chunk ends at each and its checkpoint is kept, so a new
-    /// conversation, a compacted or a rewritten history on the same system part resumes behind it
-    /// (TODO DC9, TT1). A mark closer than [`header::MIN`] tokens to the one before (or to the
-    /// prompt's start) is left out: the chunk that would end there costs more than the tokens.
-    pub fn set_headers(&mut self, marks: &[usize]) {
-        self.next_headers = Some(header::points(marks, header::min()));
-    }
-
-    /// The checkpoints eviction keeps for a prompt ending at `pin`, and the header positions (none
-    /// when checkpoints are off: `every` = 0).
-    pub(super) fn keep(&self, pin: usize, every: usize) -> (Vec<usize>, Vec<usize>) {
-        let hdrs = if every > 0 {
+    /// The checkpoints eviction keeps for a prompt ending at `pin`, and the chunk boundaries.
+    /// Strict cold requests cut at headers even with checkpointing disabled.
+    pub(super) fn keep(&self, pin: usize, cut_headers: bool) -> (Vec<usize>, Vec<usize>) {
+        let hdrs = if cut_headers || !self.marks.side.is_empty() {
             self.marks.headers.clone()
         } else {
             Vec::new()
@@ -151,18 +152,22 @@ impl Session {
         let mut k = vec![pin];
         k.extend(&hdrs);
         k.extend(&self.marks.pins);
+        k.extend(&self.marks.side);
+        k.extend(self.marks.fork_pin());
         (k, hdrs)
     }
 
     /// The old sequence has supplied its prefix. Keep only the history the new
     /// request actually shares. Explicit incoming boundaries supersede inherited ones.
-    pub(super) fn begin_prompt(&mut self, start: usize, headers: Option<Vec<usize>>) {
+    pub(super) fn begin_prompt(&mut self, start: usize, next: header::Incoming) {
         self.seq.clear();
         self.fed = 0;
         self.np = 0;
         self.marks.pins.retain(|&l| l <= start);
+        self.keep_side(start, next.side);
         self.marks.headers.retain(|&l| l <= start);
-        if let Some(h) = headers {
+        self.marks.chunks.retain(|c| c.end <= start);
+        if let Some(h) = next.headers {
             self.marks.headers = h;
         }
     }
@@ -179,8 +184,8 @@ impl Session {
 
     /// Forgets the live sequence and its checkpoint protection.
     pub fn clear(&mut self) {
-        self.next_headers = None;
-        self.begin_prompt(0, None);
+        self.next = header::Incoming::default();
+        self.begin_prompt(0, header::Incoming::default());
         self.marks = Marks::default();
     }
 
@@ -217,7 +222,14 @@ impl Session {
         resume_at: Option<usize>,
     ) -> Result<ParkOutcome> {
         let fed = self.fed as u32;
+        let (held, reserve_bytes) = dec.start_park_measurement();
         let mut attempt = ParkAttempt {
+            host_before_bytes: held,
+            host_after_bytes: held,
+            host_peak_bytes: held,
+            reserve_bytes,
+            slots_used: self.shelf.len(),
+            slot_limit: limit,
             tokens: self.fed,
             handed: dec.parks_handed(fed),
             before_bytes: self.parked_bytes(),
@@ -236,7 +248,40 @@ impl Session {
         if let Some(r) = resume_at {
             keep_live.push(r as u32);
         }
-        let plan = match self.plan_park(dec, limit, keep, stays, &keep_live, &mut attempt) {
+        let plan = self.plan_park(dec, limit, keep, stays, &keep_live, &mut attempt);
+        if let (Some(h), Some(d)) = (&self.hint, &mut st.swarm) {
+            let now = Instant::now();
+            let live = self.marks.value(h, now);
+            // The plan has unique victims. A retained handed source makes
+            // another handed park impossible even with an empty shelf.
+            d.victim_us = plan.as_ref().map_or(0, |p| {
+                p.gone
+                    .iter()
+                    .map(|&i| self.shelf[i].marks.value(h, now).loss())
+                    .sum()
+            });
+            d.skip = swarm::skip(live, d.victim_us).or_else(|| {
+                (d.retain
+                    && attempt.handed
+                    && self
+                        .shelf
+                        .iter()
+                        .any(|s| Some(s.used) == keep && s.p.handed()))
+                .then_some("retain_source")
+            });
+            // With one seat and two returning long histories, dropping the
+            // worker merely moves the miss. Keep the control for that case.
+            if self.away.is_empty() && d.skip == Some("cheaper_replay") {
+                d.fallback = Some("both_return");
+                d.skip = None;
+            }
+            if !h.shadow
+                && let Some(reason) = d.skip
+            {
+                return Ok(attempt.record(st, ParkOutcome::Skipped, reason));
+            }
+        }
+        let plan = match plan {
             Ok(p) => p,
             Err(reason) => return Ok(attempt.record(st, ParkOutcome::Refused, reason)),
         };
@@ -251,6 +296,7 @@ impl Session {
         let result = dec.park_with(fed, donor, returning, |dec| {
             take_checkpoint(dec, st, self.fed, mtp_tok, plan.replace)
         });
+        attempt.after_allocation(dec, &result);
         let Some(mut p) = allow_host_refusal(result)? else {
             let reason = if dec.cache_refusals() > refusals {
                 "host_cache_budget"

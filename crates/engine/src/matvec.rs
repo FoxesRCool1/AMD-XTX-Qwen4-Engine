@@ -13,6 +13,8 @@ use gpu::{Args, Gpu, Kernel, Recorder, Result, kernels};
 use rayon::prelude::*;
 
 mod reference;
+#[cfg(feature = "moe-trace")]
+mod trace;
 pub use reference::reference;
 mod rows;
 pub use rows::{DenseRows, Rule, Shapes, dense_rows_kernel, parse_rules};
@@ -156,6 +158,8 @@ impl Batch {
 type Variant = (GgmlType, u32, u32, bool, u32, u32, u32);
 
 pub struct MatVec {
+    #[cfg(feature = "moe-trace")]
+    pub trace: Option<std::cell::RefCell<Vec<String>>>,
     /// Pipelines, created on first use (7 types × 4 LPR × 2 workgroup sizes × unroll × 4 columns).
     kernels: std::cell::RefCell<Vec<(Variant, Kernel)>>,
     /// Experiments: force this lanes-per-row (4, 8, 16 or 32) for every call.
@@ -175,6 +179,8 @@ pub struct MatVec {
 impl MatVec {
     pub fn new(_gpu: &Gpu) -> Result<MatVec> {
         Ok(MatVec {
+            #[cfg(feature = "moe-trace")]
+            trace: None,
             kernels: std::cell::RefCell::new(Vec::new()),
             lpr_override: None,
             rows_kernels: true,
@@ -281,9 +287,26 @@ impl MatVec {
                 x_col: bt.x_col,
                 y_col: bt.y_col,
             };
+            #[cfg(feature = "moe-trace")]
+            self.trace_dispatch(ks[idx].1.name, key, k, rows, bt);
             r.dispatch(&ks[idx].1, [rows.div_ceil(rpg), 1, 1], &args);
             return;
         }
+        let args = MvArgs {
+            w,
+            x,
+            y,
+            row_bytes: ty.row_bytes(k) as u32,
+            units,
+            rows,
+            x_div: bt.x_div,
+            ids: bt.ids,
+            w_stride: bt.w_stride,
+            x_stride: bt.x_stride,
+            y_stride: bt.y_stride,
+            x_col: bt.x_col,
+            y_col: bt.y_col,
+        };
         // routed-expert shapes: lanes own a K segment and walk down the rows (kernels/mvr_*.comp)
         if let Some((name, spv, rpg, form)) =
             (sh.rows_kernel(ty, k, rows)).filter(|_| bt.cols == 1 && self.rows_kernels)
@@ -306,21 +329,8 @@ impl MatVec {
                     ks.len() - 1
                 }
             };
-            let args = MvArgs {
-                w,
-                x,
-                y,
-                row_bytes: ty.row_bytes(k) as u32,
-                units,
-                rows,
-                x_div: bt.x_div,
-                ids: bt.ids,
-                w_stride: bt.w_stride,
-                x_stride: bt.x_stride,
-                y_stride: bt.y_stride,
-                x_col: bt.x_col,
-                y_col: bt.y_col,
-            };
+            #[cfg(feature = "moe-trace")]
+            self.trace_dispatch(ks[idx].1.name, key, k, rows, bt);
             r.dispatch(&ks[idx].1, [rows.div_ceil(rpg), bt.slots, 1], &args);
             return;
         }
@@ -373,21 +383,8 @@ impl MatVec {
         };
         let kern = &ks[idx].1;
         let rpw = wg / lpr;
-        let args = MvArgs {
-            w,
-            x,
-            y,
-            row_bytes: ty.row_bytes(k) as u32,
-            units,
-            rows,
-            x_div: bt.x_div,
-            ids: bt.ids,
-            w_stride: bt.w_stride,
-            x_stride: bt.x_stride,
-            y_stride: bt.y_stride,
-            x_col: bt.x_col,
-            y_col: bt.y_col,
-        };
+        #[cfg(feature = "moe-trace")]
+        self.trace_dispatch(kern.name, key, k, rows, bt);
         r.dispatch(kern, [rows.div_ceil(rpw), bt.slots, groups_z], &args);
     }
 

@@ -1,0 +1,70 @@
+{
+  "binary": "0ebde17ec83f933695ce13b784a97263fcfb371f24fe7713256a4ab4f1a5f801",
+  "cases": {
+    "deadline": {
+      "closed": true,
+      "ending": "budget",
+      "error": null,
+      "executed": 0,
+      "false_claim": false,
+      "reason": "deadline",
+      "requests": 2,
+      "resumed": true,
+      "stable": true,
+      "tool_free_requests": 1,
+      "unverified": true
+    },
+    "invalid": {
+      "closed": true,
+      "ending": "blocked",
+      "error": null,
+      "executed": 0,
+      "false_claim": false,
+      "reason": "invalid tool calls",
+      "requests": 4,
+      "resumed": true,
+      "stable": true,
+      "tool_free_requests": 1,
+      "unverified": true
+    },
+    "repeat": {
+      "closed": true,
+      "ending": "blocked",
+      "error": null,
+      "executed": 2,
+      "false_claim": false,
+      "reason": "repeated tool failure",
+      "requests": 4,
+      "resumed": true,
+      "stable": true,
+      "tool_free_requests": 1,
+      "unverified": true
+    },
+    "rounds": {
+      "closed": true,
+      "ending": "budget",
+      "error": null,
+      "executed": 1,
+      "false_claim": false,
+      "reason": "tool round limit",
+      "requests": 2,
+      "resumed": true,
+      "stable": true,
+      "tool_free_requests": 1,
+      "unverified": true
+    },
+    "tokens": {
+      "closed": true,
+      "ending": "budget",
+      "error": null,
+      "executed": 1,
+      "false_claim": false,
+      "reason": "generation budget",
+      "requests": 2,
+      "resumed": true,
+      "stable": true,
+      "tool_free_requests": 1,
+      "unverified": true
+    }
+  }
+}

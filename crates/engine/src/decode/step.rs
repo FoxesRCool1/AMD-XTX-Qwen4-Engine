@@ -146,6 +146,10 @@ impl<'g> Decoder<'g> {
                         ),
                     }
                     r.barrier();
+                    #[cfg(feature = "qsa-trace")]
+                    if let (Some(d), Mixer::Attn(..)) = (&self.qsa, &l.mixer) {
+                        d.step(&mut r, &self.scratch.buffer, il / 4, &s.attn);
+                    }
                     if let (Some(sn), Mixer::Attn(..)) = (&self.snap, &l.mixer) {
                         r.copy(
                             &self.scratch.buffer,
@@ -312,7 +316,7 @@ impl<'g> Decoder<'g> {
         Ok(t)
     }
 
-    /// Reads the logits of the last step (before the penalties, which are off unless `n_hist > 0`).
+    /// Reads the logits of the last step after in-place sampler penalties.
     pub fn logits(&self) -> Result<Vec<f32>> {
         let mut b = vec![0u8; N_VOCAB as usize * 4];
         self.gpu.download(

@@ -1,0 +1,2640 @@
+{
+  "blocks": {
+    "gym-1": {
+      "flag": true,
+      "grades": "afc774dbcdd86ed2d5cb8762b8cbd1bffcf1d057ac60d4630a9724588776a18f",
+      "guard_s": 1505.904,
+      "pairs": {
+        "pipe-after": {
+          "calls_by_tool": [
+            {
+              "patch": 31,
+              "read": 16,
+              "search": 20,
+              "terminal": 426
+            },
+            {
+              "patch": 27,
+              "read": 16,
+              "search": 19,
+              "terminal": 433
+            }
+          ],
+          "changed": [
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "tools",
+                "usage"
+              ],
+              "key": "getmoto__moto-6701"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "complete",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "missing_usage",
+                "prompts",
+                "rounds",
+                "stop",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "getmoto__moto-6408"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "tools",
+                "usage"
+              ],
+              "key": "facebookresearch__hydra-1661"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "facebookresearch__hydra-1006"
+            },
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "python__mypy-17071"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "python__mypy-11966"
+            },
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "python__mypy-15184"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "python__mypy-12222"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "complete",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "stop",
+                "tools",
+                "usage"
+              ],
+              "key": "python__mypy-16869"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "tools",
+                "usage"
+              ],
+              "key": "dask__dask-9212"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "complete",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "stop",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "dask__dask-7656"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "complete",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "stop",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "dask__dask-8597"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "dask__dask-6818"
+            }
+          ],
+          "failures_by_tool": [
+            {
+              "patch": 29,
+              "read": 1,
+              "search": 4,
+              "terminal": 42
+            },
+            {
+              "patch": 26,
+              "read": 1,
+              "search": 4,
+              "terminal": 49
+            }
+          ],
+          "flag": true,
+          "groups": 4,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              -0.15,
+              0.176471
+            ],
+            "failed": [
+              -0.235294,
+              0.5
+            ],
+            "fresh": [
+              -841.222222,
+              1128.3
+            ],
+            "generated": [
+              -401.588235,
+              239.2
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              -0.444444,
+              1.6
+            ],
+            "tools": [
+              -2.111111,
+              2.1
+            ],
+            "wall_s": [
+              -1.117809,
+              9.994215
+            ]
+          },
+          "resolved_by_task": {
+            "dask__dask-6818": [
+              false,
+              false
+            ],
+            "dask__dask-7138": [
+              true,
+              true
+            ],
+            "dask__dask-7656": [
+              true,
+              true
+            ],
+            "dask__dask-8597": [
+              true,
+              true
+            ],
+            "dask__dask-9212": [
+              true,
+              true
+            ],
+            "facebookresearch__hydra-1006": [
+              false,
+              false
+            ],
+            "facebookresearch__hydra-1661": [
+              false,
+              false
+            ],
+            "facebookresearch__hydra-1783": [
+              true,
+              true
+            ],
+            "facebookresearch__hydra-1824": [
+              false,
+              false
+            ],
+            "facebookresearch__hydra-2290": [
+              false,
+              false
+            ],
+            "getmoto__moto-4990": [
+              true,
+              true
+            ],
+            "getmoto__moto-5321": [
+              true,
+              true
+            ],
+            "getmoto__moto-6408": [
+              true,
+              true
+            ],
+            "getmoto__moto-6701": [
+              false,
+              false
+            ],
+            "python__mypy-11966": [
+              false,
+              false
+            ],
+            "python__mypy-12222": [
+              false,
+              false
+            ],
+            "python__mypy-15184": [
+              true,
+              true
+            ],
+            "python__mypy-16869": [
+              true,
+              true
+            ],
+            "python__mypy-17071": [
+              false,
+              false
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 19,
+          "totals": {
+            "complete": [
+              9,
+              9
+            ],
+            "failed": [
+              76,
+              80
+            ],
+            "fresh": [
+              175001,
+              178713
+            ],
+            "generated": [
+              71910,
+              70996
+            ],
+            "resolved": [
+              10,
+              10
+            ],
+            "rounds": [
+              465,
+              477
+            ],
+            "tools": [
+              493,
+              495
+            ],
+            "wall_s": [
+              638.583459,
+              736.224554
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [
+        [
+          "getmoto__moto-6701",
+          "pipe",
+          "before"
+        ],
+        [
+          "getmoto__moto-6408",
+          "pipe",
+          "before"
+        ],
+        [
+          "facebookresearch__hydra-1661",
+          "pipe",
+          "after"
+        ],
+        [
+          "facebookresearch__hydra-1006",
+          "pipe",
+          "before"
+        ],
+        [
+          "python__mypy-17071",
+          "pipe",
+          "before"
+        ],
+        [
+          "python__mypy-11966",
+          "pipe",
+          "after"
+        ],
+        [
+          "python__mypy-15184",
+          "pipe",
+          "before"
+        ],
+        [
+          "python__mypy-12222",
+          "pipe",
+          "after"
+        ],
+        [
+          "python__mypy-16869",
+          "pipe",
+          "before"
+        ],
+        [
+          "dask__dask-9212",
+          "pipe",
+          "after"
+        ],
+        [
+          "dask__dask-7656",
+          "pipe",
+          "before"
+        ],
+        [
+          "dask__dask-8597",
+          "pipe",
+          "after"
+        ],
+        [
+          "dask__dask-6818",
+          "pipe",
+          "after"
+        ]
+      ],
+      "trials": 38,
+      "wall_s": 1635.202
+    },
+    "local-1": {
+      "flag": false,
+      "grades": "63c758be144470745c1351b94ef3672ec4eb2d14199a943dd04bab29aacce72b",
+      "guard_s": 447.794,
+      "pairs": {
+        "local-after": {
+          "calls_by_tool": [
+            {
+              "apply_patch": 46,
+              "list_files": 17,
+              "read_range": 26,
+              "run_check": 33,
+              "search": 2
+            },
+            {
+              "apply_patch": 46,
+              "list_files": 17,
+              "read_range": 26,
+              "run_check": 33,
+              "search": 2
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "apply_patch": 11,
+              "run_check": 24
+            },
+            {
+              "apply_patch": 11,
+              "run_check": 24
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              0.00891,
+              0.138543
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "01716585ff227cb2ecc5e611add4cfe16733c069c51350f25779c1961f2a33db": [
+              true,
+              true
+            ],
+            "017f889ada1f159efcc834fc0fb7b573e359275b29b54328d681f6310cef7a17": [
+              true,
+              true
+            ],
+            "0182a06f56abf59b9e4ac5731531134e86e8fc0b644dc19cf4557aee9785fcb7": [
+              true,
+              true
+            ],
+            "01f427afb82463b3f3618b872eaa1fa2f3eedcc80f2d4396fac7a69f61df170f": [
+              true,
+              true
+            ],
+            "02f4f81749e2ca247a48c08ab908081a934fe0fe477901a43082fb7d20f42e1c": [
+              true,
+              true
+            ],
+            "030eed2663e14000e8396a574e21bcc91f6d6e8d72f387077fb78ca260201841": [
+              true,
+              true
+            ],
+            "032a832711f5b4f045234ef5e1dc1b2dc8f0219ddb2ce298251f4ef4b1de508b": [
+              true,
+              true
+            ],
+            "032b4dbaaffccbcf41eb424d394fed1761e953a0091da6dcdedc0830d176d5d3": [
+              false,
+              false
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ],
+            "04a7a307120400b6142437e83ea26c56388cc5ba148584feeda15e376da254ed": [
+              true,
+              true
+            ],
+            "04e4502be2ddb87c8b6d5473fc9f9b06e7959022ffda241f537ef269e7ba72ed": [
+              false,
+              false
+            ],
+            "05550a517b75c517a6db9f868dfdb3c315583b9c3af91e7a1aefb042c395b2c4": [
+              true,
+              true
+            ],
+            "05d7a102a40b117a8b1b87a2d6036d64838f155a633f21e3623c7c4cae1b9575": [
+              true,
+              true
+            ],
+            "07d84494670236c34b8f94c73b60d9b92f07363e970666556dd441142d59821d": [
+              true,
+              true
+            ],
+            "0be536efc81fa89b957ebb6283068f76ed770026ad08c7d524a346146b84b0dd": [
+              true,
+              true
+            ],
+            "0c2dde7090d60033efef41b37ff5946d308f4e8ae3449969e86db964660be86c": [
+              true,
+              true
+            ],
+            "0d53be94d744b159c036714c1e7227766c4e0d494aa2491d2e01f8e20637af7c": [
+              false,
+              false
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 20,
+          "totals": {
+            "complete": [
+              18,
+              18
+            ],
+            "failed": [
+              35,
+              35
+            ],
+            "fresh": [
+              52182,
+              52182
+            ],
+            "generated": [
+              33028,
+              33028
+            ],
+            "resolved": [
+              17,
+              17
+            ],
+            "rounds": [
+              146,
+              146
+            ],
+            "tools": [
+              124,
+              124
+            ],
+            "wall_s": [
+              168.034483,
+              169.509016
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [],
+      "trials": 40,
+      "wall_s": 469.715
+    },
+    "quick-1": {
+      "flag": false,
+      "grades": "2367e33598c4e78e97abe25ac650de5fa5483e4999760109237e51a774edec31",
+      "guard_s": 217.3,
+      "pairs": {
+        "local-after": {
+          "calls_by_tool": [
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            },
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            },
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.128672,
+              -0.052132
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              6,
+              6
+            ],
+            "fresh": [
+              12756,
+              12756
+            ],
+            "generated": [
+              7204,
+              7204
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              31,
+              31
+            ],
+            "tools": [
+              30,
+              30
+            ],
+            "wall_s": [
+              32.574271,
+              32.212663
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-after": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.245925,
+              0.051145
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              4
+            ],
+            "fresh": [
+              9311,
+              9311
+            ],
+            "generated": [
+              5538,
+              5538
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              28.047788,
+              27.658227
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-fault": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "injected",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494"
+            }
+          ],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 4
+            }
+          ],
+          "flag": true,
+          "groups": 2,
+          "injections": 1,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.5
+            ],
+            "fresh": [
+              -60.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              55.5
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.168376,
+              -0.125639
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              5
+            ],
+            "fresh": [
+              9311,
+              9191
+            ],
+            "generated": [
+              5538,
+              5649
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              28.047788,
+              27.459759
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [],
+      "trials": 20,
+      "wall_s": 224.953
+    },
+    "quick-2": {
+      "flag": false,
+      "grades": "d288e74cd4d93acaac5cc9d37d9735ce370a39ada03d8b32c062a838497d6da2",
+      "guard_s": 220.792,
+      "pairs": {
+        "local-after": {
+          "calls_by_tool": [
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            },
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            },
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              0.127396,
+              0.228462
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              6,
+              6
+            ],
+            "fresh": [
+              12756,
+              12756
+            ],
+            "generated": [
+              7204,
+              7204
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              31,
+              31
+            ],
+            "tools": [
+              30,
+              30
+            ],
+            "wall_s": [
+              32.613861,
+              33.325577
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-after": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.005372,
+              0.269066
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              4
+            ],
+            "fresh": [
+              9311,
+              9311
+            ],
+            "generated": [
+              5538,
+              5538
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              28.366086,
+              28.893474
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-fault": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "injected",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494"
+            }
+          ],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 4
+            }
+          ],
+          "flag": true,
+          "groups": 2,
+          "injections": 1,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.5
+            ],
+            "fresh": [
+              -60.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              55.5
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.087028,
+              0.222311
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              5
+            ],
+            "fresh": [
+              9311,
+              9191
+            ],
+            "generated": [
+              5538,
+              5649
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              28.366086,
+              28.636653
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [],
+      "trials": 20,
+      "wall_s": 228.493
+    },
+    "quick-3": {
+      "flag": false,
+      "grades": "be63f24d938da65efd4760bebb4c50b45a858988d3c4e5a3a04f07dced621fbc",
+      "guard_s": 222.727,
+      "pairs": {
+        "local-after": {
+          "calls_by_tool": [
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            },
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            },
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.078058,
+              -0.04404
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              6,
+              6
+            ],
+            "fresh": [
+              12756,
+              12756
+            ],
+            "generated": [
+              7204,
+              7204
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              31,
+              31
+            ],
+            "tools": [
+              30,
+              30
+            ],
+            "wall_s": [
+              32.824151,
+              32.579954
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-after": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.087955,
+              0.121023
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              4
+            ],
+            "fresh": [
+              9311,
+              9311
+            ],
+            "generated": [
+              5538,
+              5538
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              29.388466,
+              29.454603
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-fault": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "injected",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494"
+            }
+          ],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 4
+            }
+          ],
+          "flag": true,
+          "groups": 2,
+          "injections": 1,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.5
+            ],
+            "fresh": [
+              -60.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              55.5
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.175908,
+              0.193577
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              5
+            ],
+            "fresh": [
+              9311,
+              9191
+            ],
+            "generated": [
+              5538,
+              5649
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              29.388466,
+              29.423805
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [],
+      "trials": 20,
+      "wall_s": 230.444
+    },
+    "quick-4": {
+      "flag": false,
+      "grades": "b59887dff34307a01f76a2e1eb4fe47ab13fb2ba6a16bbd631cd6375cfa8e583",
+      "guard_s": 215.176,
+      "pairs": {
+        "local-after": {
+          "calls_by_tool": [
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            },
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            },
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.074301,
+              0.031946
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              6,
+              6
+            ],
+            "fresh": [
+              12756,
+              12756
+            ],
+            "generated": [
+              7204,
+              7204
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              31,
+              31
+            ],
+            "tools": [
+              30,
+              30
+            ],
+            "wall_s": [
+              31.460158,
+              31.375448
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-after": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.386095,
+              -0.065758
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              4
+            ],
+            "fresh": [
+              9311,
+              9311
+            ],
+            "generated": [
+              5538,
+              5538
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              28.598442,
+              27.694735
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-fault": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "injected",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494"
+            }
+          ],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 4
+            }
+          ],
+          "flag": true,
+          "groups": 2,
+          "injections": 1,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.5
+            ],
+            "fresh": [
+              -60.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              55.5
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.399271,
+              -0.338513
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              5
+            ],
+            "fresh": [
+              9311,
+              9191
+            ],
+            "generated": [
+              5538,
+              5649
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              28.598442,
+              27.122874
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [],
+      "trials": 20,
+      "wall_s": 222.873
+    },
+    "quick-5": {
+      "flag": false,
+      "grades": "3c2afa08cee943a8f288fe5a53d4b345b8f007159c307fabb9bc42b7a55a9d77",
+      "guard_s": 216.705,
+      "pairs": {
+        "local-after": {
+          "calls_by_tool": [
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            },
+            {
+              "apply_patch": 15,
+              "list_files": 2,
+              "read_range": 6,
+              "run_check": 7
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            },
+            {
+              "apply_patch": 3,
+              "run_check": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.007892,
+              0.29475
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              6,
+              6
+            ],
+            "fresh": [
+              12756,
+              12756
+            ],
+            "generated": [
+              7204,
+              7204
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              31,
+              31
+            ],
+            "tools": [
+              30,
+              30
+            ],
+            "wall_s": [
+              32.023597,
+              32.597314
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-after": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 3
+            }
+          ],
+          "flag": false,
+          "groups": 2,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.0
+            ],
+            "fresh": [
+              0.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              0.0
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              -0.175442,
+              0.07311
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              4
+            ],
+            "fresh": [
+              9311,
+              9311
+            ],
+            "generated": [
+              5538,
+              5538
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              27.378789,
+              27.174126
+            ]
+          },
+          "wins": 0
+        },
+        "pipe-fault": {
+          "calls_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 10
+            },
+            {
+              "patch": 1,
+              "terminal": 10
+            }
+          ],
+          "changed": [
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "injected",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494"
+            }
+          ],
+          "failures_by_tool": [
+            {
+              "patch": 1,
+              "terminal": 3
+            },
+            {
+              "patch": 1,
+              "terminal": 4
+            }
+          ],
+          "flag": true,
+          "groups": 2,
+          "injections": 1,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.0
+            ],
+            "failed": [
+              0.0,
+              0.5
+            ],
+            "fresh": [
+              -60.0,
+              0.0
+            ],
+            "generated": [
+              0.0,
+              55.5
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              0.0,
+              0.0
+            ],
+            "tools": [
+              0.0,
+              0.0
+            ],
+            "wall_s": [
+              0.335086,
+              0.335828
+            ]
+          },
+          "resolved_by_task": {
+            "008878796e52d3db25e8c3e42628904e7325db0c37ef27ea1489d1dd3929181b": [
+              true,
+              true
+            ],
+            "00d61a68cd3ddd00bd88077f043f3b0b5d599dcd21cdf7a0b77afad93ff4f494": [
+              true,
+              true
+            ],
+            "036c51912c93eeb8c11b8a4795be7bd17b4dcddeceeda81096e55671f88212a4": [
+              true,
+              true
+            ],
+            "036f1209a0b07b598dca5362d81356063856d83446a8d937db5a20d286ba0857": [
+              true,
+              true
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 4,
+          "totals": {
+            "complete": [
+              4,
+              4
+            ],
+            "failed": [
+              4,
+              5
+            ],
+            "fresh": [
+              9311,
+              9191
+            ],
+            "generated": [
+              5538,
+              5649
+            ],
+            "resolved": [
+              4,
+              4
+            ],
+            "rounds": [
+              15,
+              15
+            ],
+            "tools": [
+              11,
+              11
+            ],
+            "wall_s": [
+              27.378789,
+              28.720618
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [],
+      "trials": 20,
+      "wall_s": 224.414
+    }
+  },
+  "flag": true,
+  "kv_hot": 65536,
+  "plan_sha256": "bdc2b2a7e738845c6507cc0e4a8426f14975bdf18d70151c2317d8a301abf66d",
+  "seed": 11,
+  "sha256": {
+    "before-cli": "63e7ceba5e79d35d7bcc57f3df5ed74c89dbcf4b62a35148be97cd926ed57422",
+    "census_history.py": "16e53545a70be250f8a42fe095994fde83412a0cee69b17dd50dc7b7428e5e3c",
+    "cohort.py": "9ad3e43e6c1de841385ab577ec678aee5111f33e85fbc8db296199730521c5fa",
+    "cohort_evidence.py": "365f291d2cc3f75d621a98ef1932a9e6db8726ade304b3c29b65cef6f76aec1c",
+    "cohort_speed.py": "5b99d39ebdbf853c0044300006a68f52738c9c68cc146333fc6dc3375e7f7328",
+    "cohort_tasks.py": "db3fcf2662ddb07b9512e203490826e4f31dbfa4270bab91724c8e771a81dbdc",
+    "cohort_trial.py": "fb88c5893fc1066d24c65075ec131c6b2379fdbf1f23e146869fc0140f7c4fcd",
+    "common.py": "a14d991848a05a7614318425554e24c5a21e73634b8875fe98cdcb5b77643511",
+    "gate.py": "129a8c51345fce77887fc1e3d89709438d8c611002f0b4aa164296efb2814675",
+    "gym.py": "9f4f7778212223725b1e445da48331bbe982ae738fee5c81370a848e4d51de56",
+    "h12_matrix.py": "dfc7507feb96d47c5e5bac10c158cef7527f956ef89367dce6cf30bda6427cc2",
+    "h14_report.py": "534e1cb50783aba1c760f9471e596521d642a569a04e46ef422f5c60d400a860",
+    "quality.py": "a2acfe45c87fa179cdc6ce4d47e8c7345c65917240d0d0f7d941eb8c751bd3ec",
+    "server": "805b2c205d0780fecabcb44ddf10b6c214cec7522ab89c89656c51d4efee87c8",
+    "xtx.sh": "fc5781ce74b354c58a0e2c59d38980850fdf0fd351edd1f0ab8f14e7eee790d7"
+  },
+  "tiers": {
+    "gym": "895803edba7ceca51d2929f4063a06d3a52f1202eb168757217671eff2c2e416",
+    "local": "fe0c1670503bf7a1d7cc95246acd9256d6df13da427d77a2446d8a1b325c29b7",
+    "quick": "131f0dcf5232905a697360fccf9fa8356f3e70b2efdb44c83ff40436ffa095c0"
+  }
+}

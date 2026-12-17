@@ -12,6 +12,7 @@ name = "amd-engine-server"
 path = "src/main.rs"
 
 [dependencies]
+artifact = { path = "../artifact" }
 engine = { path = "../engine" }
 gpu = { path = "../gpu" }
 model = { path = "../model" }
@@ -32,3 +33,12 @@ ureq = { version = "3", features = ["json"] }
 
 [lints]
 workspace = true
+
+[features]
+transfer-profile = ["gpu/transfer-profile"]
+decision = ["dep:decision"]
+blink = ["decision", "decision/blink"]
+
+[dependencies.decision]
+path = "../decision"
+optional = true

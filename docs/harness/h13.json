@@ -1,0 +1,3874 @@
+{
+  "arms": {
+    "h10/evict": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 6
+        },
+        "search": {
+          "ok": 1
+        }
+      },
+      "classified": 11,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 11,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 11
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 5
+      },
+      "runs": 1,
+      "tool_starts": 11,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h10/feature": {
+      "by_tool": {
+        "apply_patch": {
+          "denied": 2,
+          "ok": 3
+        },
+        "list_files": {
+          "ok": 3
+        },
+        "read_range": {
+          "ok": 6
+        }
+      },
+      "classified": 14,
+      "endings": {
+        "rejected:round_limit": 1
+      },
+      "executed": 14,
+      "failed": 2,
+      "failed_rounds": [
+        2,
+        2
+      ],
+      "failed_share": 0.142857,
+      "failed_share_bounds": [
+        0.142857,
+        0.142857
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "denied": 2,
+        "ok": 12
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 2,
+        "workflow_aborted": 1
+      },
+      "runs": 1,
+      "tool_starts": 14,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 1.0
+    },
+    "h10/feature-run": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 1
+        },
+        "read_range": {
+          "ok": 1
+        },
+        "run_check": {
+          "ok": 1
+        }
+      },
+      "classified": 5,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 5,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 5
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 5,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h10/feature-swarm": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 5
+        }
+      },
+      "classified": 9,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 9,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 9
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 5
+      },
+      "runs": 1,
+      "tool_starts": 9,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h10/feature-swarm2": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 5
+        }
+      },
+      "classified": 9,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 9,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 9
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 5
+      },
+      "runs": 1,
+      "tool_starts": 9,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h10/run": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 10
+        },
+        "list_files": {
+          "ok": 5
+        },
+        "read_range": {
+          "ok": 5
+        },
+        "run_check": {
+          "ok": 5
+        }
+      },
+      "classified": 25,
+      "endings": {
+        "answer": 5
+      },
+      "executed": 25,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 5,
+      "outcomes": {
+        "ok": 25
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 5,
+      "tool_starts": 25,
+      "turns": 5,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h10/swarm": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 10
+        },
+        "list_files": {
+          "ok": 10
+        },
+        "read_range": {
+          "ok": 30
+        },
+        "search": {
+          "ok": 10
+        }
+      },
+      "classified": 60,
+      "endings": {
+        "answer": 4,
+        "rejected:round_limit": 1
+      },
+      "executed": 60,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 5,
+      "outcomes": {
+        "ok": 60
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 23,
+        "workflow_aborted": 1
+      },
+      "runs": 5,
+      "tool_starts": 60,
+      "turns": 5,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.2
+    },
+    "h10/swarm2": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 10
+        },
+        "list_files": {
+          "ok": 10
+        },
+        "read_range": {
+          "ok": 30
+        },
+        "search": {
+          "ok": 10
+        }
+      },
+      "classified": 60,
+      "endings": {
+        "answer": 4,
+        "rejected:round_limit": 1
+      },
+      "executed": 60,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 5,
+      "outcomes": {
+        "ok": 60
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 23,
+        "workflow_aborted": 1
+      },
+      "runs": 5,
+      "tool_starts": 60,
+      "turns": 5,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.2
+    },
+    "h11/combined": {
+      "by_tool": {
+        "read_range": {
+          "ok": 2
+        }
+      },
+      "classified": 2,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 2,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 2
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 2,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/context": {
+      "by_tool": {
+        "read_range": {
+          "ok": 4
+        }
+      },
+      "classified": 4,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 4,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 2,
+      "outcomes": {
+        "ok": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 4,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/dev-fixed": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 1
+        },
+        "read": {
+          "ok": 1
+        },
+        "search": {
+          "ok": 2
+        },
+        "terminal": {
+          "nonzero_exit": 2,
+          "ok": 15
+        }
+      },
+      "classified": 21,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 21,
+      "failed": 3,
+      "failed_rounds": [
+        2,
+        3
+      ],
+      "failed_share": 0.142857,
+      "failed_share_bounds": [
+        0.142857,
+        0.142857
+      ],
+      "graded": 1,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 3,
+        "ok": 18
+      },
+      "resolved": 1,
+      "resolved_endings": {
+        "answer": 1
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/dev-shadow": {
+      "by_tool": {
+        "patch": {
+          "ok": 1
+        },
+        "read": {
+          "ok": 1
+        },
+        "search": {
+          "ok": 2
+        },
+        "terminal": {
+          "nonzero_exit": 1,
+          "ok": 4
+        }
+      },
+      "classified": 9,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 9,
+      "failed": 1,
+      "failed_rounds": [
+        1,
+        1
+      ],
+      "failed_share": 0.111111,
+      "failed_share_bounds": [
+        0.111111,
+        0.111111
+      ],
+      "graded": 1,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 1,
+        "ok": 8
+      },
+      "resolved": 1,
+      "resolved_endings": {
+        "answer": 1
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/disabled": {
+      "by_tool": {
+        "read_range": {
+          "ok": 4
+        }
+      },
+      "classified": 4,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 4,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 2,
+      "outcomes": {
+        "ok": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 4,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/overlap": {
+      "by_tool": {
+        "read_range": {
+          "ok": 4
+        }
+      },
+      "classified": 4,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 4,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 2,
+      "outcomes": {
+        "ok": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 4,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/prefill": {
+      "by_tool": {
+        "read_range": {
+          "ok": 4
+        }
+      },
+      "classified": 4,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 4,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 2,
+      "outcomes": {
+        "ok": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 4,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/ref": {
+      "by_tool": {
+        "read_range": {
+          "ok": 2
+        }
+      },
+      "classified": 2,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 2,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 2
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 2,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/replace": {
+      "by_tool": {
+        "read_range": {
+          "ok": 4
+        }
+      },
+      "classified": 4,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 4,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 2,
+      "outcomes": {
+        "ok": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 4,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h11/shadow": {
+      "by_tool": {
+        "read_range": {
+          "ok": 4
+        }
+      },
+      "classified": 4,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 4,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 2,
+      "outcomes": {
+        "ok": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 4,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/demo-http": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 1
+        },
+        "read_range": {
+          "ok": 2
+        },
+        "run_check": {
+          "ok": 1
+        }
+      },
+      "classified": 5,
+      "endings": {
+        "answer": 6
+      },
+      "executed": 5,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 5
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 5,
+      "turns": 6,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/demo-native": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 1
+        },
+        "read_range": {
+          "ok": 2
+        },
+        "run_check": {
+          "ok": 1
+        }
+      },
+      "classified": 5,
+      "endings": {
+        "answer": 6
+      },
+      "executed": 5,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 5
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 5,
+      "turns": 6,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/fixed/C": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 27,
+          "version_conflict": 18
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 15,
+          "reused": 3
+        },
+        "run_check": {
+          "nonzero_exit": 4,
+          "ok": 7
+        }
+      },
+      "classified": 75,
+      "endings": {
+        "answer": 7,
+        "repeated_failure": 1
+      },
+      "executed": 75,
+      "failed": 22,
+      "failed_rounds": [
+        21,
+        21
+      ],
+      "failed_share": 0.293333,
+      "failed_share_bounds": [
+        0.293333,
+        0.293333
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "nonzero_exit": 4,
+        "ok": 53,
+        "reused": 3,
+        "version_conflict": 18
+      },
+      "resolved": 8,
+      "resolved_endings": {
+        "answer": 7,
+        "repeated_failure": 1
+      },
+      "resolved_without_answer": 1,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 75,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.125
+    },
+    "h12/fixed/D": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 23,
+          "version_conflict": 15
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 13,
+          "reused": 2
+        },
+        "run_check": {
+          "nonzero_exit": 5,
+          "ok": 7
+        }
+      },
+      "classified": 67,
+      "endings": {
+        "answer": 7,
+        "response_length": 1
+      },
+      "executed": 67,
+      "failed": 20,
+      "failed_rounds": [
+        19,
+        19
+      ],
+      "failed_share": 0.298507,
+      "failed_share_bounds": [
+        0.298507,
+        0.298507
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "nonzero_exit": 5,
+        "ok": 47,
+        "reused": 2,
+        "version_conflict": 15
+      },
+      "resolved": 8,
+      "resolved_endings": {
+        "answer": 7,
+        "response_length": 1
+      },
+      "resolved_without_answer": 1,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 67,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.125
+    },
+    "h12/fixed/E": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 3,
+          "version_conflict": 4
+        },
+        "git_diff": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 11
+        },
+        "read_range": {
+          "ok": 14,
+          "reused": 1
+        },
+        "search": {
+          "ok": 4
+        }
+      },
+      "classified": 38,
+      "endings": {
+        "rejected:candidate_check_failed": 1,
+        "rejected:missing_argument": 1,
+        "rejected:repeated_failure": 1,
+        "rejected:response_length": 3,
+        "rejected:round_limit": 2
+      },
+      "executed": 38,
+      "failed": 4,
+      "failed_rounds": [
+        4,
+        4
+      ],
+      "failed_share": 0.105263,
+      "failed_share_bounds": [
+        0.105263,
+        0.105263
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "ok": 34,
+        "reused": 1,
+        "version_conflict": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 5,
+        "workflow_aborted": 7
+      },
+      "runs": 8,
+      "tool_starts": 38,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 8,
+      "without_answer_share": 1.0
+    },
+    "h12/fixed/F": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 25,
+          "version_conflict": 8
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 10,
+          "reused": 2
+        },
+        "run_check": {
+          "nonzero_exit": 5,
+          "ok": 8
+        }
+      },
+      "classified": 60,
+      "endings": {
+        "answer": 8
+      },
+      "executed": 60,
+      "failed": 13,
+      "failed_rounds": [
+        13,
+        13
+      ],
+      "failed_share": 0.216667,
+      "failed_share_bounds": [
+        0.216667,
+        0.216667
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "nonzero_exit": 5,
+        "ok": 47,
+        "reused": 2,
+        "version_conflict": 8
+      },
+      "resolved": 8,
+      "resolved_endings": {
+        "answer": 8
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 60,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/A": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 8
+      },
+      "executed": 28,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 8,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 8,
+      "resolved_endings": {
+        "answer": 8
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 0,
+      "turns": 8,
+      "unobserved": 28,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/B": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 8
+      },
+      "executed": 29,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 8,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 6,
+      "resolved_endings": {
+        "answer": 6
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 0,
+      "turns": 8,
+      "unobserved": 29,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/C": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 27,
+          "ok": 8,
+          "version_conflict": 35
+        },
+        "git_diff": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 8
+        },
+        "read_range": {
+          "ok": 16,
+          "reused": 9
+        },
+        "run_check": {
+          "nonzero_exit": 4,
+          "reused": 1
+        }
+      },
+      "classified": 100,
+      "endings": {
+        "invalid_arguments": 1,
+        "repeated_failure": 5,
+        "response_length": 2
+      },
+      "executed": 100,
+      "failed": 66,
+      "failed_rounds": [
+        66,
+        66
+      ],
+      "failed_share": 0.66,
+      "failed_share_bounds": [
+        0.66,
+        0.66
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "no_unique_match": 27,
+        "nonzero_exit": 4,
+        "ok": 34,
+        "reused": 10,
+        "version_conflict": 35
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 100,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 8,
+      "without_answer_share": 1.0
+    },
+    "h12/original/C-pipe": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 8
+      },
+      "executed": 20,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 8,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 8,
+      "resolved_endings": {
+        "answer": 8
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 0,
+      "turns": 8,
+      "unobserved": 20,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/D": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 29,
+          "ok": 8,
+          "version_conflict": 40
+        },
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 8
+        },
+        "read_range": {
+          "ok": 18,
+          "reused": 10
+        },
+        "run_check": {
+          "nonzero_exit": 4,
+          "reused": 6
+        },
+        "search": {
+          "ok": 3
+        }
+      },
+      "classified": 111,
+      "endings": {
+        "answer": 1,
+        "invalid_arguments": 1,
+        "repeated_failure": 5,
+        "response_length": 1
+      },
+      "executed": 111,
+      "failed": 73,
+      "failed_rounds": [
+        73,
+        73
+      ],
+      "failed_share": 0.657658,
+      "failed_share_bounds": [
+        0.657658,
+        0.657658
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "no_unique_match": 29,
+        "nonzero_exit": 4,
+        "ok": 38,
+        "reused": 16,
+        "version_conflict": 40
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 111,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 7,
+      "without_answer_share": 0.875
+    },
+    "h12/original/E": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 5,
+          "version_conflict": 5
+        },
+        "git_diff": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 11
+        },
+        "read_range": {
+          "ok": 13,
+          "reused": 3
+        },
+        "search": {
+          "ok": 2
+        }
+      },
+      "classified": 38,
+      "endings": {
+        "rejected:invalid_arguments": 2,
+        "rejected:repeated_failure": 1,
+        "rejected:response_length": 4,
+        "rejected:round_limit": 1
+      },
+      "executed": 38,
+      "failed": 10,
+      "failed_rounds": [
+        10,
+        10
+      ],
+      "failed_share": 0.263158,
+      "failed_share_bounds": [
+        0.263158,
+        0.263158
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "no_unique_match": 5,
+        "ok": 28,
+        "reused": 3,
+        "version_conflict": 5
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 4,
+        "workflow_aborted": 8
+      },
+      "runs": 8,
+      "tool_starts": 38,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 8,
+      "without_answer_share": 1.0
+    },
+    "h12/original/F": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 34,
+          "ok": 10,
+          "version_conflict": 36
+        },
+        "git_diff": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 8
+        },
+        "read_range": {
+          "ok": 18,
+          "reused": 9
+        },
+        "run_check": {
+          "nonzero_exit": 4,
+          "ok": 1,
+          "reused": 4
+        }
+      },
+      "classified": 113,
+      "endings": {
+        "answer": 1,
+        "repeated_failure": 5,
+        "response_length": 2
+      },
+      "executed": 113,
+      "failed": 74,
+      "failed_rounds": [
+        74,
+        74
+      ],
+      "failed_share": 0.654867,
+      "failed_share_bounds": [
+        0.654867,
+        0.654867
+      ],
+      "graded": 8,
+      "histories": 8,
+      "outcomes": {
+        "no_unique_match": 34,
+        "nonzero_exit": 4,
+        "ok": 39,
+        "reused": 13,
+        "version_conflict": 36
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 8,
+      "tool_starts": 113,
+      "turns": 8,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 7,
+      "without_answer_share": 0.875
+    },
+    "h12/stopped-before-request": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {},
+      "executed": 0,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": null,
+      "failed_share_bounds": null,
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {},
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 0,
+      "tool_starts": 0,
+      "turns": 0,
+      "unobserved": 0,
+      "unstarted": 1,
+      "without_answer": 0,
+      "without_answer_share": null
+    },
+    "pilot/high": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 45,
+          "ok": 2
+        },
+        "read": {
+          "nonzero_exit": 14,
+          "ok": 38
+        },
+        "search": {
+          "nonzero_exit": 18,
+          "ok": 40
+        },
+        "terminal": {
+          "nonzero_exit": 43,
+          "ok": 551,
+          "timeout": 8
+        }
+      },
+      "classified": 759,
+      "endings": {
+        "answer": 23,
+        "round_limit": 2,
+        "truncated_at_token_limit": 13
+      },
+      "executed": 759,
+      "failed": 128,
+      "failed_rounds": [
+        100,
+        128
+      ],
+      "failed_share": 0.168643,
+      "failed_share_bounds": [
+        0.168643,
+        0.168643
+      ],
+      "graded": 38,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 120,
+        "ok": 631,
+        "timeout": 8
+      },
+      "resolved": 23,
+      "resolved_endings": {
+        "answer": 19,
+        "round_limit": 1,
+        "truncated_at_token_limit": 3
+      },
+      "resolved_without_answer": 4,
+      "role_endings": {},
+      "runs": 38,
+      "tool_starts": 0,
+      "turns": 38,
+      "unobserved": 0,
+      "unstarted": 2,
+      "without_answer": 15,
+      "without_answer_share": 0.394737
+    },
+    "pilot/low": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 75,
+          "ok": 4
+        },
+        "read": {
+          "nonzero_exit": 11,
+          "ok": 40
+        },
+        "search": {
+          "nonzero_exit": 19,
+          "ok": 35
+        },
+        "terminal": {
+          "nonzero_exit": 82,
+          "ok": 553,
+          "timeout": 7
+        }
+      },
+      "classified": 826,
+      "endings": {
+        "answer": 19,
+        "invalid_call": 1,
+        "round_limit": 10,
+        "timeout": 2,
+        "truncated_at_token_limit": 6
+      },
+      "executed": 826,
+      "failed": 194,
+      "failed_rounds": [
+        164,
+        194
+      ],
+      "failed_share": 0.234867,
+      "failed_share_bounds": [
+        0.234867,
+        0.234867
+      ],
+      "graded": 38,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 187,
+        "ok": 632,
+        "timeout": 7
+      },
+      "resolved": 19,
+      "resolved_endings": {
+        "answer": 16,
+        "round_limit": 1,
+        "timeout": 1,
+        "truncated_at_token_limit": 1
+      },
+      "resolved_without_answer": 3,
+      "role_endings": {},
+      "runs": 38,
+      "tool_starts": 0,
+      "turns": 38,
+      "unobserved": 0,
+      "unstarted": 2,
+      "without_answer": 19,
+      "without_answer_share": 0.5
+    },
+    "pilot/off": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 11,
+          "ok": 4
+        },
+        "read": {
+          "nonzero_exit": 38,
+          "ok": 111
+        },
+        "search": {
+          "nonzero_exit": 46,
+          "ok": 107
+        },
+        "terminal": {
+          "nonzero_exit": 78,
+          "ok": 835
+        }
+      },
+      "classified": 1230,
+      "endings": {
+        "answer": 9,
+        "round_limit": 29
+      },
+      "executed": 1230,
+      "failed": 173,
+      "failed_rounds": [
+        147,
+        173
+      ],
+      "failed_share": 0.14065,
+      "failed_share_bounds": [
+        0.14065,
+        0.14065
+      ],
+      "graded": 37,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 173,
+        "ok": 1057
+      },
+      "resolved": 12,
+      "resolved_endings": {
+        "answer": 6,
+        "round_limit": 6
+      },
+      "resolved_without_answer": 6,
+      "role_endings": {},
+      "runs": 38,
+      "tool_starts": 0,
+      "turns": 38,
+      "unobserved": 0,
+      "unstarted": 2,
+      "without_answer": 29,
+      "without_answer_share": 0.763158
+    },
+    "prio2/http": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 2
+        },
+        "read": {
+          "ok": 2
+        },
+        "search": {
+          "ok": 4
+        },
+        "terminal": {
+          "nonzero_exit": 3,
+          "ok": 17
+        }
+      },
+      "classified": 28,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 28,
+      "failed": 5,
+      "failed_rounds": [
+        5,
+        5
+      ],
+      "failed_share": 0.178571,
+      "failed_share_bounds": [
+        0.178571,
+        0.178571
+      ],
+      "graded": 2,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 5,
+        "ok": 23
+      },
+      "resolved": 2,
+      "resolved_endings": {
+        "answer": 2
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 0,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "prio2/native": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 2
+        },
+        "read": {
+          "ok": 2
+        },
+        "search": {
+          "ok": 4
+        },
+        "terminal": {
+          "nonzero_exit": 4,
+          "ok": 12
+        }
+      },
+      "classified": 24,
+      "endings": {
+        "answer": 2
+      },
+      "executed": 24,
+      "failed": 6,
+      "failed_rounds": [
+        4,
+        6
+      ],
+      "failed_share": 0.25,
+      "failed_share_bounds": [
+        0.25,
+        0.25
+      ],
+      "graded": 2,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 6,
+        "ok": 18
+      },
+      "resolved": 2,
+      "resolved_endings": {
+        "answer": 2
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 0,
+      "turns": 2,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "public/python": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 10,
+          "ok": 1
+        },
+        "read": {
+          "ok": 2
+        },
+        "terminal": {
+          "nonzero_exit": 14,
+          "ok": 24
+        }
+      },
+      "classified": 51,
+      "endings": {
+        "answer": 18,
+        "truncated_at_token_limit": 2
+      },
+      "executed": 51,
+      "failed": 24,
+      "failed_rounds": [
+        24,
+        24
+      ],
+      "failed_share": 0.470588,
+      "failed_share_bounds": [
+        0.470588,
+        0.470588
+      ],
+      "graded": 20,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 24,
+        "ok": 27
+      },
+      "resolved": 17,
+      "resolved_endings": {
+        "answer": 16,
+        "truncated_at_token_limit": 1
+      },
+      "resolved_without_answer": 1,
+      "role_endings": {},
+      "runs": 20,
+      "tool_starts": 0,
+      "turns": 20,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 2,
+      "without_answer_share": 0.1
+    },
+    "public/rust": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 2
+        },
+        "read": {
+          "ok": 3
+        },
+        "terminal": {
+          "nonzero_exit": 12,
+          "ok": 30
+        }
+      },
+      "classified": 47,
+      "endings": {
+        "answer": 20
+      },
+      "executed": 47,
+      "failed": 14,
+      "failed_rounds": [
+        14,
+        14
+      ],
+      "failed_share": 0.297872,
+      "failed_share_bounds": [
+        0.297872,
+        0.297872
+      ],
+      "graded": 20,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 14,
+        "ok": 33
+      },
+      "resolved": 19,
+      "resolved_endings": {
+        "answer": 19
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 20,
+      "tool_starts": 0,
+      "turns": 20,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/dev": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 1
+        },
+        "read": {
+          "ok": 1
+        },
+        "search": {
+          "nonzero_exit": 1
+        },
+        "terminal": {
+          "nonzero_exit": 1,
+          "ok": 6
+        }
+      },
+      "classified": 10,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 10,
+      "failed": 3,
+      "failed_rounds": [
+        3,
+        3
+      ],
+      "failed_share": 0.3,
+      "failed_share_bounds": [
+        0.3,
+        0.3
+      ],
+      "graded": 1,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 3,
+        "ok": 7
+      },
+      "resolved": 1,
+      "resolved_endings": {
+        "answer": 1
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/dev-c": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 1
+        },
+        "read": {
+          "nonzero_exit": 1
+        },
+        "search": {
+          "nonzero_exit": 1
+        },
+        "terminal": {
+          "nonzero_exit": 2,
+          "ok": 8,
+          "timeout": 2
+        }
+      },
+      "classified": 15,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 15,
+      "failed": 7,
+      "failed_rounds": [
+        6,
+        7
+      ],
+      "failed_share": 0.466667,
+      "failed_share_bounds": [
+        0.466667,
+        0.466667
+      ],
+      "graded": 1,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 5,
+        "ok": 8,
+        "timeout": 2
+      },
+      "resolved": 1,
+      "resolved_endings": {
+        "answer": 1
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/dev-d": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 2
+        },
+        "read": {
+          "nonzero_exit": 1
+        },
+        "search": {
+          "nonzero_exit": 1
+        },
+        "terminal": {
+          "ok": 15,
+          "timeout": 1
+        }
+      },
+      "classified": 20,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 20,
+      "failed": 5,
+      "failed_rounds": [
+        4,
+        5
+      ],
+      "failed_share": 0.25,
+      "failed_share_bounds": [
+        0.25,
+        0.25
+      ],
+      "graded": 1,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 4,
+        "ok": 15,
+        "timeout": 1
+      },
+      "resolved": 1,
+      "resolved_endings": {
+        "answer": 1
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/dev-fixed": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 3
+        },
+        "read": {
+          "ok": 1
+        },
+        "search": {
+          "nonzero_exit": 1
+        },
+        "terminal": {
+          "nonzero_exit": 3,
+          "ok": 17
+        }
+      },
+      "classified": 25,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 25,
+      "failed": 7,
+      "failed_rounds": [
+        5,
+        7
+      ],
+      "failed_share": 0.28,
+      "failed_share_bounds": [
+        0.28,
+        0.28
+      ],
+      "graded": 1,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 7,
+        "ok": 18
+      },
+      "resolved": 1,
+      "resolved_endings": {
+        "answer": 1
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/dev-shadow": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 1
+        },
+        "read": {
+          "ok": 1
+        },
+        "search": {
+          "nonzero_exit": 1
+        },
+        "terminal": {
+          "ok": 8
+        }
+      },
+      "classified": 11,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 11,
+      "failed": 2,
+      "failed_rounds": [
+        2,
+        2
+      ],
+      "failed_share": 0.181818,
+      "failed_share_bounds": [
+        0.181818,
+        0.181818
+      ],
+      "graded": 1,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 2,
+        "ok": 9
+      },
+      "resolved": 1,
+      "resolved_endings": {
+        "answer": 1
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/http-demo": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 4
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 8
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "ok": 3
+        },
+        "search": {
+          "ok": 4
+        }
+      },
+      "classified": 25,
+      "endings": {
+        "answer": 18,
+        "repeated_failure": 1
+      },
+      "executed": 25,
+      "failed": 2,
+      "failed_rounds": [
+        2,
+        2
+      ],
+      "failed_share": 0.08,
+      "failed_share_bounds": [
+        0.08,
+        0.08
+      ],
+      "graded": 0,
+      "histories": 4,
+      "outcomes": {
+        "nonzero_exit": 2,
+        "ok": 23
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 25,
+      "turns": 19,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.052632
+    },
+    "ref/http-long": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 16
+      },
+      "executed": 0,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": null,
+      "failed_share_bounds": null,
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {},
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 16,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/native-demo": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 3
+        },
+        "list_files": {
+          "ok": 3
+        },
+        "read_range": {
+          "ok": 6
+        },
+        "run_check": {
+          "ok": 3
+        },
+        "search": {
+          "ok": 3
+        }
+      },
+      "classified": 18,
+      "endings": {
+        "answer": 18
+      },
+      "executed": 18,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 3,
+      "outcomes": {
+        "ok": 18
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 3,
+      "tool_starts": 18,
+      "turns": 18,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/native-long": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 16
+      },
+      "executed": 0,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": null,
+      "failed_share_bounds": null,
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {},
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 0,
+      "turns": 16,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/roles-run": {
+      "by_tool": {
+        "apply_patch": {
+          "invalid_arguments": 1,
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 1
+        },
+        "read_range": {
+          "ok": 1
+        },
+        "run_check": {
+          "ok": 1
+        }
+      },
+      "classified": 6,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 6,
+      "failed": 1,
+      "failed_rounds": [
+        1,
+        1
+      ],
+      "failed_share": 0.166667,
+      "failed_share_bounds": [
+        0.166667,
+        0.166667
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "invalid_arguments": 1,
+        "ok": 5
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 6,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/shadow": {
+      "by_tool": {
+        "read_range": {
+          "ok": 2
+        }
+      },
+      "classified": 2,
+      "endings": {
+        "answer": 1
+      },
+      "executed": 2,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 1,
+      "outcomes": {
+        "ok": 2
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 1,
+      "tool_starts": 2,
+      "turns": 1,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "ref/swarm": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 10
+        },
+        "git_diff": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 7
+        },
+        "read_range": {
+          "ok": 23
+        },
+        "search": {
+          "ok": 5
+        }
+      },
+      "classified": 47,
+      "endings": {
+        "answer": 3,
+        "rejected:modified_tests": 1
+      },
+      "executed": 47,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 4,
+      "outcomes": {
+        "ok": 47
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 18
+      },
+      "runs": 4,
+      "tool_starts": 47,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.25
+    },
+    "ref/swarm2": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 10
+        },
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 6
+        },
+        "read_range": {
+          "ok": 23
+        },
+        "search": {
+          "ok": 6
+        }
+      },
+      "classified": 46,
+      "endings": {
+        "answer": 2,
+        "rejected:modified_tests": 1,
+        "rejected:round_limit": 1
+      },
+      "executed": 46,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 0,
+      "histories": 4,
+      "outcomes": {
+        "ok": 46
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 17,
+        "workflow_aborted": 1
+      },
+      "runs": 4,
+      "tool_starts": 46,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 2,
+      "without_answer_share": 0.5
+    },
+    "ref/vision": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 22
+      },
+      "executed": 0,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": null,
+      "failed_share_bounds": null,
+      "graded": 0,
+      "histories": 2,
+      "outcomes": {},
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 2,
+      "tool_starts": 0,
+      "turns": 22,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "seed47/high": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 2,
+          "ok": 2
+        },
+        "read": {
+          "ok": 4
+        },
+        "search": {
+          "nonzero_exit": 1,
+          "ok": 3
+        },
+        "terminal": {
+          "nonzero_exit": 6,
+          "ok": 67,
+          "timeout": 1
+        }
+      },
+      "classified": 86,
+      "endings": {
+        "answer": 3,
+        "round_limit": 1
+      },
+      "executed": 86,
+      "failed": 10,
+      "failed_rounds": [
+        10,
+        10
+      ],
+      "failed_share": 0.116279,
+      "failed_share_bounds": [
+        0.116279,
+        0.116279
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 9,
+        "ok": 76,
+        "timeout": 1
+      },
+      "resolved": 3,
+      "resolved_endings": {
+        "answer": 2,
+        "round_limit": 1
+      },
+      "resolved_without_answer": 1,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.25
+    },
+    "seed47/low": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 2,
+          "ok": 1
+        },
+        "read": {
+          "ok": 4
+        },
+        "search": {
+          "ok": 7
+        },
+        "terminal": {
+          "nonzero_exit": 8,
+          "ok": 55
+        }
+      },
+      "classified": 77,
+      "endings": {
+        "answer": 2,
+        "round_limit": 1,
+        "truncated_at_token_limit": 1
+      },
+      "executed": 77,
+      "failed": 10,
+      "failed_rounds": [
+        7,
+        10
+      ],
+      "failed_share": 0.12987,
+      "failed_share_bounds": [
+        0.12987,
+        0.12987
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 10,
+        "ok": 67
+      },
+      "resolved": 2,
+      "resolved_endings": {
+        "answer": 2
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 2,
+      "without_answer_share": 0.5
+    },
+    "seed47/off": {
+      "by_tool": {
+        "patch": {
+          "nonzero_exit": 4
+        },
+        "read": {
+          "nonzero_exit": 1,
+          "ok": 29
+        },
+        "search": {
+          "nonzero_exit": 2,
+          "ok": 10
+        },
+        "terminal": {
+          "nonzero_exit": 10,
+          "ok": 62
+        }
+      },
+      "classified": 118,
+      "endings": {
+        "answer": 1,
+        "round_limit": 3
+      },
+      "executed": 118,
+      "failed": 17,
+      "failed_rounds": [
+        15,
+        17
+      ],
+      "failed_share": 0.144068,
+      "failed_share_bounds": [
+        0.144068,
+        0.144068
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {
+        "nonzero_exit": 17,
+        "ok": 101
+      },
+      "resolved": 2,
+      "resolved_endings": {
+        "answer": 1,
+        "round_limit": 1
+      },
+      "resolved_without_answer": 1,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 3,
+      "without_answer_share": 0.75
+    }
+  },
+  "h12_by_budget": {
+    "h12/fixed/time/C": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 14,
+          "version_conflict": 6
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 6,
+          "reused": 1
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "ok": 4
+        }
+      },
+      "classified": 34,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 34,
+      "failed": 8,
+      "failed_rounds": [
+        7,
+        7
+      ],
+      "failed_share": 0.235294,
+      "failed_share_bounds": [
+        0.235294,
+        0.235294
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "nonzero_exit": 2,
+        "ok": 26,
+        "reused": 1,
+        "version_conflict": 6
+      },
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 34,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/fixed/time/D": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 12,
+          "version_conflict": 6
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 6,
+          "reused": 1
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "ok": 4
+        }
+      },
+      "classified": 32,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 32,
+      "failed": 8,
+      "failed_rounds": [
+        7,
+        7
+      ],
+      "failed_share": 0.25,
+      "failed_share_bounds": [
+        0.25,
+        0.25
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "nonzero_exit": 2,
+        "ok": 24,
+        "reused": 1,
+        "version_conflict": 6
+      },
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 32,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/fixed/time/E": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 3,
+          "version_conflict": 4
+        },
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 7
+        },
+        "read_range": {
+          "ok": 10,
+          "reused": 1
+        },
+        "search": {
+          "ok": 2
+        }
+      },
+      "classified": 27,
+      "endings": {
+        "rejected:candidate_check_failed": 1,
+        "rejected:missing_argument": 1,
+        "rejected:repeated_failure": 1,
+        "rejected:round_limit": 1
+      },
+      "executed": 27,
+      "failed": 4,
+      "failed_rounds": [
+        4,
+        4
+      ],
+      "failed_share": 0.148148,
+      "failed_share_bounds": [
+        0.148148,
+        0.148148
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "ok": 23,
+        "reused": 1,
+        "version_conflict": 4
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 5,
+        "workflow_aborted": 3
+      },
+      "runs": 4,
+      "tool_starts": 27,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    },
+    "h12/fixed/time/F": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 11,
+          "version_conflict": 4
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 5,
+          "reused": 1
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "ok": 4
+        }
+      },
+      "classified": 28,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 28,
+      "failed": 6,
+      "failed_rounds": [
+        6,
+        6
+      ],
+      "failed_share": 0.214286,
+      "failed_share_bounds": [
+        0.214286,
+        0.214286
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "nonzero_exit": 2,
+        "ok": 22,
+        "reused": 1,
+        "version_conflict": 4
+      },
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 28,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/fixed/tokens/C": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 13,
+          "version_conflict": 12
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 9,
+          "reused": 2
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "ok": 3
+        }
+      },
+      "classified": 41,
+      "endings": {
+        "answer": 3,
+        "repeated_failure": 1
+      },
+      "executed": 41,
+      "failed": 14,
+      "failed_rounds": [
+        14,
+        14
+      ],
+      "failed_share": 0.341463,
+      "failed_share_bounds": [
+        0.341463,
+        0.341463
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "nonzero_exit": 2,
+        "ok": 27,
+        "reused": 2,
+        "version_conflict": 12
+      },
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 3,
+        "repeated_failure": 1
+      },
+      "resolved_without_answer": 1,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 41,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.25
+    },
+    "h12/fixed/tokens/D": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 11,
+          "version_conflict": 9
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 7,
+          "reused": 1
+        },
+        "run_check": {
+          "nonzero_exit": 3,
+          "ok": 3
+        }
+      },
+      "classified": 35,
+      "endings": {
+        "answer": 3,
+        "response_length": 1
+      },
+      "executed": 35,
+      "failed": 12,
+      "failed_rounds": [
+        12,
+        12
+      ],
+      "failed_share": 0.342857,
+      "failed_share_bounds": [
+        0.342857,
+        0.342857
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "nonzero_exit": 3,
+        "ok": 23,
+        "reused": 1,
+        "version_conflict": 9
+      },
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 3,
+        "response_length": 1
+      },
+      "resolved_without_answer": 1,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 35,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 1,
+      "without_answer_share": 0.25
+    },
+    "h12/fixed/tokens/E": {
+      "by_tool": {
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 4
+        },
+        "search": {
+          "ok": 2
+        }
+      },
+      "classified": 11,
+      "endings": {
+        "rejected:response_length": 3,
+        "rejected:round_limit": 1
+      },
+      "executed": 11,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "ok": 11
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "workflow_aborted": 4
+      },
+      "runs": 4,
+      "tool_starts": 11,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    },
+    "h12/fixed/tokens/F": {
+      "by_tool": {
+        "apply_patch": {
+          "ok": 14,
+          "version_conflict": 4
+        },
+        "list_files": {
+          "ok": 2
+        },
+        "read_range": {
+          "ok": 5,
+          "reused": 1
+        },
+        "run_check": {
+          "nonzero_exit": 3,
+          "ok": 4
+        }
+      },
+      "classified": 32,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 32,
+      "failed": 7,
+      "failed_rounds": [
+        7,
+        7
+      ],
+      "failed_share": 0.21875,
+      "failed_share_bounds": [
+        0.21875,
+        0.21875
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "nonzero_exit": 3,
+        "ok": 25,
+        "reused": 1,
+        "version_conflict": 4
+      },
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 32,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/time/A": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 14,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 14,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/time/B": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 16,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 3,
+      "resolved_endings": {
+        "answer": 3
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 16,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/time/C": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 13,
+          "ok": 4,
+          "version_conflict": 16
+        },
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 8,
+          "reused": 4
+        },
+        "run_check": {
+          "nonzero_exit": 2
+        }
+      },
+      "classified": 48,
+      "endings": {
+        "invalid_arguments": 1,
+        "repeated_failure": 3
+      },
+      "executed": 48,
+      "failed": 31,
+      "failed_rounds": [
+        31,
+        31
+      ],
+      "failed_share": 0.645833,
+      "failed_share_bounds": [
+        0.645833,
+        0.645833
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "no_unique_match": 13,
+        "nonzero_exit": 2,
+        "ok": 17,
+        "reused": 4,
+        "version_conflict": 16
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 48,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    },
+    "h12/original/time/C-pipe": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 10,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 10,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/time/D": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 15,
+          "ok": 4,
+          "version_conflict": 26
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 10,
+          "reused": 6
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "reused": 6
+        },
+        "search": {
+          "ok": 2
+        }
+      },
+      "classified": 63,
+      "endings": {
+        "answer": 1,
+        "repeated_failure": 3
+      },
+      "executed": 63,
+      "failed": 43,
+      "failed_rounds": [
+        43,
+        43
+      ],
+      "failed_share": 0.68254,
+      "failed_share_bounds": [
+        0.68254,
+        0.68254
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "no_unique_match": 15,
+        "nonzero_exit": 2,
+        "ok": 20,
+        "reused": 12,
+        "version_conflict": 26
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 63,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 3,
+      "without_answer_share": 0.75
+    },
+    "h12/original/time/E": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 5,
+          "version_conflict": 5
+        },
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 7
+        },
+        "read_range": {
+          "ok": 9,
+          "reused": 3
+        },
+        "search": {
+          "ok": 1
+        }
+      },
+      "classified": 28,
+      "endings": {
+        "rejected:invalid_arguments": 2,
+        "rejected:repeated_failure": 1,
+        "rejected:round_limit": 1
+      },
+      "executed": 28,
+      "failed": 10,
+      "failed_rounds": [
+        10,
+        10
+      ],
+      "failed_share": 0.357143,
+      "failed_share_bounds": [
+        0.357143,
+        0.357143
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "no_unique_match": 5,
+        "ok": 18,
+        "reused": 3,
+        "version_conflict": 5
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "answer": 4,
+        "workflow_aborted": 4
+      },
+      "runs": 4,
+      "tool_starts": 28,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    },
+    "h12/original/time/F": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 20,
+          "ok": 6,
+          "version_conflict": 22
+        },
+        "git_diff": {
+          "ok": 2
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 10,
+          "reused": 5
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "ok": 1,
+          "reused": 4
+        }
+      },
+      "classified": 67,
+      "endings": {
+        "answer": 1,
+        "repeated_failure": 3
+      },
+      "executed": 67,
+      "failed": 44,
+      "failed_rounds": [
+        44,
+        44
+      ],
+      "failed_share": 0.656716,
+      "failed_share_bounds": [
+        0.656716,
+        0.656716
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "no_unique_match": 20,
+        "nonzero_exit": 2,
+        "ok": 23,
+        "reused": 9,
+        "version_conflict": 22
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 67,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 3,
+      "without_answer_share": 0.75
+    },
+    "h12/original/tokens/A": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 14,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 14,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/tokens/B": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 13,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 3,
+      "resolved_endings": {
+        "answer": 3
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 13,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/tokens/C": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 14,
+          "ok": 4,
+          "version_conflict": 19
+        },
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 8,
+          "reused": 5
+        },
+        "run_check": {
+          "nonzero_exit": 2,
+          "reused": 1
+        }
+      },
+      "classified": 52,
+      "endings": {
+        "repeated_failure": 2,
+        "response_length": 2
+      },
+      "executed": 52,
+      "failed": 35,
+      "failed_rounds": [
+        35,
+        35
+      ],
+      "failed_share": 0.673077,
+      "failed_share_bounds": [
+        0.673077,
+        0.673077
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "no_unique_match": 14,
+        "nonzero_exit": 2,
+        "ok": 17,
+        "reused": 6,
+        "version_conflict": 19
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 52,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    },
+    "h12/original/tokens/C-pipe": {
+      "by_tool": {},
+      "classified": 0,
+      "endings": {
+        "answer": 4
+      },
+      "executed": 10,
+      "failed": null,
+      "failed_rounds": null,
+      "failed_share": null,
+      "failed_share_bounds": [
+        0.0,
+        1.0
+      ],
+      "graded": 4,
+      "histories": 0,
+      "outcomes": {},
+      "resolved": 4,
+      "resolved_endings": {
+        "answer": 4
+      },
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 0,
+      "turns": 4,
+      "unobserved": 10,
+      "unstarted": 0,
+      "without_answer": 0,
+      "without_answer_share": 0.0
+    },
+    "h12/original/tokens/D": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 14,
+          "ok": 4,
+          "version_conflict": 14
+        },
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 8,
+          "reused": 4
+        },
+        "run_check": {
+          "nonzero_exit": 2
+        },
+        "search": {
+          "ok": 1
+        }
+      },
+      "classified": 48,
+      "endings": {
+        "invalid_arguments": 1,
+        "repeated_failure": 2,
+        "response_length": 1
+      },
+      "executed": 48,
+      "failed": 30,
+      "failed_rounds": [
+        30,
+        30
+      ],
+      "failed_share": 0.625,
+      "failed_share_bounds": [
+        0.625,
+        0.625
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "no_unique_match": 14,
+        "nonzero_exit": 2,
+        "ok": 18,
+        "reused": 4,
+        "version_conflict": 14
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 48,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    },
+    "h12/original/tokens/E": {
+      "by_tool": {
+        "git_diff": {
+          "ok": 1
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 4
+        },
+        "search": {
+          "ok": 1
+        }
+      },
+      "classified": 10,
+      "endings": {
+        "rejected:response_length": 4
+      },
+      "executed": 10,
+      "failed": 0,
+      "failed_rounds": [
+        0,
+        0
+      ],
+      "failed_share": 0.0,
+      "failed_share_bounds": [
+        0.0,
+        0.0
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "ok": 10
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {
+        "workflow_aborted": 4
+      },
+      "runs": 4,
+      "tool_starts": 10,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    },
+    "h12/original/tokens/F": {
+      "by_tool": {
+        "apply_patch": {
+          "no_unique_match": 14,
+          "ok": 4,
+          "version_conflict": 14
+        },
+        "list_files": {
+          "ok": 4
+        },
+        "read_range": {
+          "ok": 8,
+          "reused": 4
+        },
+        "run_check": {
+          "nonzero_exit": 2
+        }
+      },
+      "classified": 46,
+      "endings": {
+        "repeated_failure": 2,
+        "response_length": 2
+      },
+      "executed": 46,
+      "failed": 30,
+      "failed_rounds": [
+        30,
+        30
+      ],
+      "failed_share": 0.652174,
+      "failed_share_bounds": [
+        0.652174,
+        0.652174
+      ],
+      "graded": 4,
+      "histories": 4,
+      "outcomes": {
+        "no_unique_match": 14,
+        "nonzero_exit": 2,
+        "ok": 16,
+        "reused": 4,
+        "version_conflict": 14
+      },
+      "resolved": 0,
+      "resolved_endings": {},
+      "resolved_without_answer": 0,
+      "role_endings": {},
+      "runs": 4,
+      "tool_starts": 46,
+      "turns": 4,
+      "unobserved": 0,
+      "unstarted": 0,
+      "without_answer": 4,
+      "without_answer_share": 1.0
+    }
+  },
+  "scope": "public development and training only",
+  "total": {
+    "by_tool": {
+      "apply_patch": {
+        "denied": 2,
+        "invalid_arguments": 1,
+        "no_unique_match": 95,
+        "ok": 176,
+        "version_conflict": 161
+      },
+      "git_diff": {
+        "ok": 12
+      },
+      "list_files": {
+        "ok": 116
+      },
+      "patch": {
+        "nonzero_exit": 164,
+        "ok": 15
+      },
+      "read": {
+        "nonzero_exit": 66,
+        "ok": 240
+      },
+      "read_range": {
+        "ok": 300,
+        "reused": 39
+      },
+      "run_check": {
+        "nonzero_exit": 28,
+        "ok": 38,
+        "reused": 11
+      },
+      "search": {
+        "nonzero_exit": 91,
+        "ok": 262
+      },
+      "terminal": {
+        "nonzero_exit": 269,
+        "ok": 2279,
+        "timeout": 19
+      }
+    },
+    "classified": 4334,
+    "endings": {
+      "answer": 294,
+      "invalid_arguments": 2,
+      "invalid_call": 1,
+      "rejected:candidate_check_failed": 1,
+      "rejected:invalid_arguments": 2,
+      "rejected:missing_argument": 1,
+      "rejected:modified_tests": 2,
+      "rejected:repeated_failure": 2,
+      "rejected:response_length": 7,
+      "rejected:round_limit": 7,
+      "repeated_failure": 17,
+      "response_length": 6,
+      "round_limit": 46,
+      "timeout": 2,
+      "truncated_at_token_limit": 22
+    },
+    "executed": 4411,
+    "failed": 896,
+    "failed_rounds": [
+      798,
+      894
+    ],
+    "failed_share": 0.206737,
+    "failed_share_bounds": [
+      0.203129,
+      0.220585
+    ],
+    "graded": 264,
+    "histories": 122,
+    "outcomes": {
+      "denied": 2,
+      "invalid_arguments": 1,
+      "no_unique_match": 95,
+      "nonzero_exit": 618,
+      "ok": 3438,
+      "reused": 50,
+      "timeout": 19,
+      "version_conflict": 161
+    },
+    "resolved": 154,
+    "resolved_endings": {
+      "answer": 136,
+      "repeated_failure": 1,
+      "response_length": 1,
+      "round_limit": 10,
+      "timeout": 1,
+      "truncated_at_token_limit": 5
+    },
+    "resolved_without_answer": 18,
+    "role_endings": {
+      "answer": 107,
+      "workflow_aborted": 19
+    },
+    "runs": 322,
+    "tool_starts": 977,
+    "turns": 412,
+    "unobserved": 77,
+    "unstarted": 7,
+    "without_answer": 118,
+    "without_answer_share": 0.286408
+  }
+}

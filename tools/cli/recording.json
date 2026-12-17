@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "capacity": 32768,
+  "replies": [
+    {
+      "expect_user": "demo",
+      "frames": [
+        {"at_ms": 150, "data": {"choices":[{"delta":{"content":"Recorded "}}]}},
+        {"at_ms": 4250, "data": {
+          "choices":[{"delta":{"content":"answer."},"finish_reason":"stop"}],
+          "usage":{"completion_tokens":494,"prompt_tokens_details":{"cached_tokens":30}},
+          "timings":{"predicted_n":494,"predicted_ms":2000,"rounds":220,
+                     "prompt_n":20,"prompt_ms":100,"draft_n":400,"draft_n_accepted":300}
+        }},
+        {"at_ms": 4300, "data":"[DONE]"}
+      ]
+    }
+  ]
+}

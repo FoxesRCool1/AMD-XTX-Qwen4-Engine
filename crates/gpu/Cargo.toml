@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 # For CPU-quota-limited hosts. The normal XTX build keeps the polling loop.
 blocking-wait = []
+transfer-profile = []
 
 [dependencies]
 ash = "0.38"

@@ -15,6 +15,11 @@ impl Gpu {
         unsafe {
             let code = ash::util::read_spv(&mut std::io::Cursor::new(spv))
                 .map_err(|e| Error::Shader(e.to_string()))?;
+            if window_prefill() && matrix::cooperative(&code) {
+                return Err(Error::Missing(format!(
+                    "{name} needs cooperative matrices, disabled by AMD_ENGINE_NO_WMMA"
+                )));
+            }
             let module = self
                 .device
                 .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
@@ -63,6 +68,9 @@ impl Gpu {
     /// recording without the serialising effect of a timestamp after every dispatch.
     pub fn record_span(&self) -> Result<Recorder<'_>> {
         let mut r = self.record(false)?;
+        if r.span {
+            return Ok(r);
+        }
         unsafe {
             self.device
                 .cmd_reset_query_pool(r.cb, self.query_pool, 0, QUERY_COUNT);
@@ -91,12 +99,14 @@ impl Gpu {
                 labels: Vec::new(),
                 timed,
                 bound: vk::Pipeline::null(),
+                #[cfg(feature = "transfer-profile")]
+                copies: Default::default(),
                 n_dispatch: 0,
                 n_barrier: 0,
                 marks: Vec::new(),
-                span: false,
+                span: cfg!(feature = "transfer-profile") && !timed,
             };
-            if timed {
+            if timed || r.span {
                 self.device
                     .cmd_reset_query_pool(cb, self.query_pool, 0, QUERY_COUNT);
                 r.stamp();
@@ -178,6 +188,8 @@ impl Gpu {
         k.stamps_s += t_stamps.elapsed().as_secs_f64();
         self.clock.set(k);
         let us = |a: u64, b: u64| b.wrapping_sub(a) as f64 * self.ts_period_ns / 1000.0;
+        #[cfg(feature = "transfer-profile")]
+        self.completed(c, us(ts[0], ts[n - 1]));
         Ok(Some(Timings {
             total_us: us(ts[0], ts[n - 1]),
             each: c
@@ -216,6 +228,12 @@ impl Gpu {
     pub fn download(&self, src: &Buffer, offset: u64, out: &mut [u8]) -> Result<()> {
         src.check("download", offset, out.len() as u64);
         if src.heap.mapped() {
+            #[cfg(feature = "transfer-profile")]
+            if src.heap == Heap::Bar {
+                let mut v = self.transfers.get();
+                v.bar_download += out.len() as u64;
+                self.transfers.set(v);
+            }
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     src.ptr.add(offset as usize),

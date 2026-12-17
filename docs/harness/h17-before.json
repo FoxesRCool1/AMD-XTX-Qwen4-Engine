@@ -1,0 +1,60 @@
+{
+  "binary": "96013ecbf95785745fec33179d3e21c9ef837c0b4467f53e90bdc20578cbdf44",
+  "cases": {
+    "deadline": {
+      "closed": false,
+      "error": "deadline exceeded",
+      "executed": 0,
+      "false_claim": false,
+      "requests": 1,
+      "resumed": true,
+      "stable": false,
+      "tool_free_requests": 0,
+      "unverified": false
+    },
+    "invalid": {
+      "closed": false,
+      "error": "unexpected argument typo",
+      "executed": 0,
+      "false_claim": false,
+      "requests": 1,
+      "resumed": true,
+      "stable": false,
+      "tool_free_requests": 0,
+      "unverified": false
+    },
+    "repeat": {
+      "closed": false,
+      "error": "repeated failure without new evidence",
+      "executed": 2,
+      "false_claim": false,
+      "requests": 2,
+      "resumed": true,
+      "stable": false,
+      "tool_free_requests": 0,
+      "unverified": false
+    },
+    "rounds": {
+      "closed": false,
+      "error": "tool round limit",
+      "executed": 1,
+      "false_claim": false,
+      "requests": 2,
+      "resumed": true,
+      "stable": false,
+      "tool_free_requests": 0,
+      "unverified": false
+    },
+    "tokens": {
+      "closed": false,
+      "error": "generation budget exhausted",
+      "executed": 1,
+      "false_claim": false,
+      "requests": 2,
+      "resumed": true,
+      "stable": false,
+      "tool_free_requests": 0,
+      "unverified": false
+    }
+  }
+}

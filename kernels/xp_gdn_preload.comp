@@ -1,0 +1,6 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Only instantiated as 128 threads, four rows per wave by kernel-tuning.
+#define TUNE_DELTA
+#define PRELOAD_DELTA
+#include "gdn_delta_win.glsl"

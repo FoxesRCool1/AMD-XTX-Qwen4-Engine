@@ -32,21 +32,36 @@ pub(super) fn resume(
     prompt: &[u32],
     spec: bool,
     park: usize,
+    cold: Option<&chunks::Cold<'_>>,
 ) -> Result<usize> {
     let np = prompt.len();
     // Positions whose state can be kept: the common prefix with what the decoder holds, and never the
     // last prompt token (its step produces the first prediction). `r_live` = where the live sequence
     // can be resumed inside it.
     let same = common(prompt, &sess.seq[..sess.fed]).min(np - 1);
+    // Keep prefix_n about token identity. Only cache_n is limited by the
+    // arithmetic that produced each candidate's checkpoints.
+    let limit = |n, m: &session::Marks| cold.map_or(n, |c| c.limit(n, &m.chunks));
+    let usable = limit(same, &sess.marks);
     let r_live = if sess.spec != spec {
         0
-    } else if sess.fed > 0 && sess.fed <= same {
+    } else if sess.fed > 0 && sess.fed <= usable {
         sess.fed
     } else {
-        dec.checkpoint_at(same as u32).map_or(0, |c| c as usize)
+        dec.checkpoint_at(usable as u32).map_or(0, |c| c as usize)
     };
     // The same for the parked sequences: is one of them the better start?
     let mut shared = if sess.spec == spec { same } else { 0 };
+    // Explicit siblings may use a closer checkpoint. The hint is never a
+    // source of token identity, and shadow uses the original threshold.
+    let requested = sess
+        .hint
+        .as_ref()
+        .filter(|h| !h.shadow && h.parent.is_some());
+    let now = Instant::now();
+    let parent = |m: &session::Marks| {
+        requested.is_some_and(|h| matches!(m.value(h, now), swarm::Value::Parent(_)))
+    };
     let best = sess
         .shelf
         .iter()
@@ -54,14 +69,23 @@ pub(super) fn resume(
         .filter_map(|s| {
             let c = common(prompt, &s.seq).min(np - 1);
             shared = shared.max(c);
-            s.p.checkpoint_at(c as u32).map(|r| (r as usize, s.used))
+            let r = s.p.checkpoint_at(limit(c, &s.marks) as u32)? as usize;
+            (r >= r_live + SWAP_MIN || (r > r_live && s.marks.preferred(sess.hint.as_ref(), now)))
+                .then_some((r, s.used))
         })
-        .max()
-        .filter(|&(r, _)| r >= r_live + SWAP_MIN);
+        .max();
     // ... or another resident sequence (TODO MA2): its prefix is copied on the card and it stays
     // as it is. A parked sequence that reaches as far comes first: it leaves the shelf for it.
-    let fork = (sess.fork_source(dec, prompt, spec, &mut shared))
-        .filter(|&(r, _)| r >= r_live + SWAP_MIN && best.is_none_or(|(b, _)| r > b));
+    let fork = (sess.fork_source(dec, prompt, spec, &mut shared, limit)).filter(|&(r, i)| {
+        (r >= r_live + SWAP_MIN
+            || (r > r_live
+                && sess.away[i]
+                    .as_ref()
+                    .unwrap()
+                    .marks
+                    .preferred(sess.hint.as_ref(), now)))
+            && best.is_none_or(|(b, _)| r > b)
+    });
     let best = best.filter(|_| fork.is_none());
     st.prefix = shared;
     // A request that leaves the parked sequence before the end of that sequence's own prompt is
@@ -70,25 +94,35 @@ pub(super) fn resume(
     // all of it. A request that reaches the end of its prompt continues it: it comes back whole.
     // Two handed-over sequences cannot both stay (the shelf holds one set of host blocks): the
     // parked one then comes back whole as before.
-    let stays = best.is_some_and(|(r, used)| {
+    let mut stays = best.is_some_and(|(r, used)| {
         let s = sess.shelf.iter().find(|s| s.used == used).unwrap();
         common(prompt, &s.seq) + 1 < s.np
             && s.seq.len() >= r + SWAP_MIN
             && !(s.p.handed() && sess.fed > 0 && dec.parks_handed(sess.fed as u32))
     });
+    if let (Some((_, used)), Some(h), Some(d)) = (best, &sess.hint, &mut st.swarm) {
+        let s = sess.shelf.iter().find(|s| s.used == used).unwrap();
+        d.retain = matches!(s.marks.value(h, now), swarm::Value::Parent(_));
+        if !h.shadow && d.retain {
+            // A second handed entry cannot be parked beside the source.
+            // Keep the source and use the resident destination's own planes.
+            stays = true;
+        }
+    }
     // The live sequence goes to host memory when this request leaves it before the end of its own
     // prompt (not the usual case of a re-rendered answer) and that costs at least SWAP_MIN tokens of
     // state. Its end gets a checkpoint first: a parked sequence resumes at checkpoints only.
     let t_swap = Instant::now();
     let leaves = sess.fed > 0 && same + 1 < sess.np && sess.fed >= r_live + SWAP_MIN;
     let other = best.is_some() || fork.is_some();
+    let branch = parent(&sess.marks);
     let rewrite = leaves
         && !other
         && park > 0
         && sess.shelf.len() >= park
         && sess.spec == spec
         && rewritten(&sess.seq[..sess.np.min(sess.fed)], prompt, same);
-    if other || (leaves && !rewrite) {
+    if branch || other || (leaves && !rewrite) {
         let keep = best.map(|(_, used)| used);
         sess.park_current(dec, st, park, keep, stays, Some(r_live))?;
     }
@@ -103,13 +137,22 @@ pub(super) fn resume(
                 handed: s.p.handed(),
                 reused: resume,
                 retained: stays,
-                branch: common(prompt, &s.seq) + 1 < s.np,
+                branch: common(prompt, &s.seq) + 1 < s.np
+                    || st.swarm.as_ref().is_some_and(|d| !d.shadow && d.retain),
             });
             if stays {
                 // used just now: the last to go when room is needed
                 sess.clock += 1;
                 sess.shelf[i].used = sess.clock;
-                dec.unpark_copy(&sess.shelf[i].p, resume as u32)?;
+                let t = Instant::now();
+                dec.unpark_copy(
+                    &sess.shelf[i].p,
+                    resume as u32,
+                    st.swarm.as_mut().map(|d| &mut d.copy_gpu_us),
+                )?;
+                if let Some(d) = &mut st.swarm {
+                    d.copied(dec, resume, t);
+                }
                 sess.marks = sess.shelf[i].marks.clone();
             } else {
                 let s = sess.shelf.remove(i);
@@ -122,14 +165,22 @@ pub(super) fn resume(
         }
         None => match fork {
             Some((r, from)) => {
-                dec.seq_fork(from, r as u32)?;
+                let t = Instant::now();
+                dec.seq_fork_span(
+                    from,
+                    r as u32,
+                    st.swarm.as_mut().map(|d| &mut d.copy_gpu_us),
+                )?;
+                if let Some(d) = &mut st.swarm {
+                    d.copied(dec, r, t);
+                }
                 sess.marks = sess.away[from].as_ref().unwrap().marks.clone();
                 st.forked = true;
                 // its own checkpoint there: a later cut back must not depend on the other sequence
                 checkpoint(dec, st, r, None, &[r])?;
                 (r, r)
             }
-            None => (same, r_live),
+            None => (usable, r_live),
         },
     };
     if st.parked || st.park_refused || st.unparked || st.forked {
@@ -140,7 +191,7 @@ pub(super) fn resume(
         dec.reset()?;
         0
     } else {
-        // later checkpoints are no prefixes of this prompt (none exist when resuming at the end)
+        // Drop later checkpoints even if their tokens matched but their cuts differed.
         dec.checkpoint_trim(same as u32, false);
         if (st.unparked && stays) || st.forked {
             // the copy left the decoder at the checkpoint
@@ -184,35 +235,55 @@ pub(super) fn resume(
 
 /// The start of [`generate_in`]: [`resume`], a reset when an image cell lies where no chunk
 /// reaches from that start, the image cells placed, and the prompt added to the draft shortlist,
-/// each timed into `st` (TODO DC2). Returns the first position to decode.
-#[allow(clippy::too_many_arguments)]
+/// each timed into `st` (TODO DC2). Return the start and its prefill plan.
 pub(super) fn begin(
     dec: &mut Decoder,
     sess: &mut Session,
     st: &mut Stats,
     prompt: &[u32],
     plan: &images::Plan<'_>,
-    spec: bool,
-    park: usize,
-    prefill: bool,
-) -> Result<usize> {
+    cfg: &Settings<'_>,
+    next: header::Incoming,
+) -> Result<(usize, Chunks, bool)> {
     let (np, t) = (prompt.len(), Instant::now());
-    let mut start = resume(dec, sess, st, plan.ident(prompt), spec, park)?;
-    let ch = Chunks::new(np, dec.ctx as usize);
+    let mut ch = Chunks::new(np, dec.ctx as usize);
+    let match_prefill = next.match_prefill && cfg.prefill && cfg.images.is_empty();
+    let cold = match_prefill.then_some(chunks::Cold {
+        chunks: ch,
+        headers: next.headers.as_deref().unwrap_or_default(),
+    });
+    let spec = cfg.depth.drafts() > 0;
+    let mut start = resume(
+        dec,
+        sess,
+        st,
+        plan.ident(prompt),
+        spec,
+        cfg.park,
+        cold.as_ref(),
+    )?;
     // image cells that no chunk reaches from this start: the prompt is decoded from its beginning
-    if start > 0 && prefill && (ch.end(start)..np - 1).any(|c| plan.is_image(c)) {
+    if start > 0 && cfg.prefill && (ch.end(start)..np - 1).any(|c| plan.is_image(c)) {
         dec.reset()?;
         (start, st.reused, st.resume) = (0, 0, Resume::Reset);
     }
     st.pre_resume_s = t.elapsed().as_secs_f64();
-    plan.place(dec, start, np, prefill);
+    plan.place(dec, start, np, cfg.prefill);
     let t = Instant::now();
     // whatever is in the context is likely to be produced again: make it draftable
     for &tok in prompt {
         dec.shortlist_add(tok);
     }
     st.pre_short_s = t.elapsed().as_secs_f64();
-    Ok(start)
+    sess.begin_prompt(start, next);
+    if match_prefill {
+        // Restore the half-chunk state too. It decides which arithmetic
+        // a short tail after a 1024-token chunk must use.
+        for batch in &sess.marks.chunks {
+            ch.served(batch.start, batch.len());
+        }
+    }
+    Ok((start, ch, match_prefill))
 }
 
 #[cfg(test)]

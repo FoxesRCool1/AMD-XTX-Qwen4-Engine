@@ -1,0 +1,368 @@
+{
+  "blocks": {
+    "gym-1": {
+      "flag": true,
+      "grades": "e05d7f97d2237c55ad870a13716ca2fd2c9852ed2a599d049ccc483fc32ce12f",
+      "guard_s": 1431.759,
+      "pairs": {
+        "pipe-after": {
+          "calls_by_tool": [
+            {
+              "patch": 35,
+              "read": 16,
+              "search": 20,
+              "terminal": 431
+            },
+            {
+              "patch": 33,
+              "read": 16,
+              "search": 20,
+              "terminal": 437
+            }
+          ],
+          "changed": [
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "submission",
+                "usage"
+              ],
+              "key": "facebookresearch__hydra-1006"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "facebookresearch__hydra-1824"
+            },
+            {
+              "fields": [
+                "assistant",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "usage"
+              ],
+              "key": "python__mypy-11966"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "tools",
+                "usage"
+              ],
+              "key": "python__mypy-15184"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "complete",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "stop",
+                "tools",
+                "usage"
+              ],
+              "key": "python__mypy-16869"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "dask__dask-7656"
+            },
+            {
+              "fields": [
+                "assistant",
+                "calls_by_tool",
+                "failed",
+                "failures_by_tool",
+                "fresh",
+                "generated",
+                "inputs",
+                "prompts",
+                "rounds",
+                "submission",
+                "tools",
+                "usage"
+              ],
+              "key": "dask__dask-8597"
+            }
+          ],
+          "failures_by_tool": [
+            {
+              "patch": 33,
+              "read": 1,
+              "search": 4,
+              "terminal": 57
+            },
+            {
+              "patch": 31,
+              "read": 1,
+              "search": 4,
+              "terminal": 52
+            }
+          ],
+          "flag": false,
+          "groups": 4,
+          "invalid": [
+            0,
+            0
+          ],
+          "losses": 0,
+          "mean_change_95": {
+            "complete": [
+              0.0,
+              0.15
+            ],
+            "failed": [
+              -0.8,
+              0.111111
+            ],
+            "fresh": [
+              -106.105263,
+              464.1
+            ],
+            "generated": [
+              -27.15,
+              60.315789
+            ],
+            "resolved": [
+              0.0,
+              0.0
+            ],
+            "rounds": [
+              -0.95,
+              1.105263
+            ],
+            "tools": [
+              -0.65,
+              1.105263
+            ],
+            "wall_s": [
+              -1.072178,
+              3.891584
+            ]
+          },
+          "resolved_by_task": {
+            "dask__dask-6818": [
+              false,
+              false
+            ],
+            "dask__dask-7138": [
+              true,
+              true
+            ],
+            "dask__dask-7656": [
+              true,
+              true
+            ],
+            "dask__dask-8597": [
+              true,
+              true
+            ],
+            "dask__dask-9212": [
+              true,
+              true
+            ],
+            "facebookresearch__hydra-1006": [
+              false,
+              false
+            ],
+            "facebookresearch__hydra-1661": [
+              false,
+              false
+            ],
+            "facebookresearch__hydra-1783": [
+              true,
+              true
+            ],
+            "facebookresearch__hydra-1824": [
+              false,
+              false
+            ],
+            "facebookresearch__hydra-2290": [
+              false,
+              false
+            ],
+            "getmoto__moto-4990": [
+              true,
+              true
+            ],
+            "getmoto__moto-5321": [
+              true,
+              true
+            ],
+            "getmoto__moto-6408": [
+              true,
+              true
+            ],
+            "getmoto__moto-6701": [
+              false,
+              false
+            ],
+            "python__mypy-11966": [
+              false,
+              false
+            ],
+            "python__mypy-12222": [
+              false,
+              false
+            ],
+            "python__mypy-15184": [
+              true,
+              true
+            ],
+            "python__mypy-16869": [
+              true,
+              true
+            ],
+            "python__mypy-17071": [
+              false,
+              false
+            ]
+          },
+          "sign_p": 1.0,
+          "tasks": 19,
+          "totals": {
+            "complete": [
+              10,
+              11
+            ],
+            "failed": [
+              95,
+              88
+            ],
+            "fresh": [
+              174379,
+              176705
+            ],
+            "generated": [
+              73716,
+              74023
+            ],
+            "resolved": [
+              10,
+              10
+            ],
+            "rounds": [
+              486,
+              488
+            ],
+            "tools": [
+              502,
+              506
+            ],
+            "wall_s": [
+              638.686415,
+              663.131058
+            ]
+          },
+          "wins": 0
+        }
+      },
+      "repeat_drift": [
+        [
+          "facebookresearch__hydra-1006",
+          "pipe",
+          "before"
+        ],
+        [
+          "facebookresearch__hydra-1824",
+          "pipe",
+          "after"
+        ],
+        [
+          "python__mypy-11966",
+          "pipe",
+          "after"
+        ],
+        [
+          "python__mypy-15184",
+          "pipe",
+          "before"
+        ],
+        [
+          "python__mypy-16869",
+          "pipe",
+          "before"
+        ],
+        [
+          "dask__dask-7656",
+          "pipe",
+          "before"
+        ],
+        [
+          "dask__dask-8597",
+          "pipe",
+          "after"
+        ]
+      ],
+      "trials": 38,
+      "wall_s": 1558.83
+    }
+  },
+  "flag": true,
+  "kv_hot": 65536,
+  "plan_sha256": "f6db1f1ac4915a904b3ee6cf0ea744f5eac2e0a9868fe46653265255ed861010",
+  "seed": 11,
+  "sha256": {
+    "before-cli": "63e7ceba5e79d35d7bcc57f3df5ed74c89dbcf4b62a35148be97cd926ed57422",
+    "census_history.py": "16e53545a70be250f8a42fe095994fde83412a0cee69b17dd50dc7b7428e5e3c",
+    "cohort.py": "9ad3e43e6c1de841385ab577ec678aee5111f33e85fbc8db296199730521c5fa",
+    "cohort_evidence.py": "365f291d2cc3f75d621a98ef1932a9e6db8726ade304b3c29b65cef6f76aec1c",
+    "cohort_speed.py": "5b99d39ebdbf853c0044300006a68f52738c9c68cc146333fc6dc3375e7f7328",
+    "cohort_tasks.py": "db3fcf2662ddb07b9512e203490826e4f31dbfa4270bab91724c8e771a81dbdc",
+    "cohort_trial.py": "76fb57e5365e0ca1f15f23d58a65a712a3ab744e0bf6d73f3a115092e41d9f0c",
+    "common.py": "a14d991848a05a7614318425554e24c5a21e73634b8875fe98cdcb5b77643511",
+    "gate.py": "129a8c51345fce77887fc1e3d89709438d8c611002f0b4aa164296efb2814675",
+    "gym.py": "9f4f7778212223725b1e445da48331bbe982ae738fee5c81370a848e4d51de56",
+    "h12_matrix.py": "dfc7507feb96d47c5e5bac10c158cef7527f956ef89367dce6cf30bda6427cc2",
+    "h14_report.py": "534e1cb50783aba1c760f9471e596521d642a569a04e46ef422f5c60d400a860",
+    "quality.py": "a2acfe45c87fa179cdc6ce4d47e8c7345c65917240d0d0f7d941eb8c751bd3ec",
+    "server": "805b2c205d0780fecabcb44ddf10b6c214cec7522ab89c89656c51d4efee87c8",
+    "xtx.sh": "fc5781ce74b354c58a0e2c59d38980850fdf0fd351edd1f0ab8f14e7eee790d7"
+  },
+  "tiers": {
+    "gym": "895803edba7ceca51d2929f4063a06d3a52f1202eb168757217671eff2c2e416"
+  }
+}

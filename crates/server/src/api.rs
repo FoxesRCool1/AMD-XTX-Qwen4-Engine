@@ -49,10 +49,13 @@ mod anthropic;
 mod chat;
 mod effort;
 mod health;
+#[cfg(feature = "decision")]
+mod routing;
 use health::{health, unload};
 mod json_mode;
 use chat::*;
 mod report;
+mod swarm;
 mod tokenize;
 use report::*;
 use tokenize::{apply_template, detokenize, tokenize};
@@ -80,6 +83,8 @@ pub struct Metrics {
 }
 
 pub struct App {
+    #[cfg(feature = "decision")]
+    controller: Option<routing::Controller>,
     pub tok: Tokenizer,
     pub tpl: ChatTemplate,
     prompt_tokens: Option<PromptTokens>,
@@ -97,13 +102,17 @@ pub struct App {
     pub eog: Vec<u32>,
     /// The model's name in every response: [`MODEL_ID`], or `--alias`.
     pub model_id: String,
+    thinking: Sampling,
     /// Sampling defaults from the command line.
     pub defaults: SamplingOverrides,
     /// Tokens whose text is no part of an answer (control tokens other than the thinking / tool tags).
     hidden: Vec<bool>,
     jobs: Sender<Command>,
+    // Serialize the last admission check with the unload barrier.
+    asleep: std::sync::Mutex<bool>,
     /// The model sits in VRAM.
     pub loaded: Arc<AtomicBool>,
+    pub placement: Option<crate::engine_worker::placement::Report>,
     pub chunk: Arc<std::sync::atomic::AtomicU32>,
     /// Permanent failure, independent of lazy loading and idle unload.
     pub stopped: Arc<AtomicBool>,
@@ -152,6 +161,8 @@ impl App {
             .map(|i| tok.types[i] == TokenType::Control && !SHOWN.contains(&tok.tokens[i].as_str()))
             .collect();
         Ok(App {
+            #[cfg(feature = "decision")]
+            controller: None,
             tok,
             tpl,
             prompt_tokens,
@@ -162,10 +173,13 @@ impl App {
             no_tools_note: false,
             eog,
             model_id: MODEL_ID.into(),
+            thinking: thinking_defaults(m),
             defaults: SamplingOverrides::default(),
             hidden,
             jobs,
+            asleep: Default::default(),
             loaded,
+            placement: None,
             chunk: Default::default(),
             stopped: Arc::default(),
             stream_wait: Duration::from_secs(3),
@@ -215,6 +229,12 @@ async fn admit(
 }
 
 pub fn router(app: Arc<App>) -> Router {
+    let controls = Arc::new(tokio::sync::Semaphore::new(1));
+    let control = Router::new()
+        .route("/sleep", post(health::sleep))
+        .route("/resume", post(health::resume))
+        .route("/unload", post(unload))
+        .route_layer(axum::middleware::from_fn_with_state(controls, admit));
     Router::new()
         .route("/v1/chat/completions", post(chat))
         .route("/chat/completions", post(chat))
@@ -227,15 +247,7 @@ pub fn router(app: Arc<App>) -> Router {
             Arc::new(tokio::sync::Semaphore::new(MAX_PENDING)),
             admit,
         ))
-        // An unload can wait behind a long generation. Give it its own
-        // bounded queue so it cannot consume a generation slot.
-        .route(
-            "/unload",
-            post(unload).layer(axum::middleware::from_fn_with_state(
-                Arc::new(tokio::sync::Semaphore::new(1)),
-                admit,
-            )),
-        )
+        .merge(control)
         .route("/slots", get(slots))
         .route("/v1/models", get(models))
         .route("/models", get(models))
@@ -305,6 +317,18 @@ fn parse(body: &Bytes) -> Result<Value, ApiError> {
 async fn models(State(app): State<Arc<App>>) -> Json<Value> {
     // Listing models must not commit a lazy server to a chunk before it sees the GPU.
     let mut config = app.config.clone();
+    if let Some(slot) = &app.placement
+        && app.loaded.load(Ordering::Acquire)
+    {
+        let plan = slot.lock().unwrap().clone();
+        config["host_expert_layers"] = json!(plan["layers"].as_array().map(Vec::len));
+        config["host_cache_budget_bytes"] = plan["buffers"]["cache_target"].clone();
+        config["park_budget_bytes"] = plan["buffers"]["park_target"].clone();
+        if config["park_budget_bytes"] == 0 {
+            config["park"] = json!(0);
+        }
+        config["placement"] = plan;
+    }
     let active = app
         .loaded
         .load(Ordering::Acquire)
