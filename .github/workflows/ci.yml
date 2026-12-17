@@ -63,8 +63,9 @@ jobs:
           python3 -B tools/harness/h00_21_verify.py target/release/crimson
           python3 -B tools/harness/h00_22_verify.py --processes target/release/crimson
           python3 -B tools/harness/test_cli.py TestAgent.test_empty_workspace_cannot_replace_lost_packed_history
-          python3 -B tools/harness/h00_features.py
+          # Populate the optional dependency cache before the offline cargo tree checks.
           cargo check --locked -p cli --features native,blink
+          python3 -B tools/harness/h00_features.py
       - name: Report Rust complexity and estimated module graphs
         run: python3 -B tools/harness/h00_quality.py . --summary "$GITHUB_STEP_SUMMARY" >target/h00-quality.json
       - name: Agent controls, PTY and local MCP transports
