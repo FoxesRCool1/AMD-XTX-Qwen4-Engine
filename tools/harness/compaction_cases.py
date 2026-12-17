@@ -109,6 +109,34 @@ class CompactionCases:
         self.assertEqual(self.revision("status"), head)
         self.assertEqual(self.call("recall"), before)
 
+    def test_failed_automatic_probes_only_block_an_oversized_prompt(self):
+        replay = self.root / "replay"
+        answer = "detail " * 820
+        replay.write_text(json.dumps([response(answer)]))
+        self.call("run", "--replay", replay, "task")
+        seen, attempts = [], []
+
+        def reject(req):
+            attempts.append(req["messages"])
+            return len(attempts) > 1
+
+        def reply(req):
+            seen.append(req["messages"])
+            return response("ok")
+
+        flags = self.endpoint(reply, 8192, reject=reject)
+        self.call("run", "--per-call", "64", *flags, "continue")
+        self.assertGreater(len(attempts), 1)
+        self.assertEqual(seen, [attempts[0]])
+        self.assertEqual(seen[0][-2]["content"], answer)
+        self.assertIsNone(self.call("context")["last"])
+        attempts.clear()
+        flags = self.endpoint(reply, 4096, reject=reject)
+        self.assertIn(b"cannot validate compaction",
+                      self.rejected("run", "--per-call", "64", *flags, "continue"))
+        self.assertGreater(len(attempts), 1)
+        self.assertEqual(len(seen), 1)
+
     def test_protected_overflow_never_calls_model(self):
         calls = []
         self.call("pin", "keep " * 800)
@@ -118,6 +146,39 @@ class CompactionCases:
         self.assertEqual(calls, [])
         self.assertEqual(self.call("recall")["messages"][-1]["content"], "retain this")
         self.assertEqual(self.call("recall")["pins"], ["keep " * 800])
+
+    def test_warm_followup_defers_then_rewrites_only_recent_history(self):
+        seen = []
+        answers = iter(["a" * 4000, "b" * 2400, "latest", "ok", "done"])
+
+        def reply(req):
+            messages = req["messages"]
+            n = len(json.dumps(messages).encode())
+            cached = 100 if seen else 0
+            seen.append(messages)
+            out = response(next(answers))
+            out["usage"].update(prompt_tokens=n, prompt_tokens_details={"cached_tokens": cached})
+            return out
+
+        self.call("pin", "Keep Q8.")
+        flags = ["--per-call", "64", *self.endpoint(reply, 10000)]
+        for question in ["first", "second", "third"]:
+            self.call("run", *flags, question)
+        # 8400 usable positions. Keep the warm input just under capacity.
+        self.call("run", *flags, "z" * (8200 - len(json.dumps(seen[-1]).encode())))
+        context = self.call("context")
+        self.assertEqual(context["deferred"]["reason"], "warm_prefix")
+        self.assertIsNone(context["last"])
+        self.assertEqual(seen[-1][:len(seen[-2])], seen[-2])
+        self.call("run", *flags, "z" * 300)
+        info = self.call("context")["last"]
+        self.assertEqual(info["probes"], 1)
+        self.assertGreater(info["before"], 8400)
+        self.assertLessEqual(info["after"], 8400)
+        self.assertGreater(info["common_prefix"], 4000)
+        self.assertEqual(seen[-1][:4], seen[-2][:4])
+        self.assertEqual(seen[-1][2]["content"], "a" * 4000)
+        self.assertLess(len(seen[-1][4]["content"]), 384)
 
     def test_media_stays_with_its_original_turn(self):
         note = self.root / "note.md"

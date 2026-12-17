@@ -7,12 +7,32 @@ pub const ATTEMPTS: usize = 3;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Pass {
     Trim,
+    Recent(usize),
     Extract,
     KeepLatest,
     Minimum,
 }
 
 pub const PASSES: [Pass; 4] = [Pass::Trim, Pass::Extract, Pass::KeepLatest, Pass::Minimum];
+
+// For a warm follow-up, try the smallest recent suffix likely to cover
+// the deficit. As in the category report, bytes are only a rough guide.
+// The rendered token count decides admission. Protect the latest answer.
+pub fn recent(history: &[Value], deficit: usize) -> Pass {
+    let mut needed = deficit.saturating_mul(4);
+    let latest = history.iter().rposition(|m| m["role"] == "assistant");
+    for (i, m) in history.iter().enumerate().rev() {
+        if m["role"] == "user" || Some(i) == latest {
+            continue;
+        }
+        let bytes = m["content"].as_str().unwrap_or_default().len();
+        needed = needed.saturating_sub(bytes.saturating_sub(384));
+        if needed == 0 {
+            return Pass::Recent(i);
+        }
+    }
+    Pass::Trim
+}
 
 pub struct Candidate {
     pub request: Value,
@@ -22,10 +42,7 @@ pub struct Candidate {
     pub excerpts: usize,
 }
 
-// Preserve explicit decisions, constraints and open steps as exact lines.
-// This is an extractive rule. It cannot infer an unstated requirement.
-pub(super) fn important(line: &str) -> bool {
-    let lower = line.to_lowercase();
+pub(super) fn decision(lower: &str) -> bool {
     [
         "decision",
         "decided",
@@ -35,30 +52,41 @@ pub(super) fn important(line: &str) -> bool {
         "selected ",
         "agreed ",
         "reject",
-        "must ",
-        "do not ",
         "will use ",
-        "keep ",
-        "next step",
-        "remaining",
-        "pending",
-        "todo",
-        "blocked",
-        "open:",
-        "[ ]",
         "entschied",
         "entscheidung",
         "gewählt",
         "verworfen",
-        "beibehalten",
         "vereinbart",
-        "offen",
-        "nächste",
-        "ausstehend",
-        "muss ",
     ]
     .iter()
     .any(|key| lower.contains(key))
+}
+
+// Preserve explicit decisions, constraints and open steps as exact lines.
+// This is an extractive rule. It cannot infer an unstated requirement.
+pub(super) fn important(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    decision(&lower)
+        || [
+            "must ",
+            "do not ",
+            "keep ",
+            "next step",
+            "remaining",
+            "pending",
+            "todo",
+            "blocked",
+            "open:",
+            "[ ]",
+            "beibehalten",
+            "offen",
+            "nächste",
+            "ausstehend",
+            "muss ",
+        ]
+        .iter()
+        .any(|key| lower.contains(key))
 }
 
 fn extract(text: &str, minimum: bool) -> String {
@@ -107,38 +135,6 @@ fn extract(text: &str, minimum: bool) -> String {
     )
 }
 
-// Keep the command, outcome, scope, snapshot, version and artifact references.
-// A long failure can have its most useful diagnostic well before the last line.
-fn log_excerpt(text: &str, limit: usize) -> String {
-    let n = limit / 3;
-    let diagnostic = text.lines().find(|line| {
-        let lower = line.to_ascii_lowercase();
-        [
-            "error",
-            "failed",
-            "exception",
-            "assert",
-            "panic",
-            "traceback",
-        ]
-        .iter()
-        .any(|key| lower.contains(key))
-    });
-    let head = &text[..text.floor_char_boundary(n)];
-    let end = tail(text, n);
-    if let Some(line) = diagnostic
-        && !head.contains(line)
-        && !end.contains(line)
-    {
-        format!(
-            "{head}\n[…]\n{}\n[…]\n{end}",
-            &line[..line.floor_char_boundary(n.min(line.len()))]
-        )
-    } else {
-        format!("{head}\n[…]\n{}", tail(text, 2 * n))
-    }
-}
-
 fn shorten_tool(message: &mut Value, limit: usize) -> Result<()> {
     let content = message["content"]
         .as_str()
@@ -152,7 +148,7 @@ fn shorten_tool(message: &mut Value, limit: usize) -> Result<()> {
         if let Some(text) = result[field].as_str()
             && text.len() > limit
         {
-            result[field] = json!(log_excerpt(text, limit));
+            result[field] = json!(excerpt::shortened(text, limit));
             changed = true;
         }
     }
@@ -235,7 +231,7 @@ impl Candidate {
             !force && pass == Pass::Trim && history.last().is_some_and(|m| m["role"] == "tool");
         let limit = match pass {
             Pass::Trim => 768,
-            Pass::Extract => 384,
+            Pass::Extract | Pass::Recent(_) => 384,
             Pass::KeepLatest | Pass::Minimum => 144,
         };
         let mut i = 0;
@@ -252,11 +248,13 @@ impl Candidate {
             // The caller has validated every tool ID and result. The active
             // exchange stays whole, even if its output needs a shorter view.
             let active = end == history.len();
+            let protected =
+                (fresh_only && !active) || matches!(pass, Pass::Recent(from) if end <= from);
             let minimum = matches!(pass, Pass::KeepLatest | Pass::Minimum);
             let keep_latest = pass == Pass::KeepLatest && latest == Some(i);
             let mut answer = m.clone();
             let mut omit_tools = false;
-            if !active && !fresh_only && !keep_latest {
+            if !active && !protected && !keep_latest {
                 let text = m["content"].as_str().unwrap_or_default();
                 if pass != Pass::Trim && (latest != Some(i) || minimum || force) {
                     answer["content"] = json!(extract(text, minimum));
@@ -271,7 +269,8 @@ impl Candidate {
                 }
             }
             let mut group = vec![];
-            if answer["tool_calls"].is_array()
+            if protected
+                || answer["tool_calls"].is_array()
                 || !answer["content"].as_str().unwrap_or_default().is_empty()
             {
                 group.push(answer);
@@ -279,7 +278,7 @@ impl Candidate {
                     let mut previews = std::collections::BTreeSet::new();
                     for tool in &history[i + 1..end] {
                         let mut view = tool.clone();
-                        if active || !fresh_only {
+                        if !protected {
                             repeated_preview(&mut view, &mut previews)?;
                             let optional =
                                 matches!(view["name"].as_str(), Some("search" | "document_search"));

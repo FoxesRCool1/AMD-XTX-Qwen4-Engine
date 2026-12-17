@@ -23,6 +23,7 @@ mod context;
 mod control;
 mod controls;
 mod events;
+mod excerpt;
 mod experiments;
 mod extend;
 mod handoff;

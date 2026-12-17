@@ -1,7 +1,51 @@
 //! The only links from the harness to local weight discovery and worker startup.
 use super::*;
 
+#[cfg(all(test, feature = "native"))]
+type RecordingBackend = (
+    Backend,
+    std::sync::mpsc::Receiver<Vec<u32>>,
+    std::thread::JoinHandle<()>,
+);
+
 impl Backend {
+    /// Exercise the native router and tokenizer without allocating a GPU session.
+    /// Drop the backend before joining the recording worker.
+    #[cfg(all(test, feature = "native"))]
+    pub(crate) fn recording_native(config: Value) -> Result<Option<RecordingBackend>> {
+        use server::{api, worker};
+        use std::sync::{Arc, mpsc};
+
+        let Some(path) = model::default_model().map_err(anyhow::Error::msg)? else {
+            return Ok(None);
+        };
+        let weights = model::Weights::open(path)?;
+        let (tx, rx) = mpsc::channel();
+        let mut app = api::App::new(&weights.model, 131072, tx, Arc::default())
+            .map_err(anyhow::Error::msg)?;
+        app.config = config;
+        let answer = app.tok.encode("</think>ok", true);
+        let (sent, prompts) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            while let Ok(worker::Command::Gen(mut job)) = rx.recv() {
+                let prompt_n = job.req.prompt.len();
+                sent.send(job.req.prompt).unwrap();
+                job.sink.tokens(&answer);
+                job.sink.finish(Ok(worker::GenStats {
+                    prompt_n,
+                    predicted_n: answer.len(),
+                    eog: true,
+                    ..Default::default()
+                }));
+            }
+        });
+        Ok(Some((
+            Self::native(api::router(Arc::new(app))),
+            prompts,
+            worker,
+        )))
+    }
+
     #[cfg(feature = "native")]
     pub fn spawn(
         args: Vec<String>,

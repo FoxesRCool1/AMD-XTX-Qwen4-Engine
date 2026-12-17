@@ -25,9 +25,21 @@ impl Chat {
             "/live-plan" => live::latest(db, arg)?,
             "/help" => json!({"help":HELP.lines().collect::<Vec<_>>()}),
             "/context" if arg == "results" => {
-                let results=s.messages.iter().enumerate().filter(|(_,m)|m["role"]=="tool")
-                .map(|(i,m)|json!({"name":m["name"],"bytes":m["content"].as_str().unwrap_or_default().len(),"key":format!("{}@{i}",db.head)})).collect::<Vec<_>>();
-                json!({"results":results})
+                // Raw text size is available offline. It excludes template
+                // overhead, attachments and tool arguments, so don't imply
+                // a token count or a measured cache hit.
+                let mut later = 0;
+                let mut results = Vec::new();
+                for (i, m) in s.messages.iter().enumerate().rev() {
+                    let bytes = m["content"].as_str().unwrap_or_default().len();
+                    if m["role"] == "tool" {
+                        results.push(json!({"name":m["name"],"bytes":bytes,
+                            "key":format!("{}@{i}",db.head),"later_text_bytes":later}));
+                    }
+                    later += bytes;
+                }
+                results.reverse();
+                json!({"results":results,"cost":"Omitting a result requires prefilling the messages after it again."})
             }
             "/context" if arg.starts_with("omit ") => {
                 let (head, index) = arg[5..].split_once('@').context("use /context results")?;
@@ -54,7 +66,8 @@ impl Chat {
                     true,
                 )?;
                 *s = next;
-                json!({"omitted":index,"restore":format!("/restore {old}"),"cost":"retokenize on next request"})
+                json!({"omitted":index,"restore":format!("/restore {old}"),
+                    "cost":"The next request must prefill from the omitted result onward."})
             }
             "/rename" => {
                 let title = arg.trim();

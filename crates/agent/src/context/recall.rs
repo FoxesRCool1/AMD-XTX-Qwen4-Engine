@@ -13,6 +13,8 @@ fn terms(text: &str) -> impl Iterator<Item = &str> {
                     | "earlier"
                     | "previous"
                     | "before"
+                    | "decide"
+                    | "decided"
                     | "choose"
                     | "chose"
                     | "that"
@@ -29,6 +31,7 @@ fn terms(text: &str) -> impl Iterator<Item = &str> {
                     | "haben"
                     | "früher"
                     | "damals"
+                    | "zuvor"
                     | "entscheidung"
                     | "entschieden"
             )
@@ -41,32 +44,27 @@ fn relevant(s: &State) -> Option<(&Value, &str)> {
         return None;
     }
     let query = last["content"].as_str()?.to_lowercase();
-    if ![
-        "earlier",
-        "previous",
-        "did we",
-        "did you",
-        "decide",
-        "decision",
-        "before?",
-        "früher",
-        "damals",
-        "zuvor",
-        "entschieden",
-        "entscheidung",
+    let history = [
+        "earlier", "previous", "did we", "did you", "before?", "früher", "damals", "zuvor",
     ]
     .iter()
-    .any(|key| query.contains(key))
-    {
+    .any(|key| query.contains(key));
+    let decision = ["decide", "decision", "entschieden", "entscheidung"]
+        .iter()
+        .any(|key| query.contains(key));
+    if !history && !decision {
         return None;
     }
     let keywords = terms(&query).collect::<std::collections::HashSet<_>>();
+    // A bare decision question has no topic words. Only in that case
+    // use the most recent decision, never an unrelated open step.
+    let generic = keywords.is_empty() && decision && (history || query.trim_end().ends_with('?'));
     let mut best = None;
     let mut high = 0;
     for origin in s.context["origins"].as_array()? {
         let index = origin["index"].as_u64()? as usize;
         let msg = s.messages.get(index)?;
-        if msg["role"] != "assistant" || index + 2 >= s.messages.len() {
+        if msg["role"] != "assistant" {
             continue;
         }
         for line in msg["content"].as_str()?.lines() {
@@ -77,7 +75,7 @@ fn relevant(s: &State) -> Option<(&Value, &str)> {
             let score = terms(&lowered)
                 .filter(|word| keywords.contains(word))
                 .count();
-            if score > 0 && score >= high {
+            if (score > 0 && score >= high) || (generic && reduce::decision(&lowered)) {
                 best = Some((origin, line));
                 high = score;
             }
@@ -92,6 +90,7 @@ pub(crate) async fn surface(
     b: &Backend,
     req: &mut Value,
     usable: usize,
+    prefix: Option<&mut backend::Prefix>,
 ) -> Result<Option<(Vec<u32>, Value)>> {
     let Some((origin, line)) = relevant(s) else {
         return Ok(None);
@@ -121,10 +120,42 @@ pub(crate) async fn surface(
         messages.len() - 1,
         json!({"role":"assistant","content":text}),
     );
-    let ids = b.tokens(&candidate).await?;
+    let ids = b.token_ids(&candidate, prefix).await?;
     if ids.len() > usable {
         return Ok(None);
     }
     *req = candidate;
     Ok(Some((ids, origin.clone())))
+}
+
+#[test]
+fn latest_excerpt_matches_specific_and_topic_free_decision_questions() {
+    let decision = "Decision: choose the amber queue.";
+    let mut s = State {
+        messages: vec![
+            json!({"role":"assistant","content":"Decision: choose the blue queue."}),
+            json!({"role":"user","content":"Reconsider."}),
+            json!({"role":"assistant","content":format!("[…]\n{decision}\nNext step: run tests.")}),
+            json!({"role":"user","content":""}),
+        ]
+        .into(),
+        context: json!({"origins":[{"index":0},{"index":2}]}),
+        ..Default::default()
+    };
+    for query in [
+        "What queue did we decide on earlier?",
+        "What did we decide earlier?",
+    ] {
+        s.messages.get_mut(3).unwrap()["content"] = json!(query);
+        assert_eq!(relevant(&s).map(|(_, line)| line), Some(decision));
+    }
+    for query in [
+        "What parser did we decide on earlier?",
+        "Inspect the queue.",
+        "Earlier?",
+        "Decide.",
+    ] {
+        s.messages.get_mut(3).unwrap()["content"] = json!(query);
+        assert!(relevant(&s).is_none());
+    }
 }

@@ -1,11 +1,11 @@
 """Regression cases for the public CLI with disposable sessions and no model."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from terminal import BIN, ESC, Terminal
@@ -87,7 +87,9 @@ class Regressions(unittest.TestCase):
         # A newer read-only group can be archived while an edit result stays active.
         self.script.write_text(json.dumps([response("read_range"), response()]))
         _, compact, results = self.chat("inspect", "/compact", "/context results")
-        key = results["results"][-1]["key"]
+        row = results["results"][-1]
+        self.assertEqual(row["later_text_bytes"], len("finished") + len("inspect") + len("finished"))
+        key = row["key"]
         _, recall, *_ = self.chat("/context omit " + key, "/recall compact", "/fork omitted",
                                   "/restore last", "/compact")
         self.assertEqual(recall["compaction"]["archive"], compact["last"]["archive"])

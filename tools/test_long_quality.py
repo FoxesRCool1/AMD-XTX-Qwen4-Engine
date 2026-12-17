@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import long_quality as bench
 import lq_cases as suite
 import lq_report as report
+import lq_verify as screening
 
 
 class SourceTests(unittest.TestCase):
@@ -41,6 +42,8 @@ class SourceTests(unittest.TestCase):
                     if q.tag == "absent":
                         identifier = re.search(r"cfg_\d+", q.question)[0]
                         self.assertNotRegex(dense, rf"\b{identifier}\b")
+                    if q.lookup is not None:
+                        self.assertRegex(q.question, rf"\b{re.escape(q.lookup[1])}\b")
                     if q.tag == "caller":
                         callee = re.search(r"emit_\d+", q.question)[0]
                         actual = re.findall(
@@ -90,6 +93,61 @@ class GradeTests(unittest.TestCase):
         self.assertFalse(suite.grade("[]", "stop", [], True)["exact"])
         self.assertFalse(suite.grade("[]", "stop", ["x"])["exact"])
         self.assertTrue(suite.grade("[]", "stop", [])["exact"])
+
+
+class ScreeningTests(unittest.TestCase):
+    def test_exact_lookup(self):
+        index = screening.index_archive(
+            'const char* setting_old = "a";\n'
+            'const char* setting2 = "b";\n'
+            '// const char* setting = "ignored";\n'
+            "// version revision 10 sets release ID 123\n"
+            "// version revision 9 sets release ID 456\n"
+        )
+        self.assertEqual(screening.resolve(index, ("constant", "setting")), ())
+        self.assertEqual(screening.resolve(index, ("constant", "setting2")), ("b",))
+        self.assertEqual(screening.resolve(index, ("latest", "version")), ("123",))
+        self.assertIsNone(screening.resolve(index, None))
+        self.assertIsNone(screening.latest([(2, "a"), (2, "b")]))
+
+    def test_shape_and_absence(self):
+        check = screening.verify
+        self.assertIsNone(check('["x"]', "stop", False))
+        self.assertIsNone(check("[]", "stop", False, matches=()))
+        self.assertEqual(check('["x"]', "stop", False, matches=()), "absent key")
+        self.assertEqual(
+            check("[]", "stop", False, matches=("x",)), "empty despite match"
+        )
+        for text in ('{"answer": "x"}', '["x", "x"]', "[1]", '["x"] extra'):
+            self.assertTrue(check(text, "stop", False))
+        self.assertTrue(check("[]", "length", False))
+        self.assertTrue(check("[]", "stop", True))
+
+    def test_ordered_integers(self):
+        def verify(text):
+            return screening.verify(
+                text, "stop", False, item_type=int, unique=False, matches=(1, 2)
+            )
+
+        self.assertIsNone(verify("[1, 2]"))
+        self.assertEqual(verify("[1, 3]"), "source mismatch at item 2")
+        self.assertTrue(verify("[true, 2]"))
+        self.assertTrue(verify("[1]"))
+
+    def test_latest_date_in_request_order(self):
+        lines = [
+            "Deployment record 2025-11-02 | service west | release ID 14",
+            "Deployment record 2025-11-02 | service east | release ID 11",
+            "Deployment record 2025-11-01 | service west | release ID 99",
+            "Deployment record 2025-11-03 | service east | release ID 10",
+        ]
+        keys = ["east", "west", "unknown"]
+        for records in [lines, reversed(lines)]:
+            self.assertEqual(screening.deployments(keys, records), (10, 14, None))
+        lines.append("Deployment record 2025-11-03 | service east | release ID 13")
+        self.assertEqual(screening.deployments(keys, lines), (None, 14, None))
+        with self.assertRaises(ValueError):
+            screening.deployments(keys, ["bad input"])
 
 
 class ByteTokenizer:

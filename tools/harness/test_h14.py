@@ -176,7 +176,7 @@ class StableResults(unittest.TestCase):
             self.assertEqual(saved["tests"][-1], evidence[0])
             log = (obj / evidence[0]["artifact"]).read_bytes()
             self.assertEqual(hashlib.sha256(log).hexdigest(), evidence[0]["artifact"])
-            self.assertIn(b"Ran 1 test in ", log)
+            self.assertRegex(log, rb"Ran [1-9]\d* tests? in ")
         prompts = [v["prompt"] for k, v, _ in events if k == "request"]
         self.assertEqual(len(prompts), 3)
         return prompts, messages, evidence[0]
@@ -198,6 +198,18 @@ class StableResults(unittest.TestCase):
         self.assertIn("Ran 1 test in ", evidence["tail"])
         _, old, raw = self.replay("control", "two", stable=False)
         self.assertEqual(json.loads(old[2]["content"]), raw)
+
+    def test_middle_failure_and_outcome_share_the_existing_budget(self):
+        (self.project / "test_failure.py").write_text(
+            "import unittest\nclass Test(unittest.TestCase):\n"
+            "    def test_first(self): self.fail('expected 712')\n"
+            "    def test_second(self): self.fail('後' * 2000)\n"
+        )
+        _, messages, evidence = self.replay("diagnostic", "two")
+        for result in [evidence, json.loads(messages[2]["content"]), json.loads(messages[4]["content"])]:
+            self.assertLessEqual(len(result["tail"].encode()), 2048)
+            self.assertIn("expected 712", result["tail"])
+            self.assertIn("FAILED (failures=2)", result["tail"])
 
     def test_check_timing(self):
         # The same immutable file sleeps for different durations across the two

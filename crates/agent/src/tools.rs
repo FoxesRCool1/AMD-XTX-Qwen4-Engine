@@ -180,12 +180,12 @@ pub fn read_key(s: &State, name: &str, a: &Value) -> Option<String> {
         "read_range" if s.repo_tools && repository::artifact_id(a).is_some() => return None,
         "read_range" if s.repo_tools && s.edit_handles => json!(["repo-handles-v2", a]),
         "read_range" | "list_files" | "search" if s.repo_tools => json!(["repo-v1", a]),
-        // Old memos only marked byte truncation, even for partial ranges.
-        "read_range" => json!(["range-v2", a["path"], range(a)]),
-        "document_read" => json!(["range-v2", a["id"], range(a)]),
-        "list_files" => json!(range(a).0),
-        "git_diff" => json!(fingerprint(&s.base)),
-        "search" | "document_search" => a.clone(),
+        // Earlier memos cut through lines and hid later hits and changes.
+        "read_range" => json!(["range-v3", a["path"], range(a)]),
+        "document_read" => json!(["range-v3", a["id"], range(a)]),
+        "list_files" => json!(["list-v2", range(a).0]),
+        "git_diff" => json!(["diff-v2", fingerprint(&s.base)]),
+        "search" | "document_search" => json!(["search-v2", a]),
         _ => return None,
     };
     Some(hash(
@@ -203,14 +203,16 @@ pub fn read(obj: &Objects, s: &State, name: &str, a: &Value) -> Result<Value> {
     let mut result = json!({"snapshot":fingerprint(&s.tree)});
     let mut partial = false;
     let text = match name {
-        "list_files" => s
-            .tree
-            .keys()
-            .skip(start - 1)
-            .take(200)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n"),
+        "list_files" => {
+            partial = s.tree.len() > start - 1 + 200;
+            s.tree
+                .keys()
+                .skip(start - 1)
+                .take(200)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
         "git_diff" => obj.diff(&s.base, &s.tree)?,
         "read_range" | "document_read" => {
             let id = if name == "read_range" {
@@ -239,7 +241,11 @@ pub fn read(obj: &Objects, s: &State, name: &str, a: &Value) -> Result<Value> {
                 .map(|(i, l)| format!("{}: {l}", i + 1))
                 .collect::<Vec<_>>()
                 .join("\n");
-            partial = start != 1 || lines.next().is_some();
+            let more = lines.next().is_some();
+            partial = start != 1 || more;
+            if more && text.len() <= excerpt::PREVIEW {
+                result["next_start"] = json!(end + 1);
+            }
             text
         }
         "search" | "document_search" => {
@@ -259,11 +265,22 @@ pub fn read(obj: &Objects, s: &State, name: &str, a: &Value) -> Result<Value> {
             };
             'files: for (p, id) in files {
                 for (i, l) in obj.text(id)?.lines().enumerate() {
-                    if l.contains(q) {
+                    if let Some(at) = l.find(q) {
+                        let from = if at + q.len() <= 512 {
+                            0
+                        } else {
+                            l.ceil_char_boundary(
+                                at.saturating_sub(128.min(512usize.saturating_sub(q.len()))),
+                            )
+                        };
+                        let to = l.floor_char_boundary(from + 512);
+                        partial |= from > 0 || to < l.len();
                         hits.push_str(&format!(
-                            "{p}:{}: {}\n",
+                            "{p}:{}: {}{}{}\n",
                             i + 1,
-                            &l[..l.floor_char_boundary(512)]
+                            if from > 0 { "…" } else { "" },
+                            &l[from..to],
+                            if to < l.len() { "…" } else { "" }
                         ));
                         if hits.len() > 1 << 20 {
                             hits.push_str("[search limit]");
@@ -277,8 +294,24 @@ pub fn read(obj: &Objects, s: &State, name: &str, a: &Value) -> Result<Value> {
         _ => bail!("unknown tool"),
     };
     result["artifact"] = json!(obj.put(&text)?);
-    result["truncated"] = json!(partial || text.len() > 4096);
-    result["preview"] = json!(&text[..text.floor_char_boundary(4096)]);
+    result["truncated"] = json!(partial || text.len() > excerpt::PREVIEW);
+    result["preview"] = match name {
+        "read_range" | "document_read" | "list_files" => {
+            // These tools accept a one-based start. Leave the last line
+            // for the next page instead of displaying a partial path or edit.
+            let mut shown = &text[..text.floor_char_boundary(excerpt::PREVIEW)];
+            if shown.len() < text.len()
+                && let Some((lines, _)) = shown.rsplit_once('\n')
+            {
+                shown = lines;
+                result["next_start"] = json!(start + shown.lines().count());
+            } else if name == "list_files" && partial {
+                result["next_start"] = json!(start + shown.lines().count());
+            }
+            json!(shown)
+        }
+        _ => json!(excerpt::edges(&text, excerpt::PREVIEW)),
+    };
     Ok(result)
 }
 pub async fn execute(

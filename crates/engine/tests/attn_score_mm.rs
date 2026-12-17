@@ -12,6 +12,9 @@
 use engine::attn::{AttnKernels, SCORE_MM_KT, TOP_BLOCKS};
 use gpu::{Gpu, Heap, Staging};
 
+#[path = "attn_score_mm/selection.rs"]
+mod selection;
+
 const TOL: f64 = 2e-6;
 const C: u64 = 64;
 const MAXB: u32 = 32_768;

@@ -1,38 +1,17 @@
 //! Exercise admission through the real router and capture the IDs at dispatch.
 //! The stand-in worker never loads weights onto a device or executes tools.
 use super::*;
-use server::{api, worker};
-use std::sync::{Arc, mpsc};
 
 #[tokio::test]
 async fn counted_cached_and_dispatched_prompts_agree() -> Result<()> {
-    let Some(path) = model::gguf::locate::model() else {
-        return Ok(());
-    };
-    let model = model::gguf::Model::open(path)?;
-    let (tx, rx) = mpsc::channel();
-    let mut app = api::App::new(&model, 131072, tx, Arc::default()).map_err(anyhow::Error::msg)?;
-    app.config = json!({
+    let Some((mut b, prompts, worker)) = Backend::recording_native(json!({
         "profile":"Qwen4-35B-A3B UD-IQ4_XS","seq_ctx":131072,"seqs":1,
         "ngram":{"primary_sha256":PRIMARY},
         "capabilities":{"schema":1,"native_qwen4":true,"internal_positions":0}
-    });
-    let answer = app.tok.encode("</think>ok", true);
-    let (sent, prompts) = mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        while let Ok(worker::Command::Gen(mut job)) = rx.recv() {
-            let prompt_n = job.req.prompt.len();
-            sent.send(job.req.prompt).unwrap();
-            job.sink.tokens(&answer);
-            job.sink.finish(Ok(worker::GenStats {
-                prompt_n,
-                predicted_n: answer.len(),
-                eog: true,
-                ..Default::default()
-            }));
-        }
-    });
-    let mut b = Backend::native(api::router(Arc::new(app)));
+    }))?
+    else {
+        return Ok(());
+    };
     let config = b.config().await?;
     let mut prefix = Prefix::default();
     let mut requests = Vec::new();
@@ -51,6 +30,8 @@ async fn counted_cached_and_dispatched_prompts_agree() -> Result<()> {
         json!({"role":"assistant","content":"ok"}),
         json!({"role":"user","content":"<|im_end|>"}),
     ]);
+    requests.push(next.clone());
+    next["messages"][1]["content"] = json!("Shorter historical response.");
     requests.push(next);
     for name in ["qwen-toolcall", "qwen-patch", "qwen-memory"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -68,6 +49,14 @@ async fn counted_cached_and_dispatched_prompts_agree() -> Result<()> {
         }
         if i == 2 {
             assert!(ids.starts_with(&previous));
+        }
+        if i == 3 {
+            let preview = b.preview(req).await?;
+            let cuts = Vec::deserialize(&preview["segments"])?;
+            let (_, bytes, reused) =
+                prefix.shared_segments(preview["prompt"].as_str().unwrap(), &cuts);
+            assert!(bytes > 4096 && reused > 1000 && reused < ids.len());
+            assert_eq!(ids[..reused], previous[..reused]);
         }
         for _ in 0..2 {
             let cached = b

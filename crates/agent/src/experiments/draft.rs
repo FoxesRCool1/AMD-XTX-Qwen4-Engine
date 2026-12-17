@@ -1,6 +1,7 @@
 //! Only a local chat with native warm-up needs to read a line while
 //! another is pending. Dropping the warm request drops its CancelOnDrop.
 use super::*;
+use crate::inference::TokenCounter;
 use std::io::{self, BufRead};
 use tokio::sync::mpsc;
 
@@ -177,7 +178,11 @@ impl Job<'_> {
         projected
             .book
             .render(req["messages"].as_array_mut().unwrap())?;
-        let mut ids = self.backend.tokens(&req).await?;
+        let mut prefix = self.db.prefix.clone();
+        let mut ids = self
+            .backend
+            .token_ids(&req, prefix.enabled(&config))
+            .await?;
         let usable = self
             .backend
             .plan(
@@ -199,9 +204,15 @@ impl Job<'_> {
             projected
                 .messages
                 .push(json!({"role":"user","content":text}));
-            if let Some((with_quote, _)) =
-                context::recall::surface(&self.db.obj, &projected, self.backend, &mut req, usable)
-                    .await?
+            if let Some((with_quote, _)) = context::recall::surface(
+                &self.db.obj,
+                &projected,
+                self.backend,
+                &mut req,
+                usable,
+                prefix.enabled(&config),
+            )
+            .await?
             {
                 ids = with_quote;
             }

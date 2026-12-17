@@ -180,8 +180,11 @@ pushes or resets Git. [How this was checked](h00-06/user-work.md).
 | `/diff ID`, `/pick ID@TARGET` | Preview incoming code since the fork and check it in isolation. Requires `--mode isolated-edit --check KIND` for pick. Only a passing candidate changes the isolated tree. |
 
 The check record includes the command, branch, snapshot, status, duration,
-bounded log hash and tail. Of more than 512 KiB on one stream the middle is
-left out, and `left_out` gives the number of bytes. A current passing command is evidence only for
+bounded log hash and a `tail` of up to 2,048 UTF-8 bytes. If a failure would
+fall outside that tail, the view includes an earlier diagnostic and the
+final outcome. `[…]` marks gaps. Each stream retains up to 512 KiB of
+output in the artifact. When the middle is omitted, `left_out` counts the
+missing bytes. A current passing command is evidence only for
 that command in the isolated snapshot. Inspect any failures, skipped tests
 and output. The model's prose is unverified. A side question about the live
 user checkout requires a fresh snapshot. Ctrl+C, SIGTERM, SIGHUP
@@ -189,6 +192,12 @@ or cancel stops a running turn and settles a running check. If status lists an u
 restore a completed ID from tree before retrying. No implicit tool retries.
 
 ### Paged search and reads
+
+Default local previews use at most 4,096 UTF-8 bytes. For a long file,
+document or path listing, pass `next_start` as `start` when available.
+A single oversized line can still be cut. Search shows the area around
+a match on long lines. Large search results and diffs show both ends.
+The optional repository tools below have their own page sizes.
 
 ```sh
 "$engine" agent run --workspace "$DEMO_REPO" --repo-tools \
@@ -653,10 +662,19 @@ of the same-seed result.
 
 `/context` reports the last input, reserve and free space in tokens. The
 stages are `warn` at 70%, `prepare` at 82% and `reduce` at 92% of the
-usable window. The agent tries up to three candidate prompts, aiming for
-60% occupancy. It first tries shortening a new tool result, then revisits
-older groups. It can defer a costly rewrite while the full prompt still
-fits. Explicit `/compact` accepts the first validated reduction.
+usable window. The agent tries up to three candidate prompts. After a
+cache hit on the same backend it leaves earlier history intact while the
+input fits, though it may shorten a new tool result. On overflow it tries
+a recent suffix first and stops at the first fitting reduction. Without a
+warm cache it aims for 60% occupancy. Failed automatic probes leave a
+fitting original prompt usable. Explicit `/compact` accepts the first
+validated reduction and reports validation failures.
+
+On the verified Qwen4 tokenizer, probes can reuse unchanged text through
+a complete message boundary. This saves tokenizer work. The model still
+needs to prefill from the first changed token. Before `/context omit KEY`,
+`/context results` shows how much message text follows each tool result.
+Those bytes exclude template overhead, tool arguments and attachments.
 
 User messages and pins stay verbatim. Calls and results stay together,
 and incomplete groups block a rewrite. Long logs keep the outcome,
@@ -672,7 +690,9 @@ zero-based `original_index` in `messages`. For an explicit history question
 in English or German the agent can quote one matching assistant line
 beside the question. It checks the original archive and token budget first.
 The quote is temporary and its source appears under `recall`. Matching
-uses keywords and can miss unmarked decisions.
+uses keywords and can miss unmarked decisions. A question such as
+“What did we decide earlier?” can retrieve the latest marked decision
+from an excerpt, including one in the preceding assistant answer.
 
 Under `last`, `common_prefix` compares the old and new rendered tokens.
 `lost` counts the old suffix after their first difference. `cache_before`

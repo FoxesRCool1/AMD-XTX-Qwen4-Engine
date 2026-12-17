@@ -198,7 +198,7 @@ pub async fn run(
     let mut result = json!({"command":args,"scope":check,"environment":"bwrap-v1 /work","snapshot":fingerprint(tree),
         "exit":status.code(),"passed":valid && status.success(),"valid":valid,"finished":stamp(),
         "missing":missing,
-        "duration_ms":start.elapsed().as_millis(),"artifact":obj.put(&log)?,"tail":tail(&s,2048)});
+        "duration_ms":start.elapsed().as_millis(),"artifact":obj.put(&log)?,"tail":excerpt::check(&s)});
     if cut + cut_err > 0 {
         result["left_out"] = json!(cut + cut_err);
     }

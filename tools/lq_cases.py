@@ -64,6 +64,9 @@ class Case:
     answers: tuple
     evidence: tuple
     distractors: tuple = ()
+    # Optional, source-checkable request (operation, exact identifier).
+    # Never rendered or used by the frozen grader.
+    lookup: tuple[str, str] | None = None
 
 
 def documents(split):
@@ -96,7 +99,15 @@ def cases(seed):
     for term, clue in rng.sample(items, 5):
         for _ in range(2):
             name, value = code("cfg_"), code()
-            result.append(Case("single", lookup(name), (value,), (const(name, value),)))
+            result.append(
+                Case(
+                    "single",
+                    lookup(name),
+                    (value,),
+                    (const(name, value),),
+                    lookup=("constant", name),
+                )
+            )
             missing = code("cfg_")
             result.append(
                 Case(
@@ -105,6 +116,7 @@ def cases(seed):
                     (),
                     (),
                     (const(missing + "_old", code()),),
+                    lookup=("constant", missing),
                 )
             )
 
@@ -127,6 +139,7 @@ def cases(seed):
                 (value,),
                 (const(key, value),),
                 tuple(const(key + s, code()) for s in ("_tmp", "_v2", "0")),
+                lookup=("constant", key),
             )
         )
 
@@ -140,6 +153,7 @@ def cases(seed):
                 f"For {key}, give the release ID at the largest revision number, regardless of file order.",
                 (records[-1][1],),
                 lines,
+                lookup=("latest", key),
             )
         )
 

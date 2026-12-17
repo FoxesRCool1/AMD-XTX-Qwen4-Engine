@@ -209,8 +209,8 @@ impl Ui {
                         if let Some(key) = row["key"].as_str() {
                             rows.push((
                                 format!(
-                                    "Omit {} · {} bytes · keep snapshot",
-                                    row["name"], row["bytes"]
+                                    "Omit {} · {} bytes · reprocess {} later text bytes",
+                                    row["name"], row["bytes"], row["later_text_bytes"]
                                 ),
                                 format!("/context omit {key}"),
                             ));

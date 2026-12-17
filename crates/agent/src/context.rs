@@ -116,7 +116,12 @@ pub async fn fit(
     let old = b.token_ids(req, db.prefix.enabled(config)).await?;
     let count = old.len();
     let estimated = config["estimated"] == true || old.contains(&u32::MAX);
-    let cache = cache::compatible(s, config);
+    let cache = if req["cache_prompt"] == false {
+        &Value::Null
+    } else {
+        cache::compatible(s, config)
+    };
+    let warm = cache::warm_input(cache, count);
     let mut report = json!({"input":count,"reserve":reserve,"window":ctx,"stage":stage(count, usable),
         "last":s.context["last"],"origins":s.context["origins"],"cache":cache,
         "free":usable.saturating_sub(count),"estimated":config["estimated"]==true,"prefix_estimated":estimated});
@@ -124,11 +129,24 @@ pub async fn fit(
     if plan.internal > 0 || config["limits"]["uncertainty_tokens"].is_u64() {
         report["plan"] = json!(plan);
     }
-    if reference || (!force && stage(count, usable) != "reduce") {
+    let incoming_tool = s.messages.last().is_some_and(|m| m["role"] == "tool");
+    let protect = !reference && !force && warm > 0 && count <= usable;
+    if protect && reduces(count, usable) {
+        report["deferred"] = json!({"reason":"warm_prefix","warm_input":warm});
+    }
+    if reference || (!force && !reduces(count, usable)) || (protect && !incoming_tool) {
         plan.check(count)?;
         if !reference
             && !force
-            && let Some((ids, origin)) = recall::surface(&db.obj, s, b, req, usable).await?
+            && let Some((ids, origin)) = recall::surface(
+                &db.obj,
+                s,
+                b,
+                req,
+                usable,
+                db.prefix.clone().enabled(config),
+            )
+            .await?
         {
             report["recall"] = origin;
             report["input"] = json!(ids.len());
@@ -150,7 +168,16 @@ pub async fn fit(
     let mut probes = 0;
     let mut last_error = None;
     let mut smallest = count;
-    for pass in reduce::PASSES {
+    for mut pass in reduce::PASSES {
+        // While the original fits, only shorten the incoming result. On
+        // overflow spend the first probe on the end of the warm history.
+        if protect && pass != reduce::Pass::Trim {
+            break;
+        }
+        let preserve_frames = !force && warm > 0 && pass == reduce::Pass::Trim;
+        if preserve_frames && !incoming_tool && count > usable {
+            pass = reduce::recent(&s.messages, count - usable);
+        }
         if pass == reduce::Pass::KeepLatest {
             if best.is_some() {
                 break;
@@ -170,9 +197,11 @@ pub async fn fit(
             continue;
         };
         session::validate_messages(&candidate.messages)?;
-        compacted.render(candidate.request["messages"].as_array_mut().unwrap())?;
+        let book = if preserve_frames { &s.book } else { &compacted };
+        book.render(candidate.request["messages"].as_array_mut().unwrap())?;
         probes += 1;
-        let ids = match b.tokens(&candidate.request).await {
+        let mut probe = db.prefix.clone();
+        let ids = match b.token_ids(&candidate.request, probe.enabled(config)).await {
             Ok(ids) => ids,
             Err(e) => {
                 last_error = Some(e);
@@ -184,13 +213,21 @@ pub async fn fit(
         if size >= count || size > usable {
             continue;
         }
-        best = Some((candidate, ids));
-        if force || pass == reduce::Pass::KeepLatest || size as u128 * 10 <= usable as u128 * 6 {
+        best = Some((candidate, ids, probe, preserve_frames));
+        if force
+            || warm > 0
+            || pass == reduce::Pass::KeepLatest
+            || size as u128 * 10 <= usable as u128 * 6
+        {
             break;
         }
     }
-    let Some((mut candidate, ids)) = best else {
-        if let Some(e) = last_error {
+    let Some((mut candidate, ids, probe, preserve_frames)) = best else {
+        // A speculative rewrite cannot invalidate a prompt we already
+        // admitted. An explicit /compact still needs to report its failure.
+        if let Some(e) = last_error
+            && (force || count > usable)
+        {
             return Err(e.context("cannot validate compaction"));
         }
         if count > usable {
@@ -203,7 +240,7 @@ pub async fn fit(
     let estimated = estimated || ids.contains(&u32::MAX);
     let elapsed = start.elapsed().as_secs_f64() * 1000.;
     let cost = cache::estimate(&report["cache"], count, ids.len(), prefix, elapsed);
-    if !force && count < usable && cost.defer {
+    if protect && (prefix < warm || cost.defer) {
         report["deferred"] = cost.report;
         s.context = report;
         return Ok(old);
@@ -221,7 +258,9 @@ pub async fn fit(
     // revision. Every newly created link points into the complete archive.
     db.verify_objects(&mut next)?;
     next.messages = candidate.messages.into();
-    next.book = compacted;
+    if !preserve_frames {
+        next.book = compacted;
+    }
     db.obj.get(&archive)?;
     db.save_compaction(s, &mut next, force, |source, next| {
         for origin in &mut candidate.origins {
@@ -239,6 +278,7 @@ pub async fn fit(
             "elapsed_ms":start.elapsed().as_millis()
         });
         report["input"] = json!(ids.len());
+        report.as_object_mut().unwrap().remove("deferred");
         report["prefix_estimated"] = json!(estimated);
         report["free"] = json!(usable - ids.len());
         report["last"] = info.clone();
@@ -252,6 +292,7 @@ pub async fn fit(
         next.context = report;
         info
     })?;
+    db.prefix = probe;
     *s = next;
     *req = candidate.request;
     Ok(ids)

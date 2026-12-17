@@ -46,7 +46,7 @@ pub(crate) fn check_tail(obj: &workspace::Objects, check: &Value) -> Result<Valu
     };
     let bytes = obj.get(id)?;
     let raw = String::from_utf8_lossy(&bytes);
-    Ok(json!(tail(&normalize(&raw), 2048)))
+    Ok(json!(excerpt::check(&normalize(&raw))))
 }
 
 fn decimal(s: &str) -> bool {

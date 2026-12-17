@@ -55,15 +55,19 @@ pub struct Cost {
     pub defer: bool,
 }
 
+pub fn warm_input(last: &Value, old: usize) -> usize {
+    if last["cached"].as_u64().unwrap_or_default() > 0 {
+        old.min(last["input"].as_u64().unwrap_or_default() as usize)
+    } else {
+        0
+    }
+}
+
 pub fn estimate(last: &Value, old: usize, new: usize, prefix: usize, elapsed_ms: f64) -> Cost {
     // Compare the estimated extra fresh tokens with one future full
     // re-prefill of the saved text. A warm cache is never assumed to exist
     // without an observed hit. This is a heuristic, not a latency prediction.
-    let warm = if last["cached"].as_u64().unwrap_or_default() > 0 {
-        old.min(last["input"].as_u64().unwrap_or_default() as usize)
-    } else {
-        0
-    };
+    let warm = warm_input(last, old);
     let extra = (new - prefix.min(warm)).saturating_sub(old - warm);
     let saved = old - new;
     let per_token = last["fresh"]

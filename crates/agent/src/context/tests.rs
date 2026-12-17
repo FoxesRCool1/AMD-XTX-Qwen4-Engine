@@ -123,6 +123,32 @@ fn five_cycles_preserve_media_corrections_and_open_groups() {
 }
 
 #[test]
+fn recent_reduction_keeps_prior_groups_and_paired_results_together() -> Result<()> {
+    let s = State {
+        messages: vec![
+            json!({"role":"user","content":"inspect"}),
+            json!({"role":"assistant","content":"","tool_calls":[call("a","read_range")]}),
+            result("a", "read_range", json!({"preview":"a".repeat(3000)})),
+            json!({"role":"assistant","content":"","tool_calls":[call("b","search"),call("c","read_range")]}),
+            result("b","search",json!({"preview":"found"})),
+            result("c","read_range",json!({"preview":"c".repeat(2400)})),
+            json!({"role":"assistant","content":"latest".repeat(300)}),
+            json!({"role":"user","content":"continue"}),
+        ].into(),
+        context: json!({"origins":[{"index":2,"original_index":5,"source":3}]}),
+        ..Default::default()
+    };
+    let pass = reduce::recent(&s.messages, 200);
+    let c = Candidate::build(&s, &request(&s), pass, false)?.unwrap();
+    session::validate_messages(&c.messages)?;
+    assert_eq!(&c.messages[..3], &s.messages[..3]);
+    assert_eq!(&c.messages[3..], &s.messages[6..]);
+    assert_eq!(c.origins[0], s.context["origins"][0]);
+    assert_eq!(c.removed, 1);
+    Ok(())
+}
+
+#[test]
 fn tight_input_preserves_completed_failure_and_recent_answer_when_possible() {
     let s = State {
         messages: vec![

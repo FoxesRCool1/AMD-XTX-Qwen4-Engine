@@ -2,15 +2,15 @@
 //! The last validated template, including its tool definitions, is data.
 use super::*;
 use tokio::sync::watch;
-mod template;
-pub(crate) use template::Header;
+mod header;
+pub(crate) use header::Header;
 
 #[derive(Clone)]
 pub struct Snapshot {
     pub id: i64,
     pub req: Value,
     pub config: Value,
-    setup: Option<template::Setup>,
+    setup: Option<header::Setup>,
     admitted: Option<watch::Receiver<bool>>,
 }
 

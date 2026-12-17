@@ -161,6 +161,23 @@ class Repository(unittest.TestCase):
         self.assertEqual(fixture.digest(full["preview"]), key)
         self.assertNotIn("version", part)
 
+    def test_default_preview_keeps_complete_lines_and_exposes_late_hits(self):
+        lines = ["hit " + "愛" * 100 for _ in range(25)]
+        self.file.write_text("\n".join(lines))
+        (self.project / "z.py").write_text("前" * 500 + "hit final\n")
+        page, matches = self.replay(read(), search(), flags=())
+        for result in [page, matches]:
+            self.assertTrue(result["truncated"])
+            self.assertLessEqual(len(result["preview"].encode()), 4096)
+        n = page["next_start"]
+        self.assertEqual(page["preview"].splitlines()[-1], f"{n-1}: {lines[n-2]}")
+        rest = self.replay(read(start=n), flags=())[-1]
+        self.assertTrue(rest["preview"].startswith(f"{n}: {lines[n-1]}"))
+        self.assertIn("a.py:1: hit", matches["preview"])
+        self.assertIn("[…]", matches["preview"])
+        self.assertIn("z.py:1: …", matches["preview"])
+        self.assertIn("hit final", matches["preview"])
+
     def test_reject_sibling_artifact_and_damaged_object(self):
         self.replay(listing())
         self.command("fork", "sibling")
