@@ -57,13 +57,26 @@ timeout for ordinary unload when jobs may run long.
 
 On SIGINT or SIGTERM the Linux server drops connections, cancels requests
 and joins its engine worker. A stopped process releases mappings and the
-listener. A hard kill has no graceful teardown. Checkpoint publication and
+listener. SIGHUP and a hard kill have no graceful teardown, the driver frees the card. Checkpoint publication and
 restart are covered separately in the [resource report](resource-integrity-report.md).
 
 `GET /health` includes `loaded` and `pending`. The latter counts queued and
 running generation requests. A server that is preloading can report both
 `loaded: false` and `pending: 0` until the model is ready.
 Lazy loading, idle unload and a temporary shortage of VRAM leave health at HTTP 200.
+After a refused load for insufficient memory, the response includes `load_refused: true`
+until a successful load. This reports the last attempt. Memory may already be available
+again. `crimson agent doctor` reports the last probe under `engine.availability`.
+Even `loaded` leaves inference untested. Only a completed request establishes that
+the worker could serve that request.
+
+On a device memory refusal the local agent lists up to five large AMD allocations
+(at least 256 MiB each) visible under the same Linux user. Each line gives the
+executable, PID, MiB and PCI device. Shared allocations may overlap. The agent
+suggests `POST /unload` for an idle standalone server or `/sleep` inside a private
+native chat. Verify the process and endpoint before acting. No process is stopped
+automatically. These local details stay out of HTTP responses and session records.
+
 After a fatal engine error or worker exit, both `/health` and `/` return HTTP 503
 with `"status":"stopped"`. Check the logs before restarting. The server checks
 the Vulkan loader and device selection before listening. `--print-config` skips this check.
@@ -99,7 +112,9 @@ reused and generated token counts, reasoning budget, queue time, compaction,
 agent count, outcome and fallback. Unknown fields are null. The server
 cannot infer agent count or client compaction from arbitrary HTTP requests.
 The records omit prompts and model output. Ordinary startup logs still show
-local paths. Keep stderr private. Round logs use a separate regular file.
+local paths. Keep stderr private. Round logs use a separate regular file. `--round-log`
+adds about 250 bytes per decoding round, holds no text and is never shortened or deleted by the server.
+A log that cannot be written, as on a full disk, loses lines and does not stop the server.
 GGUF targets, including renamed weights, are rejected.
 
 ## Automatic defaults
@@ -114,11 +129,17 @@ prefill automatically. Adding `--kv q8` keeps F16 prefill.
 An explicit `--prefill` takes priority over both the environment and automatic selection.
 
 ```sh
-target/release/amd-engine-server --print-config
-target/release/amd-engine-server --ctx 65536 --kv q8 --temp 0 --print-config
+target/release/crimson server --print-config
+target/release/crimson server --ctx 65536 --kv q8 --temp 0 --print-config
 ```
 
 `--print-config` emits JSON and exits before opening a GPU or a listening socket.
+The `sources` object records how context, KV, draft policy, prefill, sampling,
+cache limits and idle timeout were selected. For instance, `--prefill` overrides
+`PF_F16`, and `PF_MAX_TOK` can set the chunk. Window prefill takes precedence
+over both. Supply exactly two finite margins for `--spec 2` or three for `--spec 3`.
+Explicit `--call-margins` needs three finite values, active drafting and automatic suffixes.
+Conflicting on/off switches and duplicate flags are errors.
 The automatic prefill chunk size stays null until the server can check available VRAM.
 A running server reports its profile and settings under `meta.engine` in `GET /v1/models`.
 
@@ -128,12 +149,12 @@ Sampling flags apply to all modes. A request can still override individual sampl
 
 ## Server options
 
-`amd-engine-server --help` lists every option; an option it does not know is refused. The ones
+`crimson server --help` lists every option; an option it does not know is refused. The ones
 most often needed:
 
 | Flag | Meaning |
 | --- | --- |
-| `--offline` | Require a numeric loopback listener. See [offline scope](setup.md#offline-operation-and-storage). |
+| `--offline` | Require a numeric loopback listener. Inference works as usual. See [offline scope](setup.md#offline-operation-and-storage). |
 | `--diagnostics` | Write a schema 1 JSON record to stderr on generation completion, including failure or disconnect. |
 | `--model FILE\|DIR` | select the first shard directly or search a particular directory |
 | `--ngram FILE` | Override the [host n-gram table](setup.md#choosing-the-host-n-gram-table). Takes priority over `AMD_ENGINE_NGRAM`. |
@@ -222,7 +243,7 @@ The server reassesses the budget on each load, including after an idle unload.
 While unloaded, `/v1/models` reports
 `prefill_chunk_tokens` and `prefill_scratch_bytes` as `null` for automatic selection.
 After loading, check both fields under `data[0].meta.engine`. To reproduce the
-older 1,024-token runs, use `PF_MAX_TOK=1024 target/release/amd-engine-server`.
+older 1,024-token runs, use `PF_MAX_TOK=1024 target/release/crimson server`.
 
 ### Sizing the multi-agent cache
 

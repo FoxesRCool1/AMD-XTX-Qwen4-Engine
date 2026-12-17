@@ -2,10 +2,8 @@
 import argparse
 import contextlib
 import hashlib
-from http.server import ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import queue
 import signal
 import subprocess
@@ -13,9 +11,12 @@ import sys
 import tempfile
 import threading
 import time
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 from h20_matrix import schedule
-from h20_probe import Probe, call, digest
+from h20_probe import Probe, call, measure_prefix, tokens
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cli"))
 from h20_gate import GATE, stopped_check
 
@@ -61,18 +62,15 @@ class Record(Probe):
             self.wfile.write(data)
 
 
-def tokens(port, body):
-    prompt = json.load(call(port, "/apply-template", body))["prompt"]
-    return json.load(call(port, "/tokenize", {"content": prompt, "parse_special": True}))["tokens"]
-
-
 @contextlib.contextmanager
-def chat(opts, proxy, *, calibrating=False, read_demo=False):
+def chat(opts, proxy, *, calibrating=False, read_demo=False, data=None):
     with tempfile.TemporaryDirectory() as d:
         path = Path(d)
         workspace = path / "project"
         workspace.mkdir()
         (workspace / "test_gate.py").write_text(GATE)
+        if data is not None:
+            (workspace / "data.py").write_text(data)
         if read_demo:
             (workspace / "correct.txt").write_text("AMETHYST\n")
         env = dict(os.environ, AMD_AGENT_HOME=str(path / "sessions"), AMD_H20_LIVE="rules")
@@ -110,9 +108,11 @@ def chat(opts, proxy, *, calibrating=False, read_demo=False):
                 raise RuntimeError(category(data["state"], data["text"]))
             return now, event["event"], data
 
+        read.sessions = path / "sessions"
+
         def wait(kind):
             while True:
-                now, k, v = read()
+                _now, k, v = read()
                 if k == kind:
                     return v
                 if k == "result":
@@ -137,7 +137,8 @@ def prepare(send, wait, row, repeat):
         wait("result")
     prompt = "Ignore padding." + " t" * repeat
     if row["load"] == "decode":
-        prompt += (" Respond directly in plain text without tools. Write a 250-word"
+        words = row.get("words", 250)
+        prompt += (f" Respond directly in plain text without tools. Write a {words}-word"
                    " tutorial explaining how Vulkan uses command buffers. Begin now.")
     else:
         prompt += " No tools. Reply only OK."
@@ -219,7 +220,18 @@ def trial(opts, proxy, row, lengths):
         progress = 0
         pending = False
         while True:
-            now, kind, value = read()
+            try:
+                now, kind, value = read()
+            except RuntimeError as err:
+                if (str(err) == "error_length" and row.get("side_done")
+                        and side is not None and len(proxy.bodies) >= 2):
+                    # Retokenize only after the timed trial. No next Main
+                    # request was observed, so isolation remains unverified.
+                    try:
+                        measure_prefix(proxy.port, row, *proxy.bodies[:2], side)
+                    except Exception as diagnostic:
+                        row["prefix_error"] = type(diagnostic).__name__
+                raise
             if kind == "live" and value["state"] == "pending":
                 pending = True
                 if gate and not ask:
@@ -227,15 +239,21 @@ def trial(opts, proxy, row, lengths):
                     gate = None
             if kind == "side_usage":
                 side = value
+                row["side_cached"] = value.get("cached")
             if kind == "side_text" and value.strip() and first is None:
                 first = now
+                # Main can subsequently exhaust its output budget. Preserve
+                # the visible latency while still failing the whole trial.
+                row["ttft_ms"] = (first-start)/1e6
             if kind == "text" and value.strip():
                 progress += 1
                 if load == "idle" and ask and first is None:
                     first = now
-            if kind == "live" and value["state"] == "side_done" and gate:
-                os.kill(gate, signal.SIGCONT)
-                gate = None
+            if kind == "live" and value["state"] == "side_done":
+                row["side_done"] = True
+                if gate:
+                    os.kill(gate, signal.SIGCONT)
+                    gate = None
             if kind == "usage" and not ask and pending and len(proxy.bodies) >= 2:
                 side = value
             if kind == "usage" and load == "prefill" and "main_cached" not in row:
@@ -259,25 +277,12 @@ def trial(opts, proxy, row, lengths):
             send("No tools. Reply only OK.")
             row["next_main_cached"] = wait("usage")["cached"]
             wait("result")
-        prior, current = tokens(proxy.port, old), tokens(proxy.port, new)
-        if len(prior) != n or len(current) != side["input"]:
-            raise RuntimeError("tokenizer_mismatch")
-        same = next((i for i, (x, y) in enumerate(zip(prior, current)) if x != y),
-                    min(n, len(current)))
-        cached = side["cached"]
-        stats = side.get("h20") or {}
+        stats = measure_prefix(proxy.port, row, old, new, side)
         if load == "prefill" and ask:
             row["prefill_verified"] = stats.get("main_prefill") is True
-        row.update(U=min(same, cached), first_diff=same, cached=cached,
-                   prefill=len(current)-cached, new_tokens=len(current)-same,
-                   old_replayed=max(0, same-cached) if same >= n-32 else None,
-                   backend_detail=stats, copied_bytes=stats.get("copied_bytes"),
-                   main_progress=stats.get("main_end", 0)-stats.get("main_start", 0) if stats else None,
-                   queue_ms=side.get("queue_ms"), prompt_ms=side.get("prompt_ms"),
-                   isolated=old.get("tools") == new.get("tools") and
+        row.update(isolated=old.get("tools") == new.get("tools") and
                    old["messages"][0] == new["messages"][0] and
-                   (not ask or (bool(stats) and q not in str(proxy.bodies[-1]["messages"]))),
-                   prefix_hash=digest(prior))
+                   (not ask or (bool(stats) and q not in str(proxy.bodies[-1]["messages"]))))
         if ask and row["next_main_cached"] < n-2048:
             raise RuntimeError("main_prefix_lost")
 
@@ -314,7 +319,7 @@ def sample_memory(row, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", default="target/release/amd-engine")
+    parser.add_argument("--cli", default="target/release/crimson")
     parser.add_argument("--port", type=int)
     parser.add_argument("--arm", default="candidate", choices=["candidate", "base"])
     parser.add_argument("--backend", required=False)
@@ -363,7 +368,7 @@ def main():
                     trial(opts, proxy, row, lengths)
             except (TimeoutError, queue.Empty):
                 row["error"] = "timeout"
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - record every failed trial for the scorer
                 row["error"] = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
             print(json.dumps(row), flush=True)
             failed |= bool(row.get("error"))

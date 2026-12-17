@@ -60,10 +60,18 @@ pub async fn step(chat: &mut chat::Chat, line: &str, seq: &mut u64) -> Result<()
     let (feed, mut rx) = Feed::new(chat.db.head);
     feed.seq.set(*seq);
     let mut request = Value::Null;
+    let cancel = chat.db.cancel.clone();
+    let mut lost = None;
     let mut print = |e: Value| {
         *seq = e["seq"].as_u64().unwrap();
         request = e["request"].clone();
-        println!("{e}");
+        // Nobody reads any more. Close the turn like any other cancelled one.
+        if let Err(e) = say(e)
+            && lost.is_none()
+        {
+            lost = Some(e);
+            let _ = fs::write(&cancel, "cancel");
+        }
     };
     let result = {
         let work = FEED.scope(feed, async {
@@ -104,8 +112,7 @@ pub async fn step(chat: &mut chat::Chat, line: &str, seq: &mut u64) -> Result<()
             row["error"] = json!(format!("{e:#}"));
         }
     }
-    println!("{row}");
-    Ok(())
+    lost.map_or_else(|| say(row), Err)
 }
 
 pub fn metrics(r: &wire::Reply, wall: f64) -> Value {

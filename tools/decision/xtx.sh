@@ -9,7 +9,7 @@ mkdir -p "$out"
 exec 9>target/decision-xtx.lock
 flock -n 9
 gpu=/sys/class/drm/card1/device
-if systemctl --user is-active --quiet llama-swap || pgrep -x 'llama-server|amd-engine-serv' >/dev/null; then
+if systemctl --user is-active --quiet llama-swap || pgrep -x 'llama-server|amd-engine-serv|crimson-server' >/dev/null; then
     echo "Another server is running" >&2; exit 1
 fi
 test "$(<"$gpu/mem_info_vram_used")" -lt 3221225472
@@ -33,7 +33,7 @@ if curl --silent -o /dev/null "$url"; then exit 1; fi
 cat "${AMD_ENGINE_MODEL/00001-of/00002-of}" >/dev/null
 export DECISION_START="$start"
 if [[ "$server" == native ]]; then
-    sha256sum "${HARNESS_CLI:-target/release/amd-engine}" >"$out/build"
+    sha256sum "${HARNESS_CLI:-target/release/crimson}" >"$out/build"
     "$@"
     exit
 fi

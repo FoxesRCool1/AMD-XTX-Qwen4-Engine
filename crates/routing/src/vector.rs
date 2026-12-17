@@ -7,6 +7,17 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 pub const DIM: usize = 256;
+
+pub fn blink_space() -> String {
+    sha(serde_json::json!([
+        decision::REV,
+        decision::MODEL,
+        decision::TOKENIZER,
+        "int8-mean-first-last-128-l2",
+        DIM
+    ])
+    .to_string())
+}
 const ROWS: usize = 2;
 const INTENTS: usize = 3;
 
@@ -124,8 +135,8 @@ impl Worker {
             .name("tool-encoder".into())
             .spawn(move || {
                 let (encoder, identity) = match &assets {
-                    None => (Ok(Arc::new(Encoder::Ngram)), "ngram"),
-                    Some(dir) => (Encoder::shared(dir), decision::MODEL),
+                    None => (Ok(Arc::new(Encoder::Ngram)), "ngram".to_owned()),
+                    Some(dir) => (Encoder::shared(dir), blink_space()),
                 };
                 let encoder = match encoder {
                     Ok(e) => e,
@@ -142,7 +153,7 @@ impl Worker {
                         }
                         Work::Build(entries, old, out) => {
                             let _ =
-                                out.try_send(Vectors::build(&entries, &encoder, identity, &old));
+                                out.try_send(Vectors::build(&entries, &encoder, &identity, &old));
                         }
                     }
                 }
@@ -153,6 +164,19 @@ impl Worker {
             state: None,
             queries: 0,
         })
+    }
+    /// Takes requests and never answers, as long as the second value lives. A real encoder with a
+    /// wait of zero is no substitute: its answer can still be there in time.
+    #[cfg(test)]
+    pub(crate) fn silent() -> (Self, impl Sized) {
+        let (sender, work) = mpsc::sync_channel(1);
+        let worker = Self {
+            sender,
+            ready: mpsc::sync_channel(0).1,
+            state: Some(Ok(())),
+            queries: 0,
+        };
+        (worker, work)
     }
     fn up(&mut self, wait: Duration) -> Result<(), String> {
         if self.state.is_none() {

@@ -57,7 +57,7 @@ impl Ui {
                         format!("/effort {e}"),
                     ));
                 }
-                for size in [16, 32, 64, 128, 256] {
+                for size in crate::budget::WINDOWS_KI {
                     if size * 1024 <= capacity {
                         let current = if size * 1024 == cap {
                             "selected"

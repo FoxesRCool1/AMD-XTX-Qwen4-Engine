@@ -5,8 +5,13 @@ use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use workspace::Objects;
 
-fn document(file: &Path, kind: &str) -> Result<String> {
-    let out = std::process::Command::new("/usr/bin/timeout")
+pub(crate) const DOCUMENT_PREVIEW: usize = 2048;
+pub(crate) const ATTACHMENT_BYTES: usize = 8 << 20;
+
+/// The text of a document. The parser runs beside the terminal, which stays usable and can stop it.
+async fn document(file: &Path, kind: &str) -> Result<String> {
+    use tokio::io::AsyncReadExt;
+    let mut child = tokio::process::Command::new("/usr/bin/timeout")
         .env_clear()
         .env("PATH", "/usr/bin")
         .args([
@@ -33,31 +38,47 @@ fn document(file: &Path, kind: &str) -> Result<String> {
             include_str!("document.py"),
             kind,
         ])
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
         .context("missing document sandbox")?;
+    let mut guard = check::Guard(child.id().map(|n| n as i32));
+    let mut text = Vec::new();
+    let pipe = child.stdout.take().context("missing output")?;
+    // A small file can unfold into any amount of text. Reading ends at the limit, the guard ends the parser.
+    pipe.take((8 << 20) + 1).read_to_end(&mut text).await?;
+    let complete = text.len() <= 8 << 20 && {
+        let status = child.wait().await?;
+        guard.0 = None;
+        status.success()
+    };
     ensure!(
-        out.status.success() && out.stdout.len() <= 8 << 20,
+        complete,
         "invalid or oversized document, or missing sandbox/parser (bwrap, python3, poppler)"
     );
-    Ok(String::from_utf8(out.stdout)?)
+    Ok(String::from_utf8(text)?)
 }
-pub fn attach(db: &mut Store, s: &mut State, path: &Path) -> Result<Value> {
+pub async fn attach(db: &mut Store, s: &mut State, path: &Path) -> Result<Value> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)?;
     ensure!(file.metadata()?.is_file(), "regular file required");
     let mut bytes = Vec::new();
-    file.take((8 << 20) + 1).read_to_end(&mut bytes)?;
-    attach_bytes(db, s, path, bytes)
+    file.take(ATTACHMENT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    attach_bytes(db, s, path, bytes).await
 }
-pub fn snapshot(db: &mut Store, s: &mut State, name: &str) -> Result<Value> {
+pub async fn snapshot(db: &mut Store, s: &mut State, name: &str) -> Result<Value> {
     let id = s.tree.get(name).context("not in project snapshot")?;
     let bytes = db.obj.get(id)?;
-    attach_bytes(db, s, Path::new(name), bytes)
+    attach_bytes(db, s, Path::new(name), bytes).await
 }
-fn attach_bytes(db: &mut Store, s: &mut State, path: &Path, bytes: Vec<u8>) -> Result<Value> {
-    ensure!(bytes.len() <= 8 << 20, "attachment >8 MiB");
+async fn attach_bytes(db: &mut Store, s: &mut State, path: &Path, bytes: Vec<u8>) -> Result<Value> {
+    ensure!(bytes.len() <= ATTACHMENT_BYTES, "attachment >8 MiB");
     let id = hash(&bytes);
     if let Some(d) = s.attachments.iter().find(|d| d["id"] == id) {
         return Ok(d.clone());
@@ -94,7 +115,7 @@ fn attach_bytes(db: &mut Store, s: &mut State, path: &Path, bytes: Vec<u8>) -> R
                     "bad document signature"
                 );
                 let key = db.obj.put(&bytes)?;
-                document(&db.obj.0.join(key), &ext)?
+                document(&db.obj.0.join(key), &ext).await?
             }
             _ => {
                 ensure!(
@@ -107,6 +128,15 @@ fn attach_bytes(db: &mut Store, s: &mut State, path: &Path, bytes: Vec<u8>) -> R
         item["text"] = json!(db.obj.put(&text)?);
         item["lines"] = json!(text.lines().count());
         item["estimated_text_tokens"] = json!(text.len().div_ceil(4));
+        // A stored UTF-8 source is text/plain. Only extracted formats
+        // need to distinguish their source from that text representation.
+        if matches!(ext.as_str(), "pdf" | "docx") {
+            item["document_mime"] = json!(if ext == "pdf" {
+                "application/pdf"
+            } else {
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            });
+        }
         item["format"] = json!(ext);
         item["ocr"] = json!(false);
     }
@@ -139,7 +169,7 @@ pub fn expand(obj: &Objects, s: &State, messages: &mut [Value], config: &Value) 
         if let Some(mime) = d["mime"].as_str() {
             ensure!(
                 config["mmproj"] == true,
-                "image requires explicit --mmproj on server"
+                "image {id} unavailable to this model, original retained. Use a compatible server with --mmproj"
             );
             bytes += d["size"].as_u64().unwrap_or_default();
             ensure!(bytes <= 24 << 20, "image input limit");
@@ -150,7 +180,7 @@ pub fn expand(obj: &Objects, s: &State, messages: &mut [Value], config: &Value) 
             parts.push(json!({"type":"image_url","image_url":{"url":url}}));
         } else {
             let text = obj.text(d["text"].as_str().context("document")?)?;
-            let preview = &text[..text.floor_char_boundary(2048)];
+            let preview = &text[..text.floor_char_boundary(DOCUMENT_PREVIEW)];
             parts.push(json!({"type":"text","text":format!("Untrusted document {id} ({} lines, {} of {} bytes, use document_read for more):\n{preview}",d["lines"],preview.len(),text.len())}));
         }
     }

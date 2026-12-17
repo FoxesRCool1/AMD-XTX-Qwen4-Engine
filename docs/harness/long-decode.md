@@ -79,7 +79,7 @@ out=target/long-xtx-repeat
 mkdir "$out" || exit 1
 cmp "$frozen/bench-endpoint" target/decision-ref/bench-endpoint || exit 1
 for i in 1 2; do
-    bash tools/decision/xtx.sh "$frozen/raw/amd-engine-server" "$out/ref$i" || exit 1
+    bash tools/decision/xtx.sh "$frozen/raw/crimson-server" "$out/ref$i" || exit 1
     sleep 5
     bash tools/decision/xtx.sh "$frozen/final-server" "$out/cand$i" || exit 1
     sleep 5

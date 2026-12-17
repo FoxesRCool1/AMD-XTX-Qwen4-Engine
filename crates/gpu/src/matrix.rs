@@ -28,7 +28,7 @@ pub(super) fn check(
         "cooperative"
     };
     eprintln!(
-        "amd-engine: OS={} Vulkan driver={driver:?} prefill={path}",
+        "crimson: OS={} Vulkan driver={driver:?} prefill={path}",
         std::env::consts::OS
     );
     if window_prefill() {

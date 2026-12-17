@@ -6,7 +6,6 @@ use ::routing::{
     Access, Entry, Mode, Ranker, Registry, Snapshot,
     catalog::Server,
     handle::Handles,
-    schema,
     select::{Limits, Selection, select},
 };
 use session::{State, Store};
@@ -16,6 +15,8 @@ use tools::Policy;
 use wire::Call;
 
 mod gate;
+#[cfg(test)]
+mod ma09;
 mod native;
 mod run;
 mod search;
@@ -206,8 +207,9 @@ impl Router {
             self.expansions = 0;
             self.searched.clear();
             self.found.clear();
-            self.executed.clear();
         }
+        // Provider call IDs can repeat in the next generation.
+        self.executed.clear();
         let snap = self.registry.snapshot();
         let before = self.chosen.clone();
         let mut chosen = std::mem::take(&mut self.chosen);
@@ -224,11 +226,14 @@ impl Router {
         let (mut fallback, mut conflict, mut used) = (None, None, None);
         let mut unclear = false;
         // The prefix is lost anyway after these, so a new choice costs nothing extra.
-        let settled = json!([
-            s.context["last"]["source"],
-            config["ngram"]["primary_sha256"],
-            config["binary"]
-        ]);
+        let settled = json!([s.context["last"]["source"], config["fingerprint"]]);
+        if self.chosen_for[1] != settled[1] {
+            self.chosen.clear();
+            self.handles.clear();
+            self.found.clear();
+            self.searched.clear();
+            self.expansions = 0;
+        }
         let query = intent(s, self.cache == Cache::Step && round > 0);
         let named = snap.entries.values().any(|e| {
             !e.native()
@@ -286,8 +291,34 @@ impl Router {
         if let Some(mode) = self.shadow {
             let start = Instant::now();
             let (pick, used, why) = self.ranked(&snap, &query, mode);
+            let space = mode.encoder().then(::routing::vector::blink_space);
+            let bundle = self.ranker.head().map(|h| &h.digest);
+            let quality = config["fingerprint"].as_str().map(|binding| {
+                hash(
+                    json!([
+                        1,
+                        binding,
+                        space,
+                        bundle,
+                        mode,
+                        snap.hash,
+                        self.access.capabilities,
+                        self.access.sources,
+                        self.revoked,
+                        self.pinned,
+                        self.limits.k,
+                        self.limits.budget
+                    ])
+                    .to_string(),
+                )
+            });
             event["mode"] = json!("shadow");
-            event["candidate"] = json!({"variant":mode.arm(),"used":used,"fallback":why,
+            event["quality"] = json!({"schema":1,"key":quality,"calibrated":false,
+                "encoder_space":space,"bundle":bundle,"binding":config["fingerprint"]});
+            if mode.encoder() && self.show == Show::Ranked(Mode::Bm25) {
+                event["fallback"] = json!("unverified model and routing combination");
+            }
+            event["candidate"] = json!({"applied":false,"variant":mode.arm(),"used":used,"fallback":why,
                 "selected":pick.ids,"tokens":pick.tokens,"unclear":pick.unclear,
                 "router_us":start.elapsed().as_micros() as u64});
         }

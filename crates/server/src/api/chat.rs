@@ -309,7 +309,9 @@ async fn chat_inner(
         image_tokens,
         n_calls: 0,
         json: par.json.then(json_mode::JsonStream::new),
-        head: [Some(String::new()), Some(String::new())],
+        // Only the private Side protocol has a known incremental reader.
+        // Ordinary clients still need the cumulative-delta workaround.
+        head: [Some(String::new()), side.is_none().then(String::new)],
         id,
         created,
         model: app.model_id.clone(),

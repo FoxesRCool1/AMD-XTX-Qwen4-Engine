@@ -27,15 +27,15 @@ pub fn select(
         MtpRevision::Unknown
     };
     eprintln!(
-        "amd-engine-server: {} from {} via {source} (MTP {})",
+        "crimson-server: {} from {} via {source} (MTP {})",
         w.layout.name(),
         path.display(),
         if active { mtp.name() } else { "disabled" }
     );
     if active && mtp != MtpRevision::Update20261207 {
-        eprintln!("amd-engine-server: the measured speeds need the MTP update of 2026-12-07");
+        eprintln!("crimson-server: the measured speeds need the MTP update of 2026-12-07");
     }
-    eprintln!("amd-engine-server: n-gram {}", w.ngram);
+    eprintln!("crimson-server: n-gram {}", w.ngram);
     Ok((Arc::new(w), options, mtp))
 }
 
@@ -48,7 +48,7 @@ pub fn ngram(w: &Weights, hash: bool) -> Value {
         "bytes": t.bytes, "offset": t.offset, "mapped_bytes": t.mapped_bytes,
     });
     if hash {
-        eprintln!("amd-engine-server: hashing primary weights and selected host table");
+        eprintln!("crimson-server: hashing primary weights and selected host table");
         let table = &w.model.files[w.ple_table.t.shard].mmap;
         value["primary_sha256"] = json!(sha256(&w.model.files[0].mmap));
         if let Ok(template) = w.model.kv_str("tokenizer.chat_template") {
@@ -155,4 +155,56 @@ pub(super) fn controller(app: &mut App, _model: &model::gguf::Model) -> Result<(
         );
     }
     Ok(())
+}
+
+/// Compute once from the mapping used to construct the worker. Length prefixes
+/// preserve token boundaries. No weights are scanned without --hash-weights.
+pub fn identity(w: &Weights, app: &App, projector: Option<&str>, hash: bool) -> Value {
+    let m = &w.model;
+    let mut vocab = Sha256::new();
+    for key in [
+        "tokenizer.ggml.tokens",
+        "tokenizer.ggml.merges",
+        "tokenizer.ggml.token_type",
+    ] {
+        let entries = m
+            .kv(key)
+            .and_then(|v| v.as_array())
+            .expect("validated tokenizer");
+        vocab.update((entries.len() as u64).to_le_bytes());
+        for v in entries {
+            if let Some(text) = v.as_str() {
+                vocab.update((text.len() as u64).to_le_bytes());
+                vocab.update(text.as_bytes());
+            } else {
+                vocab.update(v.as_i64().unwrap_or(1).to_le_bytes());
+            }
+        }
+    }
+    let sections = m
+        .kv("qwen4exp.rope.dimension_sections")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().map(|v| v.as_u64()).collect::<Vec<_>>());
+    let vision = projector.map(|path| {
+        let digest = hash
+            .then(|| {
+                model::gguf::Model::open(path)
+                    .ok()
+                    .map(|p| sha256(&p.files[0].mmap))
+            })
+            .flatten();
+        json!({"active":true,"sha256":digest})
+    });
+    json!({
+        "backend":env!("ENGINE_VERSION"), "architecture":"qwen4exp",
+        "quantization":"UD-IQ4_XS","adapter_weights":[], "projector":vision,
+        "tokenizer":{"pre":"qwen4","sha256":hex(vocab)},
+        "special":{"eos":app.tok.eos,"pad":app.tok.pad,"ids":app.tok.special_ids(),
+            "add_bos":false,"add_eos":false},
+        "positions":{"sections":sections,"base":m.kv_f64("qwen4exp.rope.freq_base").ok(),
+            "dimensions":m.kv_u64("qwen4exp.rope.dimension_count").ok(),
+            "trained":m.kv_u64("qwen4exp.context_length").ok()},
+        "template":{"renderer":"engine-chat-v1",
+            "sha256":m.kv_str("tokenizer.chat_template").ok().map(|t|sha256(t.as_bytes()))}
+    })
 }

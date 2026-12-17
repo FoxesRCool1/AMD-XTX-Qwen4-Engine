@@ -34,7 +34,7 @@ import urllib.request
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BASE = REPO / "bench/workloads/qwen-toolcall.json"
 sys.path.insert(0, str(REPO / "tools"))  # `python3 -I` leaves the script's directory out
-from toolcalls_cases import CONFIG, COUNTER, HELLO, ROOT, ROWS, STYLE, call, cases, deep_text  # noqa: E402
+from toolcalls_cases import CONFIG, HELLO, ROOT, ROWS, call, cases, deep_text  # noqa: E402
 
 # ---- form ------------------------------------------------------------------------------------------
 TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict, "array": list,

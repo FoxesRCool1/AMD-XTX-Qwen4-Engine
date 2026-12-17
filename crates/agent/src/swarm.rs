@@ -143,7 +143,7 @@ impl Job<'_> {
         let watch = self.db.watch_workflow()?;
         self.db.workflow = Some(self.db.head);
         let result = tokio::select! {
-            _=tokio::signal::ctrl_c()=>Err(anyhow::anyhow!("cancelled")),
+            _=signals::stop()=>Err(anyhow::anyhow!("cancelled")),
             r=watch=>r,
             _=tokio::time::sleep(Duration::from_secs(self.opt.seconds))=>Err(anyhow::anyhow!("workflow timeout")),
             r=self.roles(root,task,parallel,feature)=>r,

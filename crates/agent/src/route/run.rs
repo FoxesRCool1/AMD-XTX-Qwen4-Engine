@@ -74,7 +74,10 @@ pub async fn run(
             };
             tool.invoke(&db.obj, &args).await
         }
-        Step::Native(name, args) => native(&name, &args, &c.id, db, s, backend, opt).await,
+        Step::Native(name, args) => {
+            let call = s.pending.clone().context("missing tool intent")?;
+            native(&name, &args, &call, db, s, backend, opt).await
+        }
     }
 }
 

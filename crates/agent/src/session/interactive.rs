@@ -1,12 +1,44 @@
 //! Session management and inverse edits on the isolated object tree.
 use super::*;
 
+fn summary(db: &Connection) -> Result<(String, String, i64, i64)> {
+    let (branch, head, time) = db.query_row(
+        "select active.branch,head,created from active join heads using(branch) join events on events.seq=head",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let title = db
+        .query_row(
+            "select json_extract(data,'$.title') from events where kind='rename' order by seq desc limit 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    Ok((title, branch, head, time))
+}
+
 impl Store {
+    /// Disk blocks of the closed and open files of this session.
+    pub(crate) fn stored_bytes(&self) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        let dir = self.directory();
+        [dir.to_owned(), dir.join("objects"), dir.join("read-cache")]
+            .iter()
+            .filter_map(|d| fs::read_dir(d).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.blocks() * 512)
+            .sum()
+    }
     pub fn session_name(&self) -> &str {
         &self.id[65..]
     }
+    pub(crate) fn directory(&self) -> &Path {
+        self.obj.0.parent().unwrap()
+    }
     fn project(&self) -> &Path {
-        self.obj.0.parent().unwrap().parent().unwrap()
+        self.directory().parent().unwrap()
     }
     pub fn sessions(&self, filter: &str) -> Result<Value> {
         let mut rows = vec![];
@@ -16,17 +48,20 @@ impl Store {
             if name(&key).is_err() || !item.file_type()?.is_dir() {
                 continue;
             }
-            let file = item.path().join("history.sqlite");
-            if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
-                continue;
+            // A session that cannot be read must not just disappear from the list.
+            let (title, branch, head, time) = match schema::fresh(&item.path()) {
+                Ok(true) => continue,
+                Ok(false) => schema::look(&item.path().join("history.sqlite"), summary),
+                Err(e) => Err(e),
             }
-            let Ok(db) =
-                Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            else {
-                continue;
-            };
-            let Ok((branch,head,time))=db.query_row("select active.branch,head,created from active join heads using(branch) join events on events.seq=head",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?)))else{continue};
-            let title:String=db.query_row("select json_extract(data,'$.title') from events where kind='rename' order by seq desc limit 1",[],|r|r.get(0)).unwrap_or_default();
+            .unwrap_or_else(|_| {
+                (
+                    "cannot be read, open it for details".into(),
+                    String::new(),
+                    0,
+                    0,
+                )
+            });
             if key.contains(filter) || branch.contains(filter) || title.contains(filter) {
                 rows.push(
                     json!({"name":key,"title":title,"branch":branch,"head":head,"last_ms":time}),
@@ -36,7 +71,7 @@ impl Store {
         rows.sort_by_key(|r| std::cmp::Reverse(r["last_ms"].as_i64()));
         Ok(json!({"sessions":rows,"active":self.session_name()}))
     }
-    pub fn open_session(&self, key: &str, new: bool) -> Result<(Store, State)> {
+    pub fn open_session(&self, key: &str, new: bool, tell: Tell<'_>) -> Result<(Store, State)> {
         name(key)?;
         let dir = self.project().join(key);
         if new {
@@ -50,7 +85,7 @@ impl Store {
                 "unknown session"
             );
         }
-        Store::open(&self.root, key, true, Projection::Current, None)
+        Store::open(&self.root, key, true, Projection::Current, None, tell)
     }
     pub fn undo_edit(&mut self, s: &mut State, arg: &str) -> Result<Value> {
         s.validate_commit()?;

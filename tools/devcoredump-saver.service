@@ -3,7 +3,7 @@
 #   sudo systemctl disable --now devcoredump-saver        (to remove)
 # Runs as root from a file the user can edit: fine on this single-user machine, not elsewhere.
 [Unit]
-Description=Save amdgpu device coredumps (AMD-Engine)
+Description=Save amdgpu device coredumps (Crimson)
 
 [Service]
 ExecStart=/home/user/AMD-Engine/tools/devcoredump-saver.sh /home/user/AMD-Engine/bench/results/devcoredump user:user

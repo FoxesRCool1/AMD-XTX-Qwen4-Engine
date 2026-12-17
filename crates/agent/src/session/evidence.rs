@@ -7,7 +7,7 @@ impl Store {
         // Tool IDs come from the backend. Only the recorded operation can
         // establish that an interrupted effect was a local check.
         Ok(self.db.query_row(
-            "select exists(select 1 from events where seq=? and json_extract(data,'$.id')=?
+            "select exists(select 1 from events where seq=? and coalesce(json_extract(data,'$.call_id'),json_extract(data,'$.id'))=?
              and (kind='check_start' or (kind='tool_start' and json_extract(data,'$.name')='run_check')))",
             params![self.head, id], |row| row.get(0))?)
     }
@@ -23,7 +23,18 @@ impl Store {
         } else {
             path
         };
-        Some(hash(fs::read(dir.join("HEAD")).ok()?))
+        // HEAD alone usually contains a branch name. Bind proof to both
+        // the branch and its resolved commit, including packed refs.
+        let mut head = fs::read(dir.join("HEAD")).ok()?;
+        let commit = workspace::git(&self.root)
+            .args(["rev-parse", "--verify", "HEAD"])
+            .output()
+            .ok()?;
+        if !commit.status.success() {
+            return None;
+        }
+        head.extend(commit.stdout);
+        Some(hash(head))
     }
 
     pub(crate) fn status(&self, state: &State) -> Value {
@@ -54,7 +65,10 @@ impl Store {
         }
         let check = &report["check"];
         let valid = || -> Option<()> {
-            let mut actual = self.load(self.head, false).ok()?;
+            let mut reader = pack::Reader::new(&self.db, &self.obj)
+                .ok()?
+                .with_workspace(state);
+            let mut actual = self.load_parts(&mut reader, self.head, false).ok()?;
             if asks(&actual) {
                 actual = settle(&actual);
             }
@@ -67,6 +81,9 @@ impl Store {
                 return None;
             }
             self.obj.get(check["artifact"].as_str()?).ok()?;
+            if actual.omitted.is_empty() && self.staging.exact_live(&self.root, &actual.tree) {
+                return Some(());
+            }
             let (live, omitted) = Objects::inspect(&self.root).ok()?;
             if (live != actual.base && live != actual.tree) || omitted != actual.omitted {
                 return None;

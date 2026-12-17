@@ -14,6 +14,7 @@ use std::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+mod admission;
 mod dashboard;
 mod git;
 mod input;
@@ -22,6 +23,7 @@ mod panels;
 mod preferences;
 mod render;
 mod settings;
+use admission::{Placement, private_command};
 use render::Log;
 
 #[derive(Default)]
@@ -70,8 +72,13 @@ impl Drop for Terminal {
     }
 }
 
+/// First pause before an HTTP server that did not answer is asked again.
+const RETRY: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 struct Ui {
+    /// A key was pressed since the last look.
+    used: bool,
     w: usize,
     h: usize,
     mono: bool,
@@ -89,6 +96,8 @@ struct Ui {
     selected: usize,
     filter: String,
     queue: VecDeque<String>,
+    #[cfg(test)]
+    queue_limit: Option<usize>,
     running: bool,
     stop: bool,
     quit: bool,
@@ -131,14 +140,6 @@ struct Ui {
     private: PathBuf,
     started: Option<Instant>,
 }
-fn private_command(line: &str) -> bool {
-    let mut fields = line.split_whitespace();
-    fields.next() == Some("/mcp")
-        && matches!(
-            fields.next(),
-            Some("call" | "allow" | "project" | "session")
-        )
-}
 mod state;
 #[cfg(test)]
 mod tests;
@@ -147,20 +148,36 @@ struct Screen {
     keys: EventStream,
     resize: tokio::signal::unix::Signal,
     frame: Instant,
-    git: tokio::sync::watch::Receiver<String>,
+    git: git::Watch,
+    /// The process has to end, because of a signal or because the terminal is gone. What still runs then has
+    /// until this moment to end and to save.
+    over: Option<tokio::time::Instant>,
+    lost: Option<anyhow::Error>,
 }
 impl Screen {
-    async fn tick(&mut self) -> Result<()> {
+    async fn tick(&mut self) {
+        if let Err(e) = self.step().await {
+            self.lost = Some(e);
+            self.close();
+        }
+    }
+    /// The running turn still gets its regular end.
+    fn close(&mut self) {
+        self.over = Some(tokio::time::Instant::now() + Duration::from_secs(3));
+        self.ui.stop = self.ui.running;
+    }
+    async fn step(&mut self) -> Result<()> {
         let ui = &mut self.ui;
         tokio::select! {
+            _=signals::end()=>self.close(),
             e=self.keys.next()=>match e.context("terminal ended")??{
                 Event::Resize(w,h)=>{ui.w=w as usize;ui.h=h as usize;ui.dirty=true;}
                 Event::Paste(text)=>{if ui.panel.is_empty(){ui.insert(&clean(&text.replace("\r\n","\n").replace('\r',"\n")));}},
-                Event::Key(k) if k.kind!=KeyEventKind::Release=>ui.key(k)?,
+                Event::Key(k) if k.kind!=KeyEventKind::Release=>{self.git.used.notify_one();ui.used=true;ui.key(k)?}
                 _=>{}
             },
             Some(())=self.resize.recv()=>{let (w,h)=terminal::size()?;ui.w=w.into();ui.h=h.into();ui.dirty=true;}
-            Ok(())=self.git.changed()=>{ui.git=self.git.borrow_and_update().clone();ui.dirty=true;}
+            Ok(())=self.git.line.changed()=>{ui.git=self.git.line.borrow_and_update().clone();ui.dirty=true;}
             _=tokio::time::sleep_until(self.frame.into()),if ui.dirty=>{
                 ui.update_dashboard();
                 let frame=ui.render();
@@ -193,34 +210,57 @@ impl Screen {
                     while let Ok(e)=rx.try_recv(){self.ui.receive(e);}
                     return result
                 },
-                result=self.tick()=>{
-                    result?;
+                _=tokio::time::sleep_until(self.over.unwrap_or_else(tokio::time::Instant::now)),if self.over.is_some()=>bail!("cancelled"),
+                _=self.tick(),if self.over.is_none()=>{
                     if self.ui.stop {
                         if let Some(tx)=&self.ui.live_input {
                             let _=tx.try_send(Ok("/stop".into()));
-                            self.ui.queue.clear();
+                            self.ui.clear_queue();
                         }
                         fs::write(&cancel,"cancel")?;
                         self.ui.stop=false;
                         self.ui.notice="Stopping".into();
-                        if line.starts_with("/btw ")||line.starts_with("/engine " )||line.starts_with("/compact")||(line.starts_with("/mcp ")&&!line.starts_with("/mcp call ")){bail!("cancelled")}
+                        if line.starts_with("/btw ")||line.starts_with("/engine " )||line.starts_with("/compact")||line.starts_with("/attach ")||(line.starts_with("/mcp ")&&!line.starts_with("/mcp call ")){bail!("cancelled")}
                     }
                 }
             }
         }
     }
 }
-pub async fn run(chat: Chat, flags: Flags, session: &str) -> Result<()> {
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    tokio::select! {
-        _ = terminate.recv() => Ok(()),
-        result = session_loop(chat, flags, session) => result,
+pub async fn run(chat: Chat, flags: Flags, session: &str, notes: &[String]) -> Result<()> {
+    // Listens all the time, so that no signal falls between two looks of the loop.
+    let listen = async {
+        signals::end().await;
+        std::future::pending::<()>().await
+    };
+    let result = tokio::select! {
+        _ = listen => unreachable!(),
+        result = session_loop(chat, flags, session, notes) => result,
+    };
+    signals::settle_terminate();
+    result
+}
+
+/// Says what was not started, where the user can still read it after the terminal client has ended.
+fn unstarted(ui: &Ui) {
+    let hidden = |line: &str| {
+        if private_command(line) {
+            "/mcp [arguments hidden]".to_owned()
+        } else {
+            clean(line)
+        }
+    };
+    for line in &ui.queue {
+        eprintln!("agent: not started: {}", hidden(line));
+    }
+    if !ui.draft.is_empty() {
+        eprintln!("agent: not sent: {}", hidden(&ui.draft));
     }
 }
 
-async fn session_loop(mut chat: Chat, flags: Flags, session: &str) -> Result<()> {
+async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[String]) -> Result<()> {
     let prefs = preferences::Preferences::read()?;
-    let _guard = Terminal::enter()?;
+    let guard = Terminal::enter()?;
     let (w, h) = terminal::size()?;
     let mut ui = Ui {
         w: w.into(),
@@ -235,21 +275,31 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str) -> Result<()>
     };
     ui.reload(&chat);
     ui.sync(&chat);
-    let git = git::watch(chat.root.clone(), chat.opts.policy.trust);
+    let shown = ui.prefs.show("git");
+    let git = git::watch(chat.root.clone(), chat.opts.policy.trust, shown);
     let mut screen = Screen {
         ui,
         keys: EventStream::new(),
         resize: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?,
         frame: Instant::now(),
         git,
+        over: None,
+        lost: None,
     };
     let ui = &mut screen.ui;
     ui.log
-        .add("  ", "AMD Engine    F5 Engine    Ctrl+P actions    /help");
-    ui.queue.push_back("/engine refresh".into());
-    let mut retry = tokio::time::interval(Duration::from_secs(2));
-    retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    while !screen.ui.quit {
+        .add("  ", "Crimson    F5 Engine    Ctrl+P actions    /help");
+    // The error output disappears behind the terminal client.
+    notes.iter().for_each(|note| ui.log.add("· ", note));
+    ui.enqueue("/engine refresh", Placement::Back);
+    // A server that does not answer is asked after 2, 4, 8 and then every 15 seconds, and soon after a key.
+    let (mut asked, mut wait) = (tokio::time::Instant::now(), RETRY);
+    while !screen.ui.quit && screen.over.is_none() {
+        // The turn can see the signal before the terminal does. Nothing new starts then.
+        if signals::ended() {
+            screen.close();
+            break;
+        }
         if screen.ui.pending_review.is_some() && screen.ui.panel.is_empty() {
             screen.ui.show_review();
         }
@@ -257,22 +307,27 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str) -> Result<()>
             || screen.ui.pending_review.is_some()
             || screen.ui.panel == "Review change"
         {
-            screen.tick().await?;
+            screen.tick().await;
             continue;
         }
         let Some(line) = screen.ui.queue.pop_front() else {
+            if std::mem::take(&mut screen.ui.used) {
+                wait = RETRY;
+            }
             tokio::select! {
-                result = screen.tick() => result?,
-                _ = retry.tick(), if chat.engine.config.is_null() && matches!(chat.backend, Backend::Http(_)) => {
+                _ = screen.tick() => {}
+                _ = tokio::time::sleep_until(asked + wait), if chat.engine.config.is_null() && chat.backend.is_http() => {
                     let refresh = chat.engine.refresh(&chat.backend);
                     tokio::pin!(refresh);
                     // Stay responsive while waiting for a late-starting server.
-                    while screen.ui.queue.is_empty() && !screen.ui.quit {
+                    while screen.ui.queue.is_empty() && !screen.ui.quit && screen.over.is_none() {
                         tokio::select! {
                             _ = &mut refresh => break,
-                            result = screen.tick() => result?,
+                            _ = screen.tick() => {}
                         }
                     }
+                    asked = tokio::time::Instant::now();
+                    wait = (wait * 2).min(Duration::from_secs(15));
                 }
             }
             if screen.ui.config.is_null() && !chat.engine.config.is_null() {
@@ -332,5 +387,9 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str) -> Result<()>
             ui.finish(&line, result);
         }
     }
-    Ok(())
+    drop(guard);
+    if screen.over.is_some() {
+        unstarted(&screen.ui);
+    }
+    screen.lost.map_or(Ok(()), Err)
 }

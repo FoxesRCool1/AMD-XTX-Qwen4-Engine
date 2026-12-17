@@ -1,15 +1,18 @@
 """Simulate the GPU-facing protocol only. These rows never enter a benchmark report."""
+import io
 import json
 import os
 import threading
 import time
+from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+
+from h20_append import measure
+from h20_blocked import demo
 from h20_gpu import Record, trial
 from h20_matrix import schedule
 from h20_parity import parity
-from h20_append import measure
-from h20_blocked import demo
 
 
 def render(body):
@@ -26,7 +29,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(data).encode())
 
     def do_GET(self):
-        self.send_json({"data": [{"meta": {"engine": {"seq_ctx": 262144, "seqs": 1,
+        self.send_json({"data": [{"meta": {"chat_protocol": "amd-engine-chat-v1", "engine": {"seq_ctx": 262144, "seqs": 1,
                                                       "h20_side": True}}}]})
 
     def do_POST(self):
@@ -56,7 +59,9 @@ class Fixture(BaseHTTPRequestHandler):
             time.sleep(.08)
             emit({"choices": [{"delta": {"content": "A"}}]})
             time.sleep(.15)
-        emit({"choices": [{"delta": {"content": "B"}, "finish_reason": "stop"}],
+        truncated = getattr(self.server, "truncate", False)
+        finish = "length" if truncated and (not side or truncated != "main") else "stop"
+        emit({"choices": [{"delta": {"content": "B"}, "finish_reason": finish}],
               "usage": {"prompt_tokens": size, "completion_tokens": 2,
                         "prompt_tokens_details": {"cached_tokens": cached}},
               "timings": timings})
@@ -100,11 +105,27 @@ def run():
         # It cannot establish numeric parity on a GPU.
         print("fixture hash comparison", flush=True)
         assert parity(srv.server_port, 4096)
-        opts = SimpleNamespace(cli=os.getenv("HARNESS_CLI", "target/release/amd-engine"), timeout=12)
+        opts = SimpleNamespace(cli=os.getenv("HARNESS_CLI", "target/release/crimson"), timeout=12)
         opts.revision = "fixture"
         for load in ("decode", "tool"):
             if load != "tool" or not os.getenv("CLI_HTTP_ONLY"):
                 measure(opts, proxy, 4096, load, 2)
+        srv.truncate = True
+        capture = io.StringIO()
+        try:
+            with redirect_stdout(capture):
+                measure(opts, proxy, 4096, "decode", 2)
+        except RuntimeError as err:
+            assert str(err) == "error_length"
+        else:
+            raise AssertionError("length cut reported as successful")
+        finally:
+            srv.truncate = False
+        first, last, outcome = map(json.loads, capture.getvalue().splitlines())
+        assert first["message"] != last["message"] == outcome["message"]
+        assert outcome["main"] == "failed" and outcome["phase"] == "blocked"
+        assert outcome["started"] == [] and outcome["subsequent_calls"] == 0
+        assert outcome["withdrawn"] == 1
         lengths = {}
         for row in schedule():
             if row["arm"] != "candidate" or row["index"] != 0 or row["size"] != 4096:
@@ -116,6 +137,19 @@ def run():
             if row["op"] in ("btw", "automatic"):
                 assert row["ttft_ms"] > 0 and row["main_progress"] == 5
             print("fixture", row["run"], "ok", flush=True)
+        row = next(r for r in schedule() if r["run"] == "4096-decode-btw-0-candidate")
+        srv.truncate = "main"
+        try:
+            trial(opts, proxy, row, lengths)
+        except RuntimeError as err:
+            assert str(err) == "error_length"
+            assert row["ttft_ms"] > 0 and row["side_done"] and row["side_cached"] > 0
+            assert row["main_progress"] == 5 and row["U"] >= 4050
+            assert "next_main_cached" not in row and "isolated" not in row
+        else:
+            raise AssertionError("late Main failure counted as success")
+        finally:
+            srv.truncate = False
         opts.warm_prefill = True
         opts.port = srv.server_port
         for rewrite in (False, True):

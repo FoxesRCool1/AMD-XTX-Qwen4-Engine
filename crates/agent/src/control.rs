@@ -1,5 +1,6 @@
 //! Session controls. Never modify a shared worker's allocation.
 use super::*;
+use inference::{Lifecycle, Power};
 use session::State;
 pub mod native;
 mod profiles;
@@ -32,20 +33,6 @@ struct Plan {
 pub fn reduction(used: u64, reserve: u64, target: u64) -> u64 {
     used.saturating_add(reserve).saturating_sub(target)
 }
-pub async fn catalog(backend: &Backend) -> Value {
-    if matches!(backend, Backend::Replay(_)) {
-        return json!({"source":"replay","candidate":null});
-    }
-    // Reuse normal CLI resolution. Never reveal local path components to a model.
-    tokio::task::spawn_blocking(||{
-        let source=model::model_source(false);
-        match model::default_model(){
-            Ok(Some(path))=>json!({"source":source,"candidate":path.file_name(),"verified":false,"requires":"startup validation"}),
-            Ok(None)=>json!({"source":source,"candidate":null}),
-            Err(_)=>json!({"source":source,"choice":"ambiguous or incompatible candidates, set AMD_ENGINE_MODEL explicitly"}),
-        }
-    }).await.unwrap_or(Value::Null)
-}
 impl Engine {
     pub fn reset_session(&mut self) {
         *self = Self {
@@ -55,7 +42,7 @@ impl Engine {
     }
     pub async fn refresh(&mut self, b: &Backend) -> Result<()> {
         self.config = Value::Null;
-        self.config = tokio::time::timeout(Duration::from_secs(3), b.config()).await??;
+        self.config = tokio::time::timeout(Duration::from_secs(3), b.probe()).await??;
         Ok(())
     }
     fn plan(&self, db: &Store, s: &State, o: &Options, after: Values) -> Result<Plan> {
@@ -64,17 +51,19 @@ impl Engine {
             .context("engine unavailable")?;
         let limit = after.settings.window.unwrap_or(capacity);
         ensure!(
-            after.settings.window.is_none()
-                || matches!(limit, 16384 | 32768 | 65536 | 131072 | 262144),
+            after.settings.window.is_none() || budget::windows().any(|n| n == limit),
             "choose 16k, 32k, 64k, 128k or 256k"
         );
         ensure!(
             limit <= capacity,
             "backend capacity {capacity}, try context=auto"
         );
+        let config = after.settings.limit(self.config.clone())?;
+        let plan = budget::Plan::new(&config, after.output, false, 0)?;
         ensure!(
-            (1..=262144).contains(&after.output) && after.output + 1536 < limit,
-            "output must fit with 1536 safety tokens"
+            (1..=budget::MAX_OUTPUT).contains(&after.output) && plan.output == after.output,
+            "output must fit with {} safety tokens and worker limits",
+            plan.reserve - plan.output
         );
         ensure!(
             after
@@ -101,7 +90,7 @@ impl Engine {
                 .as_u64()
                 .or_else(|| s.context["input"].as_u64())
                 .unwrap_or(0),
-            after.output + 1536,
+            limit - plan.usable as u64,
             limit,
         );
         let cost = if reduction > 0 {
@@ -128,6 +117,12 @@ impl Engine {
             rollback: "/engine undo",
         })
     }
+    fn preview(&mut self, p: Plan) -> Value {
+        let confirm = format!("/engine confirm {}", p.id);
+        let row = json!({"preview":p,"confirm":confirm,"alternative":"Keep current settings or lower output"});
+        self.pending = Some(p);
+        row
+    }
     async fn apply(
         &mut self,
         p: Plan,
@@ -151,11 +146,10 @@ impl Engine {
         }
         let mut readback = Value::Null;
         // Rendering alone is not evidence that the worker accepted sampling options.
-        let preview = if matches!(b, Backend::Replay(_)) {
+        let preview = if b.is_replay() {
             json!("replay")
         } else {
-            let v = tokio::time::timeout(Duration::from_secs(5), b.json("/apply-template", &req))
-                .await??;
+            let v = tokio::time::timeout(Duration::from_secs(5), b.preview(&req)).await??;
             ensure!(v["prompt"].is_string(), "missing rendered template");
             if preview_supported {
                 let fields = v
@@ -204,7 +198,8 @@ impl Engine {
     }
     pub fn status(&self, o: &Options) -> Value {
         let c = &self.config;
-        json!({"revision":self.rev,"settings":Values::read(o),"model":c["model_id"],"profile":c["profile"],"slots":c["seqs"],"capacity":c["seq_ctx"],"kv":c["kv"],"draft_depth":c["spec_depth"],"decision":c["decision_mode"],"vision":c["mmproj"],"replay":c["estimated"]})
+        json!({"revision":self.rev,"settings":Values::read(o),"availability":c["availability"],
+        "last_preview":self.applied.as_ref().map(|(_,r)|json!({"confirmed":r["confirmed"],"readback":r["readback"]})),"model":c["model_id"],"profile":c["profile"],"slots":c["seqs"],"capacity":c["seq_ctx"],"kv":c["kv"],"draft_depth":c["spec_depth"],"decision":c["decision_mode"],"vision":c["mmproj"],"replay":c["estimated"]})
     }
     pub async fn command(
         &mut self,
@@ -216,14 +211,25 @@ impl Engine {
     ) -> Result<Option<Value>> {
         let text = line.trim().to_lowercase();
         let fields = match text.as_str() {
-            "/engine capabilities" => return Ok(Some(native::capabilities())),
+            "/engine capabilities" => {
+                let mut view = native::capabilities();
+                // Reading the panel must never trigger discovery or inference.
+                if let Ok(report) = b.capabilities(o) {
+                    view["binding"] = report;
+                }
+                return Ok(Some(view));
+            }
             "/profile" => return Ok(Some(profiles::targets())),
             _ if text.starts_with("/profile ") => {
+                let (name, edits) = text[9..].split_once(' ').unwrap_or((&text[9..], ""));
                 self.refresh(b).await?;
-                profiles::fields(
-                    &text[9..],
+                let mut after = Values::read(o);
+                after.edit(&profiles::defaults(
+                    name,
                     self.config["seq_ctx"].as_u64().unwrap_or_default(),
-                )?
+                )?)?;
+                after.edit(edits)?;
+                return Ok(Some(self.preview(self.plan(db, s, o, after)?)));
             }
             "spare vram, ich will zocken." | "spare vram, ich will zocken" => {
                 return Ok(Some(
@@ -237,9 +243,9 @@ impl Engine {
                 if sleeping {
                     db.save(s, "before_sleep", Value::Null, true)?;
                 }
-                b.json(if sleeping { "/sleep" } else { "/resume" }, &json!({}))
+                let health = b
+                    .set_power(if sleeping { Power::Sleep } else { Power::Wake })
                     .await?;
-                let health = b.json("/health", &Value::Null).await?;
                 ensure!(
                     if sleeping {
                         health["asleep"] == true && health["loaded"] == false
@@ -250,6 +256,9 @@ impl Engine {
                     },
                     "verify /health before retry"
                 );
+                if self.config.is_object() {
+                    self.config["availability"] = backend::availability(&health);
+                }
                 return Ok(Some(health));
             }
             "/engine refresh" => {
@@ -280,17 +289,21 @@ impl Engine {
                     .context("no limit")?;
                 format!(
                     "context={}",
-                    [262144, 131072, 65536, 32768, 16384]
-                        .into_iter()
+                    budget::windows()
+                        .rev()
                         .find(|&n| n < window)
                         .context("already at minimum")?
                 )
             }
             "/model" | "wechsle zu meinem lokalen 8b-modell." | "nimm das stärkste modell." => {
                 let available = self.refresh(b).await.ok().map(|_| self.status(o));
-                return Ok(Some(json!({"available":available,"local":catalog(b).await,
+                return Ok(Some(
+                    json!({"available":available,"local":b.catalog().await,
+                    "destination":b.destination(),"epoch":db.selection()?.map(|(seq,_)|seq),
+                    "preview":"/model-switch PORT [engine|messages] --dry-run",
                     "supported":"Qwen4-35B-A3B UD-IQ4_XS pair, no 8B route or quality ranking",
-                    "change":"This worker has one startup model. No automatic download or replacement."})));
+                    "change":"This worker has one startup model. No automatic download or replacement."}),
+                ));
             }
             _ if text.starts_with("/effort ") => format!("effort={}", &text[8..]),
             _ if text.starts_with("/engine ") => text[8..].to_string(),
@@ -317,10 +330,7 @@ impl Engine {
             }
             let p = self.plan(db, s, o, after)?;
             if p.reduction > 0 || fields.starts_with("plan ") {
-                self.pending = Some(p.clone());
-                return Ok(Some(
-                    json!({"preview":p,"confirm":format!("/engine confirm {}",p.id),"alternative":"Keep current settings or lower output"}),
-                ));
+                return Ok(Some(self.preview(p)));
             }
             p
         };

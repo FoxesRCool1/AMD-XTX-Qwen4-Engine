@@ -196,7 +196,6 @@ fn chunked(
 /// their operands in f16 with f32 sums, the state itself in f32. The algebra is the `chunked` form's
 /// (T stored transposed there, the same matrix); what differs is the f16 storage of T and P and which
 /// side of each product the decay ratio lands on.
-#[allow(clippy::too_many_arguments)]
 fn chunked_prep(
     cs: usize,
     s: &mut [f64],

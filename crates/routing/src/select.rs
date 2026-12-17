@@ -147,6 +147,40 @@ mod tests {
     }
 
     #[test]
+    fn m26_same_width_different_revision_rebuilds_every_row() {
+        use crate::vector::Vectors;
+        let entries = &registry().snapshot().entries;
+        let encoder = decision::Encoder::Ngram;
+        let (old, _) = Vectors::build(entries, &encoder, "encoder-a", &Vectors::default());
+        let (_, same) = Vectors::build(entries, &encoder, "encoder-a", &old);
+        let (new, reused) = Vectors::build(entries, &encoder, "encoder-b", &old);
+        assert_eq!(same, entries.len());
+        assert_eq!(old.bytes(), new.bytes());
+        assert_eq!(reused, 0);
+    }
+
+    #[test]
+    fn m26_encoder_replacement_invalidates_vectors_and_cached_query() {
+        let snap = registry().snapshot();
+        let mut r = Ranker::default();
+        r.wait = Some(Duration::from_secs(30));
+        r.encoder(None).unwrap();
+        let q = "search ticket";
+        assert_eq!(r.rank(&snap, &access(), q, Mode::Blink).used, Mode::Blink);
+        assert!(r.vector_bytes() > 0);
+        // Same catalog, dimension and text. A rejected new encoder cannot
+        // answer from the previous worker's query and document caches.
+        r.encoder(Some("/nonexistent".into())).unwrap();
+        let fallback = r.rank(&snap, &access(), q, Mode::Blink);
+        assert_eq!(fallback.used, Mode::Bm25);
+        assert!(fallback.fallback.is_some());
+        assert_eq!(r.vector_bytes(), 0);
+        r.encoder(None).unwrap();
+        assert_eq!(r.rank(&snap, &access(), q, Mode::Blink).used, Mode::Blink);
+        assert_eq!(r.embeddings(), 1);
+    }
+
+    #[test]
     fn modes_budgets_exact_names_and_fallbacks() {
         let mut reg = registry();
         let snap = reg.snapshot();
@@ -191,6 +225,8 @@ mod tests {
         let (_, used, why) = pick(&mut r, "wetter", Mode::Blink, five);
         assert!(used == Mode::Bm25 && why.is_some());
         r.encoder(None).unwrap();
+        // These answers have to arrive, however busy the machine is.
+        r.wait = Some(Duration::from_secs(60));
         let (s, used, why) = pick(
             &mut r,
             "wetter forecast",
@@ -208,12 +244,13 @@ mod tests {
             (used, why.as_deref()),
             (Mode::Hybrid, Some("no trained bundle"))
         );
+        let (silent, _requests) = crate::vector::Worker::silent();
+        r.worker = Some(silent);
         r.wait = Some(Duration::ZERO);
-        let (_, used, why) = pick(&mut r, "another request", Mode::Hybrid, five);
-        assert_eq!(
-            (used, why.as_deref()),
-            (Mode::Bm25, Some("encoder timeout"))
-        );
+        for expected in ["encoder timeout", "encoder busy or stopped"] {
+            let (_, used, why) = pick(&mut r, "another request", Mode::Hybrid, five);
+            assert_eq!((used, why.as_deref()), (Mode::Bm25, Some(expected)));
+        }
     }
 
     #[test]

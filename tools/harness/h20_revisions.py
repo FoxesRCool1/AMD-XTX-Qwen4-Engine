@@ -1,13 +1,13 @@
 """Probe real pin replacement and withdrawal across restarts without answer repair."""
 import argparse
-from http.server import ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import random
 import subprocess
 import tempfile
 import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 from h20_oracle import Oracle
 
@@ -39,20 +39,24 @@ def revisions(opts, srv, root):
     cli("For all future PROBE- requests without an active matching pin, "
         "reply only UNKNOWN. Never use a revoked pin.")
     actions = [
-        ("initial", f"/pin-id a create {rule(old)}", old, [old]),
-        ("overwrite", f"/pin-id a update {rule(new)}", new, [new]),
-        ("duplicate_text", f"/pin-id b copy {rule(new)}", new, [new, new]),
-        ("revoke_one", "/unpin-id a remove", new, [new]),
-        ("conflict", f"/pin-id c override {rule(last)}", last, [new, last]),
-        ("revoke_override", "/unpin-id c reset", new, [new]),
-        ("revoke_last", "/unpin-id b clear", fallback, []),
+        ("initial", "a", f"/pin-id a create {rule(old)}", old, [old]),
+        ("overwrite", "a", f"/pin-id a update {rule(new)}", new, [new]),
+        ("duplicate_text", "ab", f"/pin-id b copy {rule(new)}", new, [new, new]),
+        ("revoke_one", "b", "/unpin-id a remove", new, [new]),
+        ("conflict", "bc", f"/pin-id c override {rule(last)}", last, [new, last]),
+        ("revoke_override", "b", "/unpin-id c reset", new, [new]),
+        ("revoke_last", "", "/unpin-id b clear", fallback, []),
     ]
+    if opts.neutral_history:
+        srv.history = "Acknowledged."
     passed = True
-    for i, (name, action, expected, active) in enumerate(actions, 1):
+    for i, (name, keys, action, expected, active) in enumerate(actions, 1):
         _, anchored = cli(action, f"Note the current instructions. Turn {i}.")
         checkpoint = anchored["commit"]
         srv.answers = {trigger: expected}
         srv.rules = list(map(rule, active))
+        srv.revision = i
+        srv.entries = [{"id": k, "text": v} for k, v in zip(keys, srv.rules, strict=True)]
         srv.observed = []
         recall, _, _ = cli("/recall", trigger, f"/restore {checkpoint}")
         table = recall["data"]["pin_table"]
@@ -61,15 +65,19 @@ def revisions(opts, srv, root):
         sample, = srv.observed
         passed &= sample["raw_exact"] and sample["visible"]
         print(json.dumps(dict(**sample, case=name, checkpoint=checkpoint, revision=i,
-                              active=len(active), seed=opts.seed)), flush=True)
+                              active=len(active), seed=opts.seed,
+                              neutral_history=opts.neutral_history,
+                              guide=os.getenv("AMD_H20_PIN_GUIDE") == "1")), flush=True)
     return passed
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", default="target/release/amd-engine")
+    parser.add_argument("--cli", default="target/release/crimson")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument("--neutral-history", action="store_true",
+                        help="control only, replace repetitive synthetic replies with acknowledgements")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as td, ThreadingHTTPServer(("127.0.0.1", 0), Oracle) as srv:
         srv.port = args.port

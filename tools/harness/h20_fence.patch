@@ -1,0 +1,121 @@
+--- a/crates/gpu/src/lib.rs
++++ b/crates/gpu/src/lib.rs
+@@ -18,6 +18,8 @@
+ #[macro_use(eprintln)]
+ extern crate stdio;
+
++// Only in the isolated fault-injection build.
++thread_local! {pub static DELAY: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
+ use ash::vk;
+ use std::ffi::CStr;
+ use std::fmt;
+--- a/crates/gpu/src/exec.rs
++++ b/crates/gpu/src/exec.rs
+@@ -139,7 +139,20 @@
+                     fence,
+                 )
+                 .ctx("vkQueueSubmit");
++            let hold = DELAY.replace(false);
+             let w = r.and_then(|_| {
++                if hold {
++                    let dir = std::env::temp_dir();
++                    eprintln!("probe: submitted");
++                    let start = std::time::Instant::now();
++                    while !dir.join("resume").exists() {
++                        if start.elapsed().as_secs() >= 15 {
++                            eprintln!("probe: timeout");
++                            break;
++                        }
++                        std::thread::sleep(std::time::Duration::from_millis(2));
++                    }
++                }
+                 t_wait = std::time::Instant::now();
+                 // Polling can exhaust a fractional CPU quota before the next submission.
+                 // Compile just one wait policy so the normal path has no runtime switch.
+@@ -166,6 +179,7 @@
+             k.submit_s += (t0.elapsed() - waited).as_secs_f64();
+             self.clock.set(k);
+             w?;
++            if hold { eprintln!("probe: observed"); }
+         }
+         self.check_fault()?;
+         if !c.timed {
+--- a/crates/server/src/api/chat.rs
++++ b/crates/server/src/api/chat.rs
+@@ -5,11 +5,12 @@
+ mod sink;
+ use sink::{ChatSink, Msg};
+ /// Tells the worker that nobody reads the answer any more (the connection is gone).
+-struct CancelOnDrop(Arc<AtomicBool>);
++struct CancelOnDrop(Arc<AtomicBool>, bool);
+
+ impl Drop for CancelOnDrop {
+     fn drop(&mut self) {
+         self.0.store(true, Ordering::Relaxed);
++        if self.1 { eprintln!("probe: side_closed"); }
+     }
+ }
+
+@@ -123,7 +124,7 @@
+     );
+     let (tx, mut rx) = unbounded_channel();
+     let cancel = Arc::new(AtomicBool::new(false));
+-    let guard = CancelOnDrop(cancel.clone());
++    let guard = CancelOnDrop(cancel.clone(), side.is_some());
+     {
+         let _admission = app.awake()?;
+         app.metrics.requests.fetch_add(1, Ordering::Relaxed);
+--- a/crates/server/src/engine_worker/jobs/side.rs
++++ b/crates/server/src/engine_worker/jobs/side.rs
+@@ -72,6 +72,14 @@
+     let mut pos = fork;
+     let mut duo = Duo::default();
+     let mut active = false;
++    let dir = std::env::temp_dir();
++    let pressure = dir.join("pressure").exists();
++    let mut growth = 0;
++    let arm = || {
++        if std::fs::rename(dir.join("arm"), dir.join("armed")).is_ok() {
++            gpu::DELAY.set(true);
++        }
++    };
+     let result = (|| -> Result<(), Failure> {
+         loop {
+             let pages = lease.pages();
+@@ -102,12 +110,27 @@
+                 shop.dec.ctx,
+             );
+             if active && !lease.covers(boundary) {
++                if pressure && growth == 2 { arm(); }
+                 lease.leave(shop.dec, Some((pos, None))).map_err(failure)?;
+                 std::mem::swap(shop.sess, &mut private);
+                 active = false;
+             }
+             if !active {
+-                match lease.reserve(shop.dec, boundary) {
++                let reserve = if pressure && growth == 2 && !lease.covers(boundary) {
++                    let free = shop.g.budget(gpu::Heap::Device).map_err(failure)?.free();
++                    let ret = lease.reserve_with_headroom(shop.dec, boundary, free);
++                    if matches!(ret, Err(gpu::Error::OutOfBudget { .. })) {
++                        eprintln!("probe: refused_third");
++                    }
++                    ret
++                } else {
++                    lease.reserve(shop.dec, boundary)
++                };
++                if pages > 0 && lease.pages() > pages {
++                    growth += 1;
++                    eprintln!("probe: grew");
++                }
++                match reserve {
+                     Ok(true) => {}
+                     Ok(false) => {
+                         return Err(Failure::Unavailable("side cancelled at ring guard".into()));
+@@ -131,6 +154,7 @@
+                 });
+             }
+             let run = side.as_mut().unwrap();
++            if !pressure { arm(); }
+             run.with(|g, h, _| {
+                 if g.phase() == Phase::Prompt {
+                     g.prompt_step(shop.dec, shop.sess, chunk)?;

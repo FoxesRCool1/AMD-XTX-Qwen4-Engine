@@ -30,7 +30,7 @@ AMD_ENGINE_DEVICE to the target device. Use a Vulkan-capable server build.
 
 ```powershell
 cargo build --locked --release -p server
-$env:SERVER = (Resolve-Path target/release/amd-engine-server.exe).Path
+$env:SERVER = (Resolve-Path target/release/crimson-server.exe).Path
 py -3 -B tools/integrity/windows.py
 ```
 

@@ -107,7 +107,7 @@ class StableResults(unittest.TestCase):
         self.root = Path(tmp.name)
         self.project = self.root / "project"
         self.project.mkdir()
-        self.cli = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+        self.cli = os.getenv("HARNESS_CLI", "target/release/crimson")
 
     def replay(self, name, call_id, pipe=None, stable=True):
         tool, args = ("run_check", {}) if pipe is None else ("read", {"path": "data.py"})

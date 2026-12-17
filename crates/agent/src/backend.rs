@@ -1,244 +1,170 @@
+//! Session binding and harness policy. Transports never consult live job state.
 use super::*;
+use adapter::{EventDecoder, ModelAdapter, Plan, PreparedInput, Turn};
+use inference::{Failure, Lifecycle, Power, TokenCounter};
+pub(crate) use registry::Format;
+use registry::Registry;
+use transport::{GenerationHandle, InferenceBackend, PreparedRequest, Transport};
+#[cfg(test)]
+use wire::Decoder;
+use wire::Reply;
+mod adapter;
+mod capabilities;
+mod controller;
+#[cfg(test)]
+mod fixtures;
+mod handoff;
+pub(crate) use handoff::Selection;
+mod local;
+#[cfg(test)]
+mod ma08;
+mod performance;
 mod prefix;
-use axum::{body::Body, http::Request};
-use http_body_util::BodyExt;
-use hyper_util::rt::TokioIo;
+mod probe;
+mod registry;
+mod rollout;
+pub(crate) use registry::profiles;
+pub(crate) use rollout::Render;
+pub(crate) mod resources;
+mod transport;
+mod verification;
 pub(crate) use prefix::Prefix;
-use tokio::net::TcpStream;
-#[cfg(any(test, feature = "native"))]
-use tower::ServiceExt;
-use wire::{Decoder, Reply};
 
 #[derive(Clone)]
-pub enum Backend {
-    Http(u16),
-    #[cfg(any(test, feature = "native"))]
-    Native(axum::Router),
-    Replay(replay::ReplayBackend),
+pub struct Session<A> {
+    transport: Transport,
+    adapter: A,
+}
+pub type Backend = Session<Registry>;
+
+pub(crate) fn chat_model(config: &Value) -> &str {
+    config["chat_model"].as_str().unwrap_or("amd-engine")
 }
 
 impl Backend {
-    async fn request(&self, path: &str, data: &Value) -> Result<Body> {
-        let req = Request::builder()
-            .method(if data.is_null() { "GET" } else { "POST" })
-            .uri(path)
-            .header("host", "127.0.0.1")
-            .header("content-type", "application/json")
-            .body(if data.is_null() {
-                Body::empty()
-            } else {
-                Body::from(serde_json::to_vec(data)?)
-            })?;
-        let response = match self {
-            #[cfg(any(test, feature = "native"))]
-            Self::Native(router) => router.clone().oneshot(req).await?,
-            Self::Http(port) => {
-                let socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, *port))
-                    .await.with_context(|| format!("Cannot connect to 127.0.0.1:{port}. Start amd-engine-server or check --port"))?;
-                let (mut client, conn) =
-                    hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
-                tokio::spawn(conn);
-                client.send_request(req).await?.map(Body::new)
-            }
-            _ => unreachable!(),
-        };
-        let status = response.status();
-        if !status.is_success() {
-            let bytes = axum::body::to_bytes(response.into_body(), 64 << 10)
-                .await
-                .unwrap_or_default();
-            let text = String::from_utf8_lossy(&bytes);
-            let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
-            let detail = wire::error_detail(&value, &text);
-            bail!("{status} on {path} {detail}");
-        }
-        Ok(response.into_body())
+    #[cfg(test)]
+    fn fixture(router: axum::Router) -> Self {
+        Self::new(Transport::Native(router), Registry::fixed(Format::Engine))
     }
-    pub(crate) async fn json(&self, path: &str, data: &Value) -> Result<Value> {
-        Ok(serde_json::from_slice(
-            &axum::body::to_bytes(self.request(path, data).await?, 64 << 20).await?,
-        )?)
+    pub fn http_adapter(port: u16, format: Option<Format>) -> Self {
+        let mut backend = Self::http(port);
+        backend.adapter.explicit = format;
+        backend
     }
+    pub fn http(port: u16) -> Self {
+        Self::new(Transport::Http(port), Registry::default())
+    }
+    pub fn replay(script: replay::ReplayBackend) -> Self {
+        let adapter = Registry::recording(Format::Engine, &script.config());
+        Self::new(Transport::Replay(script), adapter)
+    }
+    #[cfg(any(test, feature = "native"))]
+    pub fn native(router: axum::Router) -> Self {
+        Self::new(Transport::Native(router), Registry::default())
+    }
+
     pub async fn config(&self) -> Result<Value> {
-        if let Self::Replay(script) = self {
-            return Ok(script.config());
+        // Serialize the GET as well as the update. A slow old listing
+        // must never replace a newer epoch observed by another clone.
+        let _guard = self.adapter.refresh.lock().await;
+        let mut model = self
+            .transport
+            .inspect()
+            .await
+            .inspect_err(|e| {
+                if Failure::classify(e) == Some(Failure::InvalidOutput) {
+                    self.adapter.revoke();
+                }
+            })?
+            .model;
+        if self.is_replay() {
+            if self.adapter.no_tools {
+                model["text_only"] = json!(true);
+            }
+            return Ok(model);
         }
-        let v = self.json("/v1/models", &Value::Null).await?;
-        let config = &v["data"][0]["meta"]["engine"];
-        ensure!(config["seq_ctx"].is_u64(), "missing seq_ctx");
-        let mut config = config.clone();
-        if let Some(id) = v["data"][0]["id"].as_str() {
-            config["model_id"] = json!(id);
+        self.adapter.inspect(&self.transport, model).await
+    }
+    pub(crate) fn check_usage(&self, reported: Option<u64>, expected: usize) -> Result<()> {
+        if let Some(n) = reported
+            && n != expected as u64
+        {
+            let profile = self.adapter.profile()?;
+            if profile.caps.estimated() && !self.is_replay() && n <= profile.caps.sequence_limit() {
+                profile.discrepancy.fetch_max(
+                    n.saturating_sub(expected as u64),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                return Ok(());
+            }
+            self.adapter.revoke();
+            return Err(Failure::InvalidOutput
+                .diagnostic("template or tokenizer changed during generation"));
         }
+        Ok(())
+    }
+
+    pub(crate) fn plan(&self, c: &Value, requested: u64, reference: bool) -> Result<budget::Plan> {
+        let profile = self.adapter.profile()?;
+        ensure!(
+            c.get("fingerprint")
+                .is_none_or(|f| f == &profile.fingerprint),
+            Failure::InvalidTemplate
+        );
+        budget::Plan::new(
+            c,
+            requested,
+            reference,
+            profile
+                .discrepancy
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    pub(crate) fn restrict_tools(&mut self, disabled: bool) {
+        self.adapter.no_tools = disabled;
+    }
+
+    pub async fn preview(&self, req: &Value) -> Result<Value> {
+        let input = self.prepare(req)?;
+        self.transport.json("/apply-template", &input.body).await
+    }
+    /// Read-only checks. A successful health read does not prove a generation will fit.
+    pub async fn probe(&self) -> Result<Value> {
+        let mut config = self.config().await?;
+        config["availability"] = if self.is_replay() {
+            json!({"state":"replay","inference":"untested"})
+        } else {
+            let health = tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                self.transport.json("/health", &Value::Null),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+            availability(&health)
+        };
         Ok(config)
     }
-    async fn encode(&self, text: &str) -> Result<Vec<u32>> {
-        let mut v = self
-            .json("/tokenize", &json!({"content":text,"parse_special":true}))
-            .await?;
-        Ok(serde_json::from_value(v["tokens"].take())?)
-    }
-
     pub async fn tokens(&self, req: &Value) -> Result<Vec<u32>> {
-        self.tokens_cached(req, None).await
+        self.token_ids(req, None).await
     }
 
-    pub async fn tokens_cached(
-        &self,
-        req: &Value,
-        prefix: Option<&mut Prefix>,
-    ) -> Result<Vec<u32>> {
-        if matches!(self, Self::Replay(_)) {
-            return Ok(req.to_string().bytes().map(u32::from).collect());
-        }
-        let rendered = self.json("/apply-template", req).await?;
-        let text = rendered["prompt"].as_str().context("missing prompt")?;
-        if rendered["image_tokens"].is_null()
-            && let Some(cache) = prefix
-        {
-            return cache.tokenize(self, text).await;
-        }
-        let mut ids = self.encode(text).await?;
-        // /apply-template reports the aggregate grid size. With one
-        // unambiguous pad we can also place its cells at the true offset.
-        let extra = rendered["image_tokens"].as_u64().unwrap_or_default() as usize;
-        ensure!(extra <= 262144, "image budget");
-        if extra > 0 {
-            let images = req["messages"]
-                .as_array()
-                .context("missing messages")?
-                .iter()
-                .flat_map(|m| m["content"].as_array().into_iter().flatten())
-                .filter(|part| part["type"] == "image_url")
-                .count();
-            ensure!(images > 0 && extra >= images, "invalid image count");
-            if images == 1 && extra > 1 {
-                let pad = self
-                    .json(
-                        "/tokenize",
-                        &json!({"content":"<|image_pad|>","parse_special":true}),
-                    )
-                    .await?;
-                let token: Vec<u32> = serde_json::from_value(pad["tokens"].clone())?;
-                if let [pad] = token.as_slice()
-                    && expand_image(&mut ids, *pad, extra)
-                {
-                    return Ok(ids);
-                }
-            }
-            // Typed pad text or several images with unknown individual
-            // sizes. Keep the exact length and flag the prefix estimate.
-            ids.resize(ids.len() + extra - images, u32::MAX);
-        }
-        Ok(ids)
-    }
-    pub async fn complete(&mut self, req: &Value) -> Result<Reply> {
-        self.complete_turn(req, false, None).await
-    }
-    pub async fn complete_turn(
-        &mut self,
-        req: &Value,
-        recover: bool,
-        admission: Option<tokio::sync::watch::Sender<bool>>,
-    ) -> Result<Reply> {
-        if let Self::Replay(script) = self {
-            return script.complete(req, recover).await;
-        }
-        let mut decoder = Decoder::default();
-        let sse = req["stream"] == true;
-        let start = Instant::now();
-        let mut body = self.request("/v1/chat/completions", req).await?;
-        if let Some(admit) = admission {
-            admit.send_replace(true);
-        }
-        while let Some(frame) = body.frame().await {
-            if let Ok(bytes) = frame?.into_data() {
-                let offset = decoder.text().len();
-                decoder.push(&bytes, sse, start.elapsed().as_millis() as u64)?;
-                if !recover && decoder.text().len() > offset && req["metadata"]["closing"] != true {
-                    events::emit(
-                        &req["metadata"],
-                        if req.get("h20_side").is_some() {
-                            "side_text"
-                        } else {
-                            "text"
-                        },
-                        || json!(&decoder.text()[offset..]),
-                    )
-                    .await;
-                }
-            }
-        }
-        // A live correction can arrive after streaming has begun. Account
-        // for the discarded generation before replanning on the new input.
-        let superseded =
-            req.get("h20_side").is_none() && req["metadata"]["closing"] != true && live::stale();
-        let r = decoder.finish_turn(sse, recover, superseded)?;
-        if (!sse || recover) && !r.text.is_empty() && req["metadata"]["closing"] != true {
-            events::emit(
-                &req["metadata"],
-                if req.get("h20_side").is_some() {
-                    "side_text"
-                } else {
-                    "text"
-                },
-                || json!(r.text),
-            )
-            .await;
-        }
-        Ok(r)
-    }
-}
-fn expand_image(ids: &mut Vec<u32>, pad: u32, cells: usize) -> bool {
-    let Some(at) = ids.iter().position(|&id| id == pad) else {
-        return false;
-    };
-    if ids[at + 1..].contains(&pad) {
-        return false;
-    }
-    ids.splice(at..at, std::iter::repeat_n(pad, cells - 1));
-    true
-}
-
-#[test]
-fn media_prefix_keeps_cell_offsets_without_expanding_typed_pads() {
-    let mut ids = vec![5, 7, 9];
-    assert!(expand_image(&mut ids, 7, 3));
-    assert_eq!(ids, [5, 7, 7, 7, 9]);
-    let mut ambiguous = vec![7, 6, 7];
-    assert!(!expand_image(&mut ambiguous, 7, 3));
-    assert_eq!(ambiguous, [7, 6, 7]);
-}
-#[tokio::test]
-async fn separated() {
-    let rig = |s| {
-        Backend::Replay([json!({"choices":[{"message":{"content":s},"finish_reason":"stop"}],"usage":{"completion_tokens":1}})].into())
-    };
-    let (mut a, mut b) = (rig("a"), rig("b"));
-    let (a, b) = tokio::join!(a.complete(&Value::Null), b.complete(&Value::Null));
-    assert_eq!((a.unwrap().text, b.unwrap().text), ("a".into(), "b".into()));
-    for code in [400, 429, 503] {
-        let router = axum::Router::new()
-            .fallback(move || async move { axum::http::StatusCode::from_u16(code).unwrap() });
-        assert!(
-            Backend::Native(router)
-                .complete(&Value::Null)
-                .await
-                .is_err()
-        );
-    }
-}
-impl Backend {
     pub fn is_native(&self) -> bool {
-        match self {
+        match self.transport {
             #[cfg(any(test, feature = "native"))]
-            Self::Native(_) => true,
+            Transport::Native(_) => true,
             _ => false,
         }
     }
     pub async fn warm(&self, req: &Value) -> Result<()> {
         ensure!(self.is_native(), "not a local worker");
-        let result = self.json("/v1/chat/completions", req).await?;
+        let input = self.prepare(req)?;
+        let result = self
+            .transport
+            .json("/v1/chat/completions", &input.body)
+            .await?;
         ensure!(
             result["usage"]["completion_tokens"]
                 .as_u64()
@@ -249,6 +175,166 @@ impl Backend {
     }
 }
 
+impl Lifecycle for Backend {
+    type Health = Value;
+    async fn set_power(&self, power: Power) -> Result<Value> {
+        if !self.is_native() {
+            return Err(Failure::MissingCapability.into());
+        }
+        let path = match power {
+            Power::Sleep => "/sleep",
+            Power::Wake => "/resume",
+        };
+        self.transport.json(path, &json!({})).await?;
+        self.transport.json("/health", &Value::Null).await
+    }
+}
+
+impl<A> Session<A> {
+    fn new(transport: Transport, adapter: A) -> Self {
+        Self { transport, adapter }
+    }
+    pub fn is_replay(&self) -> bool {
+        matches!(self.transport, Transport::Replay(_))
+    }
+    pub fn is_http(&self) -> bool {
+        matches!(self.transport, Transport::Http(_))
+    }
+}
+
+impl<A: ModelAdapter> Session<A> {
+    fn prepare<'a>(&self, req: &'a Value) -> Result<PreparedInput<'a>> {
+        let array = |key: &str| match req.get(key) {
+            None | Some(Value::Null) => Ok(&[][..]),
+            Some(Value::Array(items)) => Ok(items.as_slice()),
+            _ => Err(Failure::InvalidTemplate),
+        };
+        let turn = Turn {
+            messages: array("messages")?,
+            tools: array("tools")?,
+        };
+        let plan = Plan {
+            original: req,
+            stream: req["stream"] == true,
+        };
+        self.adapter.prepare(turn, plan)
+    }
+
+    async fn start<'a>(&mut self, req: &'a Value) -> Result<GenerationHandle<'a, A::Decoder>> {
+        let id = req["metadata"]["request_id"].as_str();
+        let input = self.prepare(req)?;
+        let decoder = self.adapter.decoder(id, req)?;
+        self.transport
+            .start(PreparedRequest {
+                input,
+                decoder,
+                adapter: self.adapter.id(),
+                id,
+            })
+            .await
+    }
+
+    pub async fn complete(&mut self, req: &Value) -> Result<Reply> {
+        self.complete_turn(req, false, None).await
+    }
+    pub async fn complete_turn(
+        &mut self,
+        req: &Value,
+        recover: bool,
+        admission: Option<tokio::sync::watch::Sender<bool>>,
+    ) -> Result<Reply> {
+        self.generate(req, recover, admission, req.get("h20_side").is_some())
+            .await
+    }
+    pub(crate) async fn complete_side(&mut self, req: &Value) -> Result<Reply> {
+        self.generate(req, false, None, true).await
+    }
+    async fn generate(
+        &mut self,
+        req: &Value,
+        recover: bool,
+        admission: Option<tokio::sync::watch::Sender<bool>>,
+        side: bool,
+    ) -> Result<Reply> {
+        let meta = &req["metadata"];
+        let public = meta["closing"] != true;
+        let adapter = self.adapter.id();
+        let mut generation = self.start(req).await?;
+        debug_assert_eq!(generation.adapter, adapter);
+        debug_assert_eq!(generation.id, meta["request_id"].as_str());
+        if generation.live()
+            && let Some(admit) = admission
+        {
+            admit.send_replace(true);
+        }
+        let event = if side && generation.live() {
+            "side_text"
+        } else {
+            "text"
+        };
+        let mut sent = false;
+        while let Some(delta) = generation.next().await? {
+            if public && !recover && !delta.is_empty() {
+                events::emit(meta, event, || json!(delta)).await;
+                sent = true;
+            }
+        }
+        // Account for a discarded generation before replanning on the new input.
+        let superseded = generation.live() && !side && public && live::stale();
+        let reply = generation.finish(recover, superseded)?;
+        if public && !sent && !reply.text.is_empty() {
+            events::emit(meta, event, || json!(reply.text)).await;
+        }
+        Ok(reply)
+    }
+}
+
+pub(super) fn availability(h: &Value) -> Value {
+    let loaded = h["loaded"].as_bool();
+    let pending = h["pending"].as_u64();
+    let state = match (h["status"].as_str(), loaded, pending) {
+        (Some("stopped"), _, _) => "stopped",
+        (Some("ok"), Some(loaded), Some(pending))
+            if ["asleep", "load_refused"]
+                .iter()
+                .all(|k| h.get(k).is_none_or(Value::is_boolean)) =>
+        {
+            if h["asleep"] == true {
+                "asleep"
+            } else if pending > 0 {
+                "busy"
+            } else if loaded {
+                "loaded"
+            } else if h["load_refused"] == true {
+                "load refused"
+            } else {
+                "unloaded"
+            }
+        }
+        _ => "unknown",
+    };
+    json!({"state":state,"loaded":loaded,"pending":pending,"inference":"untested"})
+}
+
+#[tokio::test]
+async fn separated() {
+    let rig = |s| {
+        Backend::replay([json!({"choices":[{"message":{"content":s},"finish_reason":"stop"}],"usage":{"completion_tokens":1}})].into())
+    };
+    let (mut a, mut b) = (rig("a"), rig("b"));
+    let (a, b) = tokio::join!(a.complete(&Value::Null), b.complete(&Value::Null));
+    assert_eq!((a.unwrap().text, b.unwrap().text), ("a".into(), "b".into()));
+    for code in [400, 429, 503] {
+        let router = axum::Router::new()
+            .fallback(move || async move { axum::http::StatusCode::from_u16(code).unwrap() });
+        assert!(
+            Backend::fixture(router)
+                .complete(&Value::Null)
+                .await
+                .is_err()
+        );
+    }
+}
 #[cfg(all(test, feature = "native"))]
 mod parity;
 
@@ -260,7 +346,7 @@ async fn server_diagnostics_survive_http_and_stream_errors() {
             r#"{"error":{"message":"context too large"}}"#,
         )
     });
-    let err = Backend::Native(router)
+    let err = Backend::native(router)
         .config()
         .await
         .unwrap_err()
@@ -276,3 +362,28 @@ async fn server_diagnostics_survive_http_and_stream_errors() {
         .unwrap_err();
     assert!(err.to_string().contains("worker asleep"));
 }
+
+#[tokio::test]
+async fn overload_retains_the_original_diagnostic_and_a_type() {
+    let router = axum::Router::new()
+        .fallback(|| async { (axum::http::StatusCode::TOO_MANY_REQUESTS, "queue full") });
+    let err = Backend::fixture(router)
+        .complete(&Value::Null)
+        .await
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("queue full"));
+    assert_eq!(Failure::classify(&err), Some(Failure::Overloaded));
+}
+
+#[cfg(test)]
+mod contracts;
+
+#[cfg(test)]
+mod registration_tests;
+
+#[cfg(test)]
+mod capability_tests;
+
+#[cfg(test)]
+mod ma12;

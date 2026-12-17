@@ -60,7 +60,7 @@ The operator independently records and approves the printed release digest as AP
 
 The Python agent is the default. To evaluate the Rust harness, the trusted
 operator sets `AMD_AGENT_BINARY` to an absolute, independently hashed
-`amd-engine` executable inside the driver environment. Include this binary
+`crimson` executable inside the driver environment. Include this binary
 and its dependencies in the signed manifest. Keep that setting out of the
 task image. Use the same reviewed choice for both arms when measuring a
 controller. A live controller comparison still requires a separately approved

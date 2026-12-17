@@ -1,14 +1,10 @@
 """Count persisted agent work without replaying commands or exporting their text."""
 
-import hashlib
 import json
-import shutil
-import sqlite3
-import tempfile
 from collections import Counter
-from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
+
+from session_state import database, read_object
 
 TOOLS = {
     "read_range",
@@ -123,30 +119,8 @@ def outcome(out):
     return "ok"
 
 
-@contextmanager
-def database(path):
-    # A stopped process may leave committed frames only in the WAL.
-    # Recover a scratch copy so even its shared-memory file stays untouched.
-    wal = Path(str(path) + "-wal")
-    with tempfile.TemporaryDirectory() as tmp:
-        if wal.exists() and wal.stat().st_size:
-            copy = Path(tmp) / path.name
-            shutil.copyfile(path, copy)
-            shutil.copyfile(wal, Path(str(copy) + "-wal"))
-            uri = copy.as_uri() + "?mode=ro"
-        else:
-            uri = path.resolve().as_uri() + "?mode=ro&immutable=1"
-        with closing(sqlite3.connect(uri, uri=True)) as db:
-            yield db
-
-
-def counters(path, key):
-    if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
-        raise ValueError("invalid state key")
-    data = (path.parent / "objects" / key).read_bytes()
-    if hashlib.sha256(data).hexdigest() != key:
-        raise ValueError("state digest mismatch")
-    counts = json.loads(data)["counters"]
+def counters(path, db, key):
+    counts = read_object(path, db, key)["counters"]
     return counts["tools"], counts.get("reused", 0)
 
 
@@ -170,7 +144,7 @@ def history(path):
                 if not workflow:
                     raise ValueError("unexpected workflow result")
                 if kind == "joined":
-                    if active or counters(path, key) != (
+                    if active or counters(path, db, key) != (
                         sum(executed.values()),
                         sum(reused.values()),
                     ):
@@ -226,7 +200,7 @@ def history(path):
                 "tool_start",
                 "tool_end",
                 "tool_reuse",
-            } and counters(path, key) != (executed[branch], reused[branch]):
+            } and counters(path, db, key) != (executed[branch], reused[branch]):
                 raise ValueError("branch counter mismatch")
     if (
         pending

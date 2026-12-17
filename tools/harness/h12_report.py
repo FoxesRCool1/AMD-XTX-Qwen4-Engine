@@ -35,7 +35,7 @@ def patch_counts(events):
     counts = Counter()
     for kind, data in events:
         tool = json.loads(data)
-        key = tool["id"]
+        key = tool.get("call_id") or tool["id"]
         if kind == "tool_start" and tool["name"] == "apply_patch":
             if key in pending:
                 raise ValueError("ambiguous patch attempt")

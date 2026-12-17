@@ -19,13 +19,65 @@ async fn pipe_reply(deadline: Option<Instant>) -> Result<String> {
     until(deadline, rx).await.context("deadline exceeded")??
 }
 
+// An unacknowledged effect must leave its journal intent open. The next
+// drive will require reconciliation instead of offering a model retry.
+fn outcome(result: Option<Result<Value>>, external: bool) -> Result<Value> {
+    match result {
+        Some(Ok(out)) => Ok(out),
+        Some(Err(e)) if Failure::classify(&e) == Some(Failure::UncertainEffect) => Err(e),
+        Some(Err(e)) => Ok(json!({"error":format!("{e:#}")})),
+        None if external => Err(Failure::UncertainEffect.into()),
+        None => Ok(json!({"error":"tool deadline"})),
+    }
+}
+
+// Without a dependency protocol only snapshot reads can be proven
+// independent. Other actions need a fresh response after result delivery.
+fn independent(c: &wire::Call) -> bool {
+    matches!(
+        c.name.as_str(),
+        "read_range"
+            | "list_files"
+            | "search"
+            | "git_diff"
+            | "document_read"
+            | "document_search"
+            | "read"
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Turn {
+    prepared: Option<check::Prepared>,
     pub reuse: reuse::Turn,
     pub recovery: recovery::Recovery,
     reads: tools::edits::Reads,
 }
 impl Turn {
+    pub(super) fn prepare(
+        &mut self,
+        opt: &Options,
+        db: &Store,
+        state: &State,
+        round: u64,
+        req: &Value,
+        replay: bool,
+    ) {
+        self.prepared = None;
+        if round == 0
+            && !replay
+            && !opt.policy.remote
+            && opt.policy.role.is_none()
+            && opt.policy.check.as_deref() == Some("python")
+            && std::env::var("AMD_AGENT_PREPARE_PYTHON").as_deref() == Ok("1")
+            && req["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|t| t["function"]["name"] == "run_check"))
+        {
+            self.prepared = check::Prepared::start(&db.obj, &state.tree, &db.staging).ok();
+        }
+    }
+
     pub async fn group(
         &mut self,
         job: &mut Job<'_>,
@@ -37,6 +89,12 @@ impl Turn {
         let s = &mut *job.s;
         let opt = job.opt;
         let calls = r.calls.into_values().collect::<Vec<_>>();
+        if live::automatic_step() {
+            ensure!(
+                !opt.policy.remote && calls.iter().all(|c| !c.name.starts_with("mcp__")),
+                "external tools are unavailable in automatic live follow-ups"
+            );
+        }
         let mut batch = vec![
             json!({"role":"assistant","content":r.text,"tool_calls":calls.iter().map(wire::Call::message).collect::<Vec<_>>()}),
         ];
@@ -49,13 +107,13 @@ impl Turn {
         }
         let args = match calls
             .iter()
-            .map(|c| opt.policy.validate(c))
+            .map(|c| opt.policy.validate(s, c))
             .collect::<Result<Vec<_>>>()
         {
             Ok(args) => args,
             Err(e) if !s.close_turns => return Err(e),
             Err(_) => {
-                let Some(feedback) = self.recovery.invalid(&opt.policy, &calls, batch) else {
+                let Some(feedback) = self.recovery.invalid(s, &opt.policy, &calls, batch) else {
                     return Ok(Some(Stop::INVALID));
                 };
                 s.messages.extend(feedback);
@@ -85,14 +143,20 @@ impl Turn {
             db.save(s, "before_tools", Value::Null, true)?;
         }
         db.timing.begin_tool();
-        let parallel = if opt.experiments.overlap && !opt.policy.remote {
-            experiments::overlap(db, s, &calls, &args)?
+        let parallel = if opt.experiments.overlap
+            && !r.serial_only
+            && !opt.policy.remote
+            && !opt.policy.route.on()
+            && !live::stale()
+        {
+            experiments::overlap(db, s, &calls, &args, &r.generation)?
         } else {
             vec![]
         };
         let mut observed = tools::edits::Reads::new();
         for (i, (c, a)) in calls.iter().zip(args).enumerate() {
             ensure!(!db.cancel.exists(), "cancelled");
+            let call_id = format!("{}/{}", r.generation, i);
             let id = &batch[0]["tool_calls"][i]["id"];
             let mut message = |obj: &workspace::Objects, out: &Value| -> Result<Value> {
                 let content = if opt.policy.handles()
@@ -118,11 +182,26 @@ impl Turn {
                 batch.push(message(&db.obj, &out)?);
                 continue;
             }
-            if let Some(out) = opt.policy.route.gate(&opt.policy, s, db, c, &a) {
+            let dependent = r.serial_only && i > 0 && !calls[..=i].iter().all(independent);
+            let denial = if dependent {
+                Some(
+                    json!({"error":"Wait for previous results before requesting a dependent action","executed":false}),
+                )
+            } else if matches!(c.name.as_str(), "apply_patch" | "write_file")
+                && let Err(e) = workspace::Objects::check_destination(
+                    &s.tree,
+                    a["path"].as_str().context("missing path")?,
+                )
+            {
+                Some(json!({"error":e.to_string(),"executed":false}))
+            } else {
+                opt.policy.route.gate(&opt.policy, s, db, c, &a)
+            };
+            if let Some(out) = denial {
                 db.save(
                     s,
                     "tool_gate",
-                    json!({"id":c.id,"name":c.name,"output":out}),
+                    json!({"id":c.id,"call_id":call_id,"name":c.name,"output":out}),
                     false,
                 )?;
                 events::tool(db, s, c, Some(&out)).await;
@@ -149,7 +228,7 @@ impl Turn {
                 db.save(
                     s,
                     "tool_reuse",
-                    json!({"id":c.id,"name":c.name,"source":out["source"]}),
+                    json!({"id":c.id,"call_id":call_id,"name":c.name,"source":out["source"]}),
                     false,
                 )?;
                 events::tool(db, s, c, Some(&out)).await;
@@ -157,21 +236,31 @@ impl Turn {
                 batch.push(message(&db.obj, &out)?);
                 continue;
             }
-            s.pending = Some(c.id.clone());
+            s.pending = Some(call_id.clone());
             db.save(
                 s,
                 "tool_start",
-                json!({"name":c.name,"id":c.id,"input_hash":hash(a.to_string())}),
+                json!({"name":c.name,"id":c.id,"call_id":call_id,"input_hash":hash(a.to_string())}),
                 false,
             )?;
             events::tool(db, s, c, None).await;
             if live::stale() || db.cancel.exists() {
                 s.pending = None;
                 let out = json!({"error":"Superseded before dispatch","executed":false});
-                db.save(s, "tool_cancelled", json!({"id":c.id}), false)?;
+                db.save(
+                    s,
+                    "tool_cancelled",
+                    json!({"id":c.id,"call_id":call_id}),
+                    false,
+                )?;
                 batch.push(message(&db.obj, &out)?);
                 continue;
             }
+            let head = if c.name == "run_check" {
+                db.git_head()
+            } else {
+                None
+            };
             s.counters.tools += 1;
             let mut out = if let Some(result) = parallel.get(i) {
                 result.clone()
@@ -183,29 +272,56 @@ impl Turn {
                     .unwrap_or_else(|e| json!({"error":e.to_string()}))
             } else if opt.policy.route.owns(&c.name) {
                 let work = route::run(c, &a, db, s, job.backend, opt);
-                until(budget.work, work)
-                    .await
-                    .unwrap_or_else(|| Err(anyhow::anyhow!("tool deadline")))
-                    .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
+                outcome(until(budget.work, work).await, true)?
             } else if opt.policy.remote {
-                use std::io::Write;
-                println!("{}", json!({"tool":c.name,"args":a,"id":c.id}));
-                std::io::stdout().flush()?;
+                say(json!({"tool":c.name,"args":a,"id":c.id}))?;
                 let line = pipe_reply(budget.work).await?;
-                let v: Value = serde_json::from_str(&line)?;
+                let v = wire::parse(line.as_bytes())?;
                 ensure!(v["id"] == c.id, "mismatched result");
                 v
             } else {
-                until(
-                    budget.work,
-                    tools::execute(&db.obj, s, &opt.policy, &self.reads, c, &a, &mut db.staging),
-                )
-                .await
-                .unwrap_or_else(|| Err(anyhow::anyhow!("tool deadline")))
-                .unwrap_or_else(|e| json!({"error":e.to_string()}))
+                outcome(
+                    until(
+                        budget.work,
+                        tools::execute(
+                            &db.obj,
+                            s,
+                            &opt.policy,
+                            &self.reads,
+                            c,
+                            &a,
+                            check::Local {
+                                staging: &mut db.staging,
+                                prepared: self.prepared.take(),
+                            },
+                        ),
+                    )
+                    .await,
+                    c.name.starts_with("mcp__"),
+                )?
             };
+            if live::switching() && calls.len() == 1 && s.pending.as_deref() == Some(&call_id) {
+                // Execution has finished. Hold its unique receipt across the
+                // epoch barrier, never its future or a partial assistant call.
+                let pair = [batch[0].clone(), message(&db.obj, &out)?];
+                let receipt = handoff::Receipt {
+                    call: &call_id,
+                    pair: &pair,
+                };
+                let mut owner = Job {
+                    db,
+                    s,
+                    backend: job.backend,
+                    opt,
+                };
+                live::boundary(&mut owner, Some(receipt)).await;
+                ensure!(
+                    s.pending.as_deref() == Some(&call_id),
+                    "execution receipt already settled"
+                );
+            }
             if c.name == "run_check" {
-                evidence(s, db, &c.id, &mut out);
+                evidence(s, db, &c.id, &mut out, head);
             }
             if let Some(key) = key
                 && out.get("error").is_none()
@@ -219,7 +335,12 @@ impl Turn {
             self.reuse.record(c, &a, &out);
             opt.policy.route.done(c, &a, &out);
             s.pending = None;
-            db.save(s, "tool_end", json!({"id":c.id,"output":out}), false)?;
+            db.save(
+                s,
+                "tool_end",
+                json!({"id":c.id,"call_id":call_id,"output":out}),
+                false,
+            )?;
             events::tool(db, s, c, Some(&out)).await;
             self.recovery.observe(s, c, &a, &mut out, false)?;
             batch.push(message(&db.obj, &out)?);

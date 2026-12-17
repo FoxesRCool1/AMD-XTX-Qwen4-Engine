@@ -27,7 +27,7 @@ def run(stop=False, check=False, truncated=False):
             self.wfile.write(json.dumps(data).encode())
 
         def do_GET(self):
-            self.send_json({"data": [{"meta": {"engine": {"seq_ctx": 32768, "seqs": 1,
+            self.send_json({"data": [{"meta": {"chat_protocol": "amd-engine-chat-v1", "engine": {"seq_ctx": 32768, "seqs": 1,
                                                           "h20_side": True}}}]})
 
         def do_POST(self):
@@ -100,6 +100,8 @@ def run(stop=False, check=False, truncated=False):
                 assert entered.wait(4)
             t.send("Wie weit bist du?\r")
             t.until("pending")
+            t.send("/append Push danach auch noch\r")
+            t.until("No step saved")
             if not check:
                 t.send("/pin-id codec pin-one Prefer Q8.\r")
                 t.until("Pin step 1 saved")
@@ -110,6 +112,8 @@ def run(stop=False, check=False, truncated=False):
             t.until("ALTERNATIVE")
             t.send("Mach das\r")
             t.until("Please specify /btw")
+            t.send("Nimm stattdessen Variante zwei.\r")
+            t.until("Side references are unavailable")
             t.send("/btw Please write bad\r")
             t.until("side tool call discarded")
             assert len(sides) == 3 and len(calls) == 1

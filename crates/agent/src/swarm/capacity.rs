@@ -16,7 +16,14 @@ pub(super) fn width(config: &Value, cache: &Value) -> usize {
         })
         .unwrap_or_default();
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    if admit(config, cache, available, cpus) == Some(true) {
+    let available = available.min(
+        config["resources"]["ram_available"]
+            .as_u64()
+            .unwrap_or_default(),
+    );
+    if backend::resources::parallel_ready(config)
+        && admit(config, cache, available, cpus) == Some(true)
+    {
         2
     } else {
         1
@@ -27,7 +34,8 @@ fn admit(c: &Value, cache: &Value, available: u64, cpus: usize) -> Option<bool> 
     let window = c["seq_ctx"].as_u64()?;
     // Two full windows only. A wrapped ring can require another complete
     // set of host planes while returning a long conversation.
-    if cpus < 4
+    if c["isolated_swarm"] != true
+        || cpus < 4
         || c["seqs"] != 2
         || window == 0
         || c["kv_hot"] != window
@@ -59,7 +67,7 @@ fn admit(c: &Value, cache: &Value, available: u64, cpus: usize) -> Option<bool> 
 #[test]
 fn second_lane_requires_memory_for_restore_and_real_capacity() {
     let gib = 1u64 << 30;
-    let c = json!({"seqs":2, "seq_ctx":65536, "kv_hot":65536, "park":3,
+    let c = json!({"isolated_swarm":true,"seqs":2, "seq_ctx":65536, "kv_hot":65536, "park":3,
         "park_budget_bytes":4*gib, "host_cache_budget_bytes":null,
         "resident_host_kv_bytes":0, "checkpoint_capacity_bytes":3*gib});
     let cache = json!({"peak_bytes":2*gib,"total_bytes":gib,"park_refused":false});

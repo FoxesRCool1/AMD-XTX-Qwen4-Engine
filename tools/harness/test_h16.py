@@ -48,7 +48,7 @@ class Edits(unittest.TestCase):
         self.file = self.project / "a.py"
         self.file.write_text("a = 1\nb = 2\n")
         self.env = dict(os.environ, AMD_AGENT_HOME=str(self.root / "state"))
-        self.cli = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+        self.cli = os.getenv("HARNESS_CLI", "target/release/crimson")
 
     def command(self, *args, ok=True):
         p = subprocess.run(
@@ -62,7 +62,7 @@ class Edits(unittest.TestCase):
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         return json.loads(p.stdout)["data"] if ok else p.stderr
 
-    def replay(self, *rounds, ok=True, flags=None, extra=()):
+    def replay(self, *rounds, ok=True, flags=None, extra=(), mode="isolated-edit"):
         replies = []
         for i, group in enumerate(rounds):
             calls = []
@@ -101,7 +101,7 @@ class Edits(unittest.TestCase):
         result = self.command(
             "run",
             "--mode",
-            "isolated-edit",
+            mode,
             "--replay",
             path,
             *args,
@@ -321,7 +321,7 @@ class Edits(unittest.TestCase):
         self.assertIn("denied", out[0]["error"])
         self.assertIn(
             "forbidden",
-            self.replay(write("oops"), extra=("--mode", "read-only"), ok=False),
+            self.replay(write("oops"), mode="read-only", ok=False),
         )
         self.assertEqual(self.command("diff")["diff"], "")
 

@@ -19,11 +19,6 @@ pub use rank::{Mode, Ranked, Ranker};
 pub use registry::{Access, Registry, Snapshot};
 pub use select::{Limits, Selection};
 
-use sha2::{Digest, Sha256};
-
 pub fn sha(data: impl AsRef<[u8]>) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    decision::sha(data.as_ref())
 }

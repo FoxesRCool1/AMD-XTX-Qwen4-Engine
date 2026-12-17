@@ -21,7 +21,7 @@ impl Folder {
     }
 
     fn server(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_amd-engine-server"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_crimson-server"));
         cmd.current_dir(&self.0)
             .arg("--print-config")
             .env("HOME", &self.0)

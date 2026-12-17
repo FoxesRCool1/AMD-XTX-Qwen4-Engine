@@ -6,17 +6,25 @@ const START: &str = "<|im_start|>";
 const TOKEN: u32 = 248045;
 // Only this audited vocabulary has the guaranteed, non-overlapping
 // special-token boundary used by server::api::prompt_tokens.
-const PRIMARY: &str = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832";
+use super::registry::PRIMARY;
 
 #[derive(Default)]
-pub(crate) struct Prefix {
+pub struct Prefix {
+    fingerprint: String,
     text: String,
     ids: Vec<u32>,
 }
 
 impl Prefix {
     pub fn enabled(&mut self, config: &Value) -> Option<&mut Self> {
-        (config["ngram"]["primary_sha256"] == PRIMARY).then_some(self)
+        let fingerprint = config["fingerprint"].as_str()?;
+        if self.fingerprint != fingerprint {
+            self.text.clear();
+            self.ids.clear();
+            self.fingerprint = fingerprint.to_owned();
+        }
+        (config["adapter"] == Format::Engine.id() && config["ngram"]["primary_sha256"] == PRIMARY)
+            .then_some(self)
     }
 
     pub(super) async fn tokenize(&mut self, b: &Backend, prompt: &str) -> Result<Vec<u32>> {
@@ -28,16 +36,16 @@ impl Prefix {
             .map(|p| p + START.len())
             .filter(|&n| n >= 4096 && prompt.len() <= 4 << 20)
         else {
-            return b.encode(prompt).await;
+            return b.transport.encode(prompt).await;
         };
         let ids = if let Some(tail) = prompt.strip_prefix(&self.text)
             && !self.ids.is_empty()
         {
             let mut ids = self.ids.clone();
-            ids.extend(b.encode(tail).await?);
+            ids.extend(b.transport.encode(tail).await?);
             ids
         } else {
-            b.encode(prompt).await?
+            b.transport.encode(prompt).await?
         };
         if let Some(at) = ids.iter().rposition(|&id| id == TOKEN)
             && ids.len() <= 262144
@@ -69,7 +77,7 @@ mod tests {
             }
             ids
         };
-        let b = Backend::Native(
+        let b = Backend::native(
             axum::Router::new().fallback(move |body: axum::body::Bytes| {
                 let v: Value = serde_json::from_slice(&body).unwrap();
                 let text = v["content"].as_str().unwrap();

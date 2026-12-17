@@ -17,7 +17,7 @@ from pathlib import Path
 CONTEXT = int(os.getenv("CTX", "131072"))
 CHAT = "/v1/chat/completions"
 HEALTH = "/health"
-SERVER = Path(os.environ.get("SERVER", "target/release/amd-engine-server")).resolve()
+SERVER = Path(os.environ.get("SERVER", "target/release/crimson-server")).resolve()
 CARD = Path(os.environ.get("CARD", "/sys/class/drm/card1/device"))
 MODEL = Path(os.environ["AMD_ENGINE_MODEL"]).resolve(strict=True)
 PROJ = MODEL.parent / "Qwen4-35B-A3B-mmproj-BF16.gguf"

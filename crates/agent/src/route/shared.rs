@@ -32,7 +32,7 @@ impl Shared {
         db.save(s, "tool_route", event, false)?;
         Ok(tools)
     }
-    pub fn shown(&self, _: &Policy) -> Option<Vec<Value>> {
+    pub fn shown(&self) -> Option<Vec<Value>> {
         self.lock()?.tools.clone()
     }
     /// `Ok(true)`: a routed tool this request declared. `Ok(false)`: the ordinary check applies.
@@ -138,6 +138,17 @@ impl Shared {
             r.chosen_for = json!("none");
         }
         Ok(())
+    }
+    // Keep permissions and completed execution IDs. Force a fresh ranking.
+    pub fn change_model(&self) {
+        if let Some(mut r) = self.lock() {
+            r.chosen.clear();
+            r.visible.clear();
+            r.tools = None;
+            r.chosen_for = Value::Null;
+            r.previous = None;
+            r.turn = 0;
+        }
     }
     pub fn set_previous(&self, fields: Option<String>) {
         if let Some(mut r) = self.lock() {

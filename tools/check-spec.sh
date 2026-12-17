@@ -2,7 +2,7 @@
 # Run only on a free card with room for the full model. Stop at the first mismatch.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo run --locked --release -p server --bin amd-engine-server -- --version
+cargo run --locked --release -p server --bin crimson-server -- --version
 # Compare real router products, expert routing and complete decoding, in sequence.
 # A one-column diagnostic or an empty token range would miss the failure.
 unset WIN_ONES

@@ -73,6 +73,24 @@ pub(super) fn run(
         println!("Warning: {w}");
     }
     println!(
+        "Sessions, unencrypted, in {}",
+        report["sessions_in"].as_str().unwrap_or("?")
+    );
+    for (name, row) in report["categories"].as_object().into_iter().flatten() {
+        println!(
+            "  {name}: {} files, {} bytes, {} on disk, {} protected, {} reclaimable",
+            row["files"],
+            row["bytes"],
+            row["allocated_bytes"],
+            row["protected_bytes"],
+            row["reclaimable_bytes"]
+        );
+    }
+    println!(
+        "Protected files are never deleted by cache clean. Revisions expire with agent gc --keep N --apply, the \
+         text of a session goes with its directory."
+    );
+    println!(
         "{} file bytes, {} reclaimable, {} removed",
         report["file_bytes"], report["reclaimable_bytes"], report["removed_bytes"]
     );

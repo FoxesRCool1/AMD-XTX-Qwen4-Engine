@@ -56,7 +56,7 @@ impl Ui {
         self.last_mcp_error = None;
         self.close_panel();
         self.log = Log::default();
-        for m in &chat.s.messages {
+        for m in chat.s.messages.iter() {
             let prefix = match m["role"].as_str() {
                 Some("user") => "> ",
                 Some("assistant") => "  ",
@@ -66,52 +66,6 @@ impl Ui {
                 self.log.add(prefix, text);
             }
         }
-    }
-    pub(super) fn submit_live(&mut self, line: &str, correct: bool) -> bool {
-        let Some(tx) = self.live_input.as_ref() else {
-            return false;
-        };
-        let cmd = line.split_whitespace().next().unwrap_or("");
-        if chat::command_line(line)
-            && !matches!(
-                cmd,
-                "/btw"
-                    | "/steer"
-                    | "/append"
-                    | "/status"
-                    | "/stop"
-                    | "/cancel"
-                    | "/side-cancel"
-                    | "/pin"
-                    | "/pin-id"
-                    | "/unpin"
-                    | "/unpin-id"
-                    | "/proceed"
-                    | "/before"
-                    | "/live-plan"
-                    | "/withdraw"
-                    | "/queue"
-            )
-            || line == "/queue"
-        {
-            return false;
-        }
-        let text = if correct {
-            format!("/steer {line}")
-        } else {
-            line.to_string()
-        };
-        if tx.try_send(Ok(text)).is_err() {
-            self.replace(line.to_string());
-            self.notice = "Live inbox full. Draft kept.".into();
-        } else {
-            if matches!(line, "/stop" | "/cancel") {
-                self.queue.clear();
-            }
-            self.notice = "Received".into();
-        }
-        self.dirty = true;
-        true
     }
     pub(super) fn receive(&mut self, e: Value) {
         if e["branch"]
@@ -266,6 +220,9 @@ impl Ui {
         self.notice = "Ready".into();
         match r {
             Ok(data) => {
+                for note in data["notes"].as_array().into_iter().flatten() {
+                    self.log.add("· ", note.as_str().unwrap_or_default());
+                }
                 if data.get("confirmed").is_some() {
                     self.readback = data["readback"].clone();
                 }
@@ -295,13 +252,17 @@ impl Ui {
                         self.log.add("  ", a);
                     }
                     let status = &data["status"];
-                    self.log.add(
-                        "+ ",
-                        &format!(
-                            "Turn finished · {}",
-                            status["result"].as_str().unwrap_or("side question")
-                        ),
-                    );
+                    if let Some(note) = output::incomplete(&data) {
+                        self.log.add("! ", &note);
+                    } else {
+                        self.log.add(
+                            "+ ",
+                            &format!(
+                                "Turn finished · {}",
+                                status["result"].as_str().unwrap_or("side question")
+                            ),
+                        );
+                    }
                 } else if let Some(diff) = data["diff"].as_str() {
                     self.log.add(
                         "  ",
@@ -333,6 +294,9 @@ impl Ui {
                         && !chat::command_line(line)
                 {
                     self.roles["error"] = json!(e.to_string());
+                }
+                if let Some(hint) = output::owners(&e) {
+                    self.log.add("! ", &hint);
                 }
                 self.log.add("! ", &format!("{e:#}"))
             }

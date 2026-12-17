@@ -3,7 +3,7 @@ use std::os::unix::fs::OpenOptionsExt;
 
 impl Ui {
     pub fn panel_result(&mut self, line: &str, data: &Value) -> bool {
-        if !self.panel.is_empty() {
+        if !self.panel.is_empty() && !data["confirm"].is_string() {
             return false;
         }
         let mut rows = vec![];
@@ -18,6 +18,11 @@ impl Ui {
             .any(|prefix| action.starts_with(prefix))
             {
                 return false;
+            }
+            // Keep the entire preview until the user cancels or admission succeeds.
+            self.pending_review = Some(data.clone());
+            if !self.panel.is_empty() {
+                return true;
             }
             rows.push(("Cancel · keep current state".to_owned(), String::new()));
             rows.push(("Confirm exact preview".into(), action.to_owned()));
@@ -275,6 +280,7 @@ impl Ui {
                     false,
                     session::Projection::Index,
                     None,
+                    &mut |_| {},
                 ) {
                     Ok((db, s)) => self.show_dashboard(dashboard::View::Status(db.status(&s))),
                     Err(e) => self.log.add("! ", &e.to_string()),

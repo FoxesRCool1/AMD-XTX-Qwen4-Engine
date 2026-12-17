@@ -5,6 +5,7 @@ use workspace::{Objects, fingerprint};
 
 pub mod edits;
 mod repository;
+pub(crate) mod schema;
 mod search;
 
 #[derive(Default, Clone)]
@@ -82,7 +83,7 @@ impl Policy {
     }
     /// What the last request of this turn showed, or would show without routing.
     pub fn shown(&self, s: &State) -> Vec<Value> {
-        let routed = self.route.shown(self);
+        let routed = self.route.shown();
         routed.unwrap_or_else(|| self.schemas_for(s))
     }
     /// Explicitly enabled tools that only the main agent may see.
@@ -163,60 +164,6 @@ impl Policy {
     }
     fn external(&self, name: &str) -> bool {
         !self.remote && self.role.is_none() && self.loaded.iter().any(|t| t.qualified() == name)
-    }
-    pub fn validate(&self, c: &Call) -> Result<Value> {
-        let a: Value = serde_json::from_str(&c.arguments)?;
-        // A routed call is checked against its schema at the gate, as feedback for the model.
-        if self.route.declared(&c.name)? {
-            ensure!(a.is_object(), "expected object");
-            return Ok(a);
-        }
-        if self.external(&c.name) {
-            mcp::safe_text(&a.to_string())?;
-            ensure!(a.is_object(), "expected object");
-            return Ok(a);
-        }
-        let schema = self
-            .schemas()
-            .into_iter()
-            .find(|t| t["function"]["name"] == c.name)
-            .context("unknown or forbidden tool")?;
-        let p = &schema["function"]["parameters"];
-        for k in p["required"].as_array().unwrap() {
-            ensure!(a[k.as_str().unwrap()].is_string(), "missing {k}")
-        }
-        for (k, v) in a.as_object().context("arguments")? {
-            match p["properties"][k]["type"].as_str() {
-                Some("boolean") => ensure!(v.is_boolean(), "expected boolean"),
-                Some("integer") => {
-                    let prop = &p["properties"][k];
-                    let min = prop["minimum"].as_u64().unwrap_or(1);
-                    let max = if self.repository()
-                        && c.name == "read_range"
-                        && repository::artifact_id(&a).is_some()
-                    {
-                        u32::MAX as u64
-                    } else {
-                        prop["maximum"].as_u64().unwrap_or(10_000_000)
-                    };
-                    ensure!(
-                        v.as_u64().is_some_and(|n| (min..=max).contains(&n)),
-                        "invalid line"
-                    );
-                }
-                Some("array") => edits::validate_replacements(v)?,
-                Some("string") => ensure!(v.is_string(), "expected string"),
-                _ => bail!("unexpected argument {k}"),
-            }
-        }
-        if self.handles() && c.name == "apply_patch" {
-            let multi = a.get("replacements").is_some();
-            ensure!(
-                a.get("old").is_some() != multi && a.get("new").is_some() != multi,
-                "invalid patch: use old and new or replacements"
-            );
-        }
-        Ok(a)
     }
 }
 fn range(a: &Value) -> (usize, usize) {
@@ -340,7 +287,7 @@ pub async fn execute(
     reads: &edits::Reads,
     c: &Call,
     a: &Value,
-    staging: &mut check::Staging,
+    local: check::Local<'_>,
 ) -> Result<Value> {
     if policy.external(&c.name)
         && let Some(t) = policy.loaded.iter().find(|t| t.qualified() == c.name)
@@ -383,7 +330,7 @@ pub async fn execute(
                 &s.tree,
                 &s.omitted,
                 policy.check.as_deref().context("check denied")?,
-                staging,
+                local,
             )
             .await
         }

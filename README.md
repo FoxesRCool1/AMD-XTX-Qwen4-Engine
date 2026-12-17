@@ -6,122 +6,74 @@
 </h1>
 
 <p align="center">
-  <strong>Run Qwen4-35B-A3B locally on AMD Radeon GPUs.</strong>
+  <strong>Run Qwen4-35B-A3B on a single Radeon. Work with your code from the terminal.</strong><br>
+  Up to 262,144 tokens of context on the RX 7900 XTX · Linux · Rust · Vulkan
 </p>
 
 <p align="center">
-  Up to 262,144 tokens of context on a single RX 7900 XTX (24 GB).<br>
-  Support for other Radeon GPUs is experimental. See <a href="research/2026-12-12-prefill-r9700.md">R9700 results</a> and <a href="docs/setup.md#smaller-rdna3-cards">RDNA 3 setup</a>.<br>
-  Built in Rust with Vulkan on Linux. Supports OpenAI and Anthropic chat APIs.
+  <a href="#download">Download</a> · <a href="#quick-start">Quick start</a> ·
+  <a href="docs/harness/README.md">Coding agent</a> · <a href="docs/server.md">API</a> ·
+  <a href="docs/benchmarks.md">Benchmarks</a>
 </p>
 
-<p align="center">
-  <a href="#download">Download</a> ·
-  <strong><a href="#quick-start">Quick start</a></strong> ·
-  <a href="docs/setup.md">Hardware &amp; setup</a> ·
-  <a href="docs/server.md">API</a> ·
-  <a href="#performance">Performance</a> ·
-  <a href="#guides">Guides</a>
-</p>
+Ask Crimson to trace a bug across your repository, explain a test failure or draft a patch.
+The experimental coding agent starts read-only. Opt into isolated edits to review a diff
+before applying it. Resume a saved session or switch local models without losing the conversation.
 
-Try the [opt-in agent terminal](docs/cli-tui.md) with a local replay or a running server. See the [CLI test report](docs/cli-tui-report.md) for measured limits. The [backend contract](docs/cli-backend-contract.md) and [integration checklist](docs/cli-integration-pending.md) describe the worker dependencies.
+Already have a chat client? Point it at `http://127.0.0.1:8090` for the
+[OpenAI and Anthropic APIs](docs/server.md). The default model ID remains `amd-engine`.
 
 ## Performance
 
-RX 7900 XTX · F16 prefill with 2,048-token chunks · December 12, 2026 · [Benchmark settings and results](docs/benchmarks.md)
-
-The server selects 2,048 tokens on this card when F16 prefill fits in memory.
-Otherwise it uses 1,024 unless you set `PF_MAX_TOK`.
-
-| Text prompt | Cold prefill | First token | Default decode | Sparse decode¹ |
-| --- | ---: | ---: | ---: | ---: |
-| Copy · 1,307 tokens | 5,244 tok/s | 257 ms | 298.6 tok/s | **306.4 tok/s** |
-| Long · 19,505 tokens | 5,155 tok/s | 3.79 s | 331.9 tok/s | **338.5 tok/s** |
-| Reasoning · 407 tokens | 3,574 tok/s | 121 ms | 311.5 tok/s | **319.7 tok/s** |
-| 250K · 249,978 tokens | 4,651 tok/s | 53.76 s | 267.6 tok/s | **271.3 tok/s** |
-
-Medians, except for one cold 250K request. Cold timings use the default build. Decode includes cache hits.
-
-¹ [Sparse decode](docs/benchmarks.md#how-to-read-the-results) is opt-in because it slowed cold prefill with vision enabled.
-
-- **[Vision](docs/benchmarks.md#vision)** · With `--mmproj FILE`, the engine took **377 ms** to produce the first token for a 768 × 768 image, including **152 ms** to encode it. A cached repeat took **10 ms**.
-- **[Subagents](docs/benchmarks.md#subagents)** · Experimental `--seqs 2` lets two cached text requests run together. In a 262K-context test, a 250K-token parent and a 180K-token subagent each resumed with **one prompt token** left to process. Image requests run alone.
+**332 tokens/s** median decode on a 19,505-token prompt with the default build on a
+24 GB RX 7900 XTX. [See the setup, cold timings and vision results](docs/benchmarks.md).
+Support for [other Radeon cards](docs/setup.md#smaller-rdna3-cards) is experimental.
 
 ## Download
 
-1. Clone the engine.
+1. Get the [Linux x86-64 release](https://github.com/Maggus407/Crimson/releases).
+   Choose the **poll** archive, verify its checksum and extract it. Keep the binaries together.
+2. Download both model files into `~/Downloads/` with their original names.
+   [Part 1 · 20.5 GB][part1] · [Part 2 · 11.5 GB][part2] · [Checksums and setup](docs/setup.md#get-the-model)
 
-   ```sh
-   git clone https://github.com/Maggus407/Crimson.git
-   cd Crimson
-   ```
+<details>
+<summary>Build from source</summary>
 
-2. Download **both** Unsloth `UD-IQ4_XS` files. Keep them together with their original filenames.
-   You can leave them in `~/Downloads/` or create a `models/` directory in the checkout.
-   **Already have both files?** You can skip the download and keep them where they are.
-
-   [Part 1 · 20.5 GB][part1] · [Part 2 · 11.5 GB][part2] · [Terminal download and SHA-256 checks](docs/setup.md#get-the-model)
-
-### Where the engine looks
-
-The server and CLI use the first matching **Part 1** file in this order and look for **Part 2** beside it.
-
-1. `./models/` in the directory where you run the command
-2. `models/` in the checkout used to build the binary
-3. `$XDG_DATA_HOME/amd-engine/` (usually `~/.local/share/amd-engine/`)
-4. `~/Downloads/`
-
-For any other folder, or to choose between multiple copies, set `AMD_ENGINE_MODEL` to the **Part 1 file**
-before running the quick start. Replace `/path/to` with your directory.
+Install the [build requirements](docs/setup.md#requirements), then run
 
 ```sh
-export AMD_ENGINE_MODEL="/path/to/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+git clone https://github.com/Maggus407/Crimson.git
+cd Crimson
+cargo build --release --locked -p server -p cli
+cd target/release
 ```
 
-For one command, `--model FILE` takes priority over `AMD_ENGINE_MODEL`. Either setting skips the automatic search.
+</details>
 
 ## Quick start
 
-Use Linux with Mesa RADV, the Vulkan loader, `rustup` and `glslangValidator` 16.6 or newer.
-[Check the requirements](docs/setup.md#requirements) before building.
-
-```sh
-cargo build --release --locked -p server -p cli
-target/release/amd-engine info
-target/release/amd-engine-server --print-config
-```
-
-The server detects a compatible pair in `models/` and applies the measured settings.
-`--print-config` previews them without opening the GPU. Each flag overrides its own setting.
-See [model selection](docs/setup.md#model-selection) if you have several files.
+From the directory containing `crimson`, check the configuration and start the server.
 
 > [!WARNING]
 > Save your work and free about 21.7 GiB of VRAM before the first request. A GPU reset can close your desktop session.
 > Keep the server on localhost. It has no authentication and shares caches across clients.
 
 ```sh
-target/release/amd-engine-server
+./crimson server --print-config
+./crimson server
 ```
 
-Send a request from another terminal. The first request loads the model.
+In a second terminal, open the same directory and point the agent at your project.
 
 ```sh
-curl http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "amd-engine",
-  "messages": [{"role": "user", "content": "Write a haiku about VRAM."}],
-  "chat_template_kwargs": {"enable_thinking": false},
-  "max_tokens": 128
-}'
+./crimson agent chat --tui --workspace /path/to/project
 ```
 
-## Guides
+Try asking *“Where does this project validate user input, and which tests cover it?”*
 
-- [Coding harness](docs/harness/README.md) · [Development results and open checks](docs/harness/progress.md)
-- [Setup and troubleshooting](docs/setup.md) · [Smaller RDNA3 cards](docs/setup.md#smaller-rdna3-cards)
-- [Server options and APIs](docs/server.md) · [Multi-agent cache](docs/server.md#sizing-the-multi-agent-cache) · [Qwen Code](docs/server.md#qwen-code)
-- [Benchmarks and tests](docs/benchmarks.md) · [250K retrieval](docs/benchmarks.md#long-context-retrieval) · [Contributing](CONTRIBUTING.md)
-
-[MIT licence](LICENSE) · [Third-party notices and credits](THIRD-PARTY-NOTICES.md)
+[Try the terminal without a model](docs/cli-tui.md#try-it-without-a-model) ·
+[Setup and troubleshooting](docs/setup.md) · [What's new](CHANGELOG.md) ·
+[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Credits](THIRD-PARTY-NOTICES.md)
 
 [part1]: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf?download=true
 [part2]: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf?download=true

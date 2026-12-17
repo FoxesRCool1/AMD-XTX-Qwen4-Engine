@@ -114,6 +114,16 @@ pub fn wrap(s: &str, w: usize) -> Vec<String> {
     rows.push(line);
     rows
 }
+fn display_text(s: &str, ascii: bool) -> String {
+    clean(s)
+        .chars()
+        .map(|c| match c {
+            '\t' => ' ',
+            _ if ascii && !c.is_ascii() => '?',
+            _ => c,
+        })
+        .collect()
+}
 fn clip(s: &str, w: usize) -> String {
     let mut n = 0;
     s.graphemes(true)
@@ -190,6 +200,13 @@ impl Ui {
             visible("context", format!("ctx {used}/{cap}{percent}")),
             visible("decode", format!("last {rate} tok/s")),
             visible("hint", hint.into()),
+            visible(
+                "probe",
+                c["availability"]["state"]
+                    .as_str()
+                    .map(|s| format!("probe {s}"))
+                    .unwrap_or_default(),
+            ),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -209,13 +226,7 @@ impl Ui {
             if i >= h {
                 return;
             }
-            let mut s = clean(s).replace(['\n', '\t'], " ");
-            if self.ascii {
-                s = s
-                    .chars()
-                    .map(|c| if c.is_ascii() { c } else { '?' })
-                    .collect();
-            }
+            let s = display_text(s, self.ascii).replace('\n', " ");
             let _ = write!(out, "\x1b[{};1H\x1b[2K", i + 1);
             if !self.mono && color != 0 {
                 let color = if self.prefs.high_contrast {
@@ -232,11 +243,16 @@ impl Ui {
         };
         let status = if h >= 6 { self.status(w) } else { vec![] };
         let cursor = if self.ascii { "|" } else { "▏" };
+        // Measure the exact glyphs sent to the terminal. Keep the editor's
+        // byte offsets in the original UTF-8 draft.
+        let prefix = format!(
+            "> {}{cursor}",
+            display_text(&self.draft[..self.pos], self.ascii)
+        );
         let draft = wrap(
             &format!(
-                "> {}{cursor}{}",
-                &self.draft[..self.pos],
-                &self.draft[self.pos..]
+                "{prefix}{}",
+                display_text(&self.draft[self.pos..], self.ascii)
             ),
             w,
         );
@@ -244,9 +260,7 @@ impl Ui {
         let last = if self.pos == self.draft.len() {
             draft.len()
         } else {
-            wrap(&format!("> {}{cursor}", &self.draft[..self.pos]), w)
-                .len()
-                .max(n)
+            wrap(&prefix, w).len().min(draft.len()).max(n)
         };
         let body = h.saturating_sub(n + status.len() + 1);
         if h > 1 {

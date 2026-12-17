@@ -1,6 +1,6 @@
 # Decision controller evaluation
 
-14 December 2026 · AMD-Engine · private development checkout
+14 December 2026 · Crimson · private development checkout
 
 **Keep the existing server default.** The trained Blink router did not improve verified completion over high. N-grams slightly outscored Blink on held-out probability calibration and used far less RAM. The evidence cannot support automated downgrades. There is no independent benchmark result or production release.
 

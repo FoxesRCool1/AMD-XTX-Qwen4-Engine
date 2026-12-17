@@ -47,7 +47,7 @@ async fn search_limit() -> Result<()> {
             arguments: json!({"query":query}).to_string(),
             ..Default::default()
         };
-        let args = policy.validate(&call)?;
+        let args = policy.validate(&s, &call)?;
         let mut ms = Vec::new();
         for n in 0..13 {
             let start = Instant::now();
@@ -58,7 +58,10 @@ async fn search_limit() -> Result<()> {
                 &reads,
                 &call,
                 &args,
-                &mut check::Staging::default(),
+                check::Local {
+                    staging: &mut check::Staging::default(),
+                    prepared: None,
+                },
             )
             .await?;
             let elapsed = start.elapsed().as_secs_f64() * 1000.;

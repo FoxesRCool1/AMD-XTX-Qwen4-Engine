@@ -12,6 +12,7 @@ blocking-wait = []
 transfer-profile = []
 
 [dependencies]
+stdio = { path = "../stdio" }
 ash = "0.38"
 
 [dev-dependencies]

@@ -1,20 +1,29 @@
-//! amd-engine developer CLI: what the model file says, without the GPU (`USAGE`).
+//! crimson developer CLI: what the model file says, without the GPU (`USAGE`).
+#[macro_use]
+extern crate stdio;
+
 use std::io::Read;
+mod companion;
 mod storage;
 
 const USAGE: &str = "\
-amd-engine: look at the model file (no GPU involved)
+Crimson local inference and coding agent
 
-  amd-engine --offline COMMAND                          inspect local files offline
-  amd-engine agent --help                                isolated coding sessions
-  amd-engine [--model FILE|DIR] [--ngram FILE] quant-check   check the model and host table
-  amd-engine [--model FILE|DIR] [--ngram FILE] info          the model's configuration
-  amd-engine [--model FILE|DIR] tokenize [--special] TEXT token ids of TEXT (TEXT - reads stdin)
-  amd-engine [--model FILE|DIR] render < request.json     an OpenAI chat request as the rendered prompt
+  crimson server --help                                 local inference server
+  crimson bench-env                                     benchmark environment (optional)
+  crimson bench-endpoint --help                         endpoint benchmark (optional)
+
+  crimson --offline COMMAND                          same result: these commands use no network.
+                                                          Before `agent` it limits the agent to status
+  crimson agent --help                                isolated coding sessions
+  crimson [--model FILE|DIR] [--ngram FILE] quant-check   check the model and host table
+  crimson [--model FILE|DIR] [--ngram FILE] info          the model's configuration
+  crimson [--model FILE|DIR] tokenize [--special] TEXT token ids of TEXT (TEXT - reads stdin)
+  crimson [--model FILE|DIR] render < request.json     an OpenAI chat request as the rendered prompt
                                                           and its token ids
-  amd-engine [--model FILE|DIR] storage|doctor|cache list [--json]
-  amd-engine cache clean [--dry-run|--apply] [--json]     preview unless --apply
-  amd-engine --help | --version
+  crimson [--model FILE|DIR] storage|doctor|cache list [--json]
+  crimson cache clean [--dry-run|--apply] [--json]     preview unless --apply
+  crimson --help | --version
 
 --model FILE|DIR  first shard or directory. Default: AMD_ENGINE_MODEL, else look for a compatible
                   pair in ./models/, the checkout's models/ or ~/.local/share/amd-engine/,
@@ -23,11 +32,12 @@ amd-engine: look at the model file (no GPU involved)
 ";
 
 fn fail(msg: &str) -> ! {
-    eprintln!("amd-engine: {msg}");
+    eprintln!("crimson: {msg}");
     std::process::exit(2)
 }
 
 fn main() {
+    companion::run();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let offline = args.first().is_some_and(|s| s == "--offline");
     if offline {
@@ -64,11 +74,11 @@ fn main() {
             return storage::run(&args, model_arg, ngram_arg).unwrap_or_else(|e| fail(&e));
         }
         Some("info" | "tokenize" | "render" | "quant-check") => {}
-        Some("--help" | "-h") => return print!("{USAGE}"),
-        Some("--version") => return println!("amd-engine {}", env!("ENGINE_VERSION")),
+        Some("--help" | "-h") => return println!("{}", USAGE.trim_end()),
+        Some("--version") => return println!("crimson {}", env!("ENGINE_VERSION")),
         Some(other) => fail(&format!("unknown command {other:?}; --help lists them")),
         None => {
-            eprint!("{USAGE}");
+            eprintln!("{}", USAGE.trim_end());
             std::process::exit(2)
         }
     }
@@ -85,10 +95,10 @@ fn main() {
     };
     let source = model::model_source(model_arg.is_some());
     let model_path = model::resolve_model(model_arg).unwrap_or_else(|e| {
-        eprintln!("amd-engine: {e}");
+        eprintln!("crimson: {e}");
         std::process::exit(1)
     });
-    eprintln!("amd-engine: {} via {source}", model_path.display());
+    eprintln!("crimson: {} via {source}", model_path.display());
     let weights = if args[0] == "quant-check" {
         let m = model::gguf::Model::open(&model_path).unwrap_or_else(|e| fail(&e.to_string()));
         let mut count = 0;

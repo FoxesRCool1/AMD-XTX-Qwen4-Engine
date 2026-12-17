@@ -22,6 +22,7 @@ pub use options::Options;
 mod held;
 mod jobs;
 mod request;
+pub mod resources;
 mod run;
 pub(crate) mod snapshot;
 mod uma;
@@ -67,6 +68,10 @@ pub fn run(
     run_loop(&rx, opt.preload, stopped, |next| {
         let _unload = Unload(&loaded);
         let result = serve(&rx, next, &weights, &eog, &special, &opt, &loaded);
+        if matches!(&result,Err(Failure::Unavailable(reason)) if reason.starts_with("cannot load:"))
+        {
+            opt.load_refused.store(true, Ordering::Release);
+        }
         #[cfg(target_os = "linux")]
         if let Some(w) = Arc::get_mut(&mut weights)
             && let Err(e) = w.model.discard_resident_pages()
@@ -95,9 +100,7 @@ fn run_loop(
         match (next, &result) {
             (Some(Command::Gen(j)), Err(e)) => j.sink.finish(Err(e.clone())),
             // The session has dropped its GPU resources and the health flag is clear.
-            (Some(Command::Unload { done, .. }), Ok(())) => {
-                let _ = done.send(());
-            }
+            (Some(unload @ Command::Unload { .. }), Ok(())) => unload.unloaded(),
             _ => {}
         }
         result
@@ -117,9 +120,9 @@ fn run_loop(
     while let Ok(cmd) = rx.recv() {
         let job = match cmd {
             // the card is already free — an unload landed between sessions
-            Command::Unload { done, .. } => {
+            unload @ Command::Unload { .. } => {
                 if broken.is_none() {
-                    let _ = done.send(());
+                    unload.unloaded();
                 }
                 continue;
             }
@@ -160,7 +163,11 @@ fn serve(
     let used = g.vram_counter();
     let before = used();
     let result = session(&mut g, rx, next, w, eog, special, opt, loaded, t_load);
-    loaded.store(false, Ordering::Release);
+    // Expire handles only after an actual load. A first lazy load keeps
+    // the epoch advertised before admission.
+    if loaded.swap(false, Ordering::AcqRel) {
+        opt.worker_epoch.fetch_add(1, Ordering::Release);
+    }
     let remaining =
         [gpu::Heap::Device, gpu::Heap::Bar, gpu::Heap::Host].map(|heap| g.held(heap).bytes);
     drop(g);
@@ -211,7 +218,12 @@ fn session(
             .map_err(failure);
     }
     let bulk = result.is_ok() && !gpu::window_prefill();
-    let _chunk = bulk.then(|| dec.select_planned_chunk(setup.chunk));
+    let private = if opt.side_enabled() {
+        dec.side_headroom()
+    } else {
+        0
+    };
+    let _chunk = bulk.then(|| dec.select_with_headroom(setup.chunk, private));
     if bulk {
         result = dec.prefill_alloc().map_err(failure);
     }
@@ -240,6 +252,9 @@ fn session(
         #[cfg(feature = "transfer-profile")]
         g.report_transfers("load");
         setup.commit(&opt.placement);
+        opt.load_refused.store(false, Ordering::Release);
+        let memory = dec.memory_report(&dw);
+        *opt.resources.lock().unwrap() = Some(resources::Resources::from_load(g, &memory, private));
         loaded.store(true, Ordering::Release);
         eprintln!("engine: model loaded in {load_s:.2} s");
         if !waited {
@@ -247,7 +262,7 @@ fn session(
             load_s = 0.0;
         }
         // TODO B9: what the load allocated, per buffer class and heap, against the heap budgets
-        for l in dec.memory_report(&dw).lines() {
+        for l in memory.lines() {
             eprintln!("engine: {l}");
         }
         let w = w.clone();

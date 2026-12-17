@@ -1,7 +1,9 @@
 //! A verified read-only materialization, no bind of the original project, no host home,
 //! sockets, credentials, network or GPUs. Never retry outside the sandbox.
 use super::*;
+mod prepare;
 mod staging;
+pub(crate) use prepare::Prepared;
 pub(crate) use staging::Staging;
 use std::fs;
 use tokio::{io::AsyncReadExt, process::Command};
@@ -32,7 +34,8 @@ pub fn argv(check: &str) -> Result<&'static [&'static str]> {
         _ => bail!("unknown check"),
     })
 }
-struct Guard(Option<i32>);
+/// Ends a whole process group, unless the number is taken out because its leader has ended.
+pub(crate) struct Guard(pub Option<i32>);
 impl Drop for Guard {
     fn drop(&mut self) {
         if let Some(pid) = self.0 {
@@ -44,17 +47,31 @@ impl Drop for Guard {
         }
     }
 }
-async fn output(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Result<Vec<u8>> {
+/// At most 512 KiB of a stream, and how much is missing. A test run names its result in the last lines, so
+/// the middle goes.
+async fn output(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Result<(Vec<u8>, usize)> {
+    const HALF: usize = 256 * 1024;
     let mut buf = [0; 8192];
     let mut saved = Vec::new();
+    let mut end = std::collections::VecDeque::<u8>::new();
+    let mut missing = 0;
     loop {
         let n = pipe.read(&mut buf).await?;
         if n == 0 {
             break;
         }
-        saved.extend_from_slice(&buf[..n.min((512 * 1024) - saved.len())]);
+        let first = n.min(HALF - saved.len());
+        saved.extend_from_slice(&buf[..first]);
+        end.extend(&buf[first..n]);
+        let over = end.len().saturating_sub(HALF);
+        end.drain(..over);
+        missing += over;
     }
-    Ok(saved)
+    if missing > 0 {
+        saved.extend(format!("\n[{missing} bytes left out]\n").bytes());
+    }
+    saved.extend(end);
+    Ok((saved, missing))
 }
 /// Left-out files that the output of a failed check names: by path, by file name or as
 /// a quoted module (`'pkg.mod'`). Such a failure says nothing about the change.
@@ -75,17 +92,13 @@ fn missing<'a>(log: &str, omitted: &'a [String]) -> Vec<&'a str> {
         .take(16)
         .collect()
 }
-pub async fn run(
-    obj: &Objects,
-    tree: &Tree,
-    omitted: &[String],
-    check: &str,
-    staging: &mut Staging,
-) -> Result<Value> {
-    let args = argv(check)?;
-    let start = Instant::now();
-    let tmp = staging.prepare(obj, tree)?;
-    let mut guard = Guard(None);
+pub(crate) struct Local<'a> {
+    pub staging: &'a mut Staging,
+    pub prepared: Option<Prepared>,
+}
+
+fn sandbox(tmp: &Path) -> Command {
+    use std::process::Stdio;
     let mut cmd = Command::new("/usr/bin/prlimit");
     cmd.env_clear()
         .env("PATH", "/usr/bin")
@@ -114,29 +127,54 @@ pub async fn run(
             "/tmp",
             "--ro-bind",
         ])
-        .arg(&tmp)
-        .args(["/work", "--chdir", "/work", "--"])
-        .args(args);
-    use std::process::Stdio;
-    let mut child = cmd
-        .stdin(Stdio::null())
+        .arg(tmp)
+        .arg("/work")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
-        .kill_on_drop(true)
-        .spawn()?;
-    guard.0 = child.id().map(|n| n as i32);
+        .kill_on_drop(true);
+    cmd
+}
+
+pub async fn run(
+    obj: &Objects,
+    tree: &Tree,
+    omitted: &[String],
+    check: &str,
+    local: Local<'_>,
+) -> Result<Value> {
+    let args = argv(check)?;
+    let start = Instant::now();
+    let Local {
+        staging,
+        mut prepared,
+    } = local;
+    let empty = prepared.as_mut().and_then(|p| p.empty.take());
+    let tmp = staging.prepare(obj, tree, empty)?;
+    let (mut child, mut guard) =
+        if let Some(worker) = prepared.filter(|p| check == "python" && p.matches(&tmp)) {
+            worker.dispatch(&tmp).await?
+        } else {
+            let child = sandbox(&tmp)
+                .args(["--chdir", "/work", "--"])
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .spawn()?;
+            let guard = Guard(child.id().map(|n| n as i32));
+            (child, guard)
+        };
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let (status, mut log, err) = tokio::time::timeout(Duration::from_secs(60), async {
-        tokio::try_join!(
-            async { Ok::<_, anyhow::Error>(child.wait().await?) },
-            output(stdout),
-            output(stderr)
-        )
-    })
-    .await
-    .context("check timeout")??;
+    let (status, (mut log, cut), (err, cut_err)) =
+        tokio::time::timeout(Duration::from_secs(60), async {
+            tokio::try_join!(
+                async { Ok::<_, anyhow::Error>(child.wait().await?) },
+                output(stdout),
+                output(stderr)
+            )
+        })
+        .await
+        .context("check timeout")??;
     guard.0 = None;
     log.extend(err);
     let s = String::from_utf8_lossy(&log);
@@ -157,12 +195,28 @@ pub async fn run(
     };
     let valid =
         scope_seen && missing.is_empty() && !s.starts_with("bwrap:") && !s.starts_with("prlimit:");
-    Ok(
-        json!({"command":args,"scope":check,"environment":"bwrap-v1 /work","snapshot":fingerprint(tree),
+    let mut result = json!({"command":args,"scope":check,"environment":"bwrap-v1 /work","snapshot":fingerprint(tree),
         "exit":status.code(),"passed":valid && status.success(),"valid":valid,"finished":stamp(),
         "missing":missing,
-        "duration_ms":start.elapsed().as_millis(),"artifact":obj.put(&log)?,"tail":tail(&s,2048)}),
-    )
+        "duration_ms":start.elapsed().as_millis(),"artifact":obj.put(&log)?,"tail":tail(&s,2048)});
+    if cut + cut_err > 0 {
+        result["left_out"] = json!(cut + cut_err);
+    }
+    Ok(result)
+}
+
+#[tokio::test]
+async fn long_output_keeps_both_ends() {
+    let all = |n: usize| (0..n).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    for n in [0, 1, 262_144, 262_145, 524_288] {
+        assert_eq!(output(&all(n)[..]).await.unwrap(), (all(n), 0));
+    }
+    let long = all(3_000_000);
+    let (kept, missing) = output(&long[..]).await.unwrap();
+    assert_eq!(missing, long.len() - 524_288);
+    assert!(kept.starts_with(&long[..262_144]) && kept.ends_with(&long[long.len() - 262_144..]));
+    let note = format!("\n[{missing} bytes left out]\n");
+    assert_eq!(kept.len(), 524_288 + note.len());
 }
 
 #[test]

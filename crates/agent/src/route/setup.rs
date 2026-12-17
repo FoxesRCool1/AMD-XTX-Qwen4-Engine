@@ -118,27 +118,28 @@ impl Shared {
         if let Some(dir) = &setup.bundle {
             r.ranker.bundle(dir);
         }
-        if let Show::Ranked(Mode::Adaptive) = show {
-            let active = r.ranker.head().is_some_and(|h| h.active());
-            if r.ranker.head().is_some() && !active {
-                bail!("this bundle is for observation only, use --tool-routing shadow:hybrid");
-            }
-        }
+        // A catalog relevance head (even one tagged "candidate") contains
+        // no downstream evaluation for this main model. Search and initial
+        // selection must agree on the active baseline.
         if shadow {
-            r.shadow = Some(match (r.ranker.head(), &assets) {
-                (Some(_), Some(_)) => Mode::Adaptive,
-                (_, Some(_)) => Mode::Hybrid,
-                _ => Mode::Bm25,
+            r.shadow = Some(if setup.bundle.is_some() {
+                Mode::Adaptive
+            } else if assets.is_some() {
+                Mode::Hybrid
+            } else {
+                Mode::Bm25
             });
         }
-        // Weights are read only for a mode that uses them, on a thread of their own.
-        let encoder = |m: &Mode| !matches!(m, Mode::Off | Mode::Bm25);
-        let ranked = match show {
-            Show::Ranked(m) => Some(m),
-            _ => None,
-        };
+        if let Show::Ranked(requested) = show
+            && requested.encoder()
+        {
+            r.show = Show::Ranked(Mode::Bm25);
+            if !shadow || setup.bundle.is_none() {
+                r.shadow = Some(requested);
+            }
+        }
         if let Some(dir) = assets
-            && ranked.iter().chain(&r.shadow).any(encoder)
+            && r.shadow.is_some_and(Mode::encoder)
         {
             r.ranker.encoder(Some(dir))?;
         }

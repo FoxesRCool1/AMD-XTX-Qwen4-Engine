@@ -1,5 +1,6 @@
 use super::*;
 use backend::Backend;
+use inference::Failure;
 use session::{State, Store};
 use tools::Policy;
 use workspace::fingerprint;
@@ -38,22 +39,27 @@ pub struct Job<'a> {
 }
 impl Job<'_> {
     pub async fn run(&mut self, task: &str, user_turn: bool) -> Result<Value> {
-        ensure!(
-            self.s.pending.is_none(),
-            "unresolved effect, inspect /status then use /restore last"
-        );
+        ensure!(self.s.pending.is_none(), Failure::UncertainEffect);
         let cancel = self.db.cancel.clone();
         let _ = std::fs::remove_file(&cancel);
         let limit = self.opt.seconds;
         let result = tokio::select! {
             biased;
-            _=tokio::signal::ctrl_c()=>Err(anyhow::anyhow!("cancelled")),
-            _=async{while !cancel.exists(){tokio::time::sleep(Duration::from_millis(50)).await;}}=>Err(anyhow::anyhow!("cancelled")),
-            _=tokio::time::sleep(Duration::from_secs(limit)), if !self.opt.close_turns =>Err(anyhow::anyhow!("deadline exceeded")),
+            _=signals::stop()=>Err(anyhow::Error::new(Failure::Cancelled)),
+            _=async{while live::transferring() || (!live::stopped() && !cancel.exists()){tokio::time::sleep(Duration::from_millis(50)).await;}}=>Err(anyhow::Error::new(Failure::Cancelled)),
+            _=tokio::time::sleep(Duration::from_secs(limit)), if !self.opt.close_turns =>Err(anyhow::Error::new(Failure::Timeout)),
             r=self.drive(task, user_turn)=>r,
         };
         if let Err(e) = &result {
             self.db.timing.stop_waiting(&Value::Null);
+            self.s.ending = Some(
+                if e.to_string() == "cancelled" {
+                    "cancelled"
+                } else {
+                    "interrupted"
+                }
+                .into(),
+            );
             self.interrupt_check(e)?;
             self.db
                 .save(self.s, "interrupted", json!({"error":e.to_string()}), false)?;
@@ -65,13 +71,12 @@ impl Job<'_> {
         let s = &mut *self.s;
         let db = &mut *self.db;
         let opt = self.opt;
-        ensure!(
-            s.pending.is_none(),
-            "unresolved effect, inspect /status then use /restore last"
-        );
+        ensure!(s.pending.is_none(), Failure::UncertainEffect);
         ensure!(!task.trim().is_empty(), "empty task");
         s.close_turns = opt.close_turns && opt.policy.role.is_none();
-        s.ending = None;
+        // A crash cannot write a terminal event. Keep the durable state
+        // incomplete until the answer and its successful end commit together.
+        s.ending = Some("unfinished".into());
         db.begin_round(0);
         let budget = Budget::new(opt, s);
         s.turn += 1;
@@ -81,7 +86,7 @@ impl Job<'_> {
         if s.task.is_empty() {
             s.task = task.into();
         }
-        s.anchor_pins();
+        s.anchor_for(task);
         s.messages.push(json!({"role":"user","content":task}));
         db.save(s, "user", json!({"instruction":task}), false)?;
         let mut turn = group::Turn::default();
@@ -90,18 +95,31 @@ impl Job<'_> {
                 .close(&budget, &Value::Null, 0, Stop::TIME, &turn.recovery)
                 .await;
         };
-        let config = opt.settings.limit(config?)?;
+        let mut config = opt.settings.limit(config?)?;
         let allow_decision = user_turn
             && !opt.reference
             && opt.effort.is_none()
             && config["reasoning_budget"].is_null();
         #[cfg(feature = "blink")]
         if allow_decision && let Some(shadow) = &opt.experiments.shadow {
-            s.decision = shadow.propose(s, task, &config, opt, &db.branch);
+            let plan = self
+                .backend
+                .plan(&config, opt.per_call.min(opt.tokens), false)?;
+            let features = self.backend.controller_features(&config, opt, plan, None)?;
+            s.decision = shadow.propose(s, task, &config, opt, &db.branch, &features);
+            s.decision["controller"] = features;
             db.save(s, "decision", s.decision.clone(), false)?;
         }
         let original = fingerprint(&s.tree);
-        for round in 0..=opt.rounds {
+        let mut round = 0;
+        while round <= opt.rounds {
+            if live::switching() {
+                live::correct(self.db, self.s).await?;
+                live::boundary(self, None).await;
+            }
+            if live::refresh_model() {
+                config = opt.settings.limit(self.backend.config().await?)?;
+            }
             if round > 0 {
                 self.db.begin_round(round);
             }
@@ -122,10 +140,7 @@ impl Job<'_> {
             }
             ensure!(remain > 0, "generation budget exhausted");
             live::correct(self.db, s).await?;
-            let mut local = context::system(s);
-            if let Some(skill) = &opt.policy.skill {
-                local.push_str(skill);
-            }
+            let local = context::local_system(s.edit_handles, opt.policy.skill.as_deref(), &config);
             let system = if opt.policy.remote {
                 "Solve the user's repository issue in the task environment. Use the supplied tools. Use focused searches and reuse earlier results. Edit once the cause is clear. Run focused tests first. Each command has up to 30 seconds. After a timeout, inspect partial effects and narrow the test. Stop once verified. Do not commit. Aim to finish in ten rounds. Report tests, failures and limitations."
             } else {
@@ -133,19 +148,30 @@ impl Job<'_> {
             };
             let messages = if round == 0
                 && let Some(prepared) = &opt.experiments.prepared
+                && prepared.first().is_some_and(|m| m["content"] == system)
+                && prepared.get(1..) == Some(&s.messages[..])
             {
                 prepared.clone()
             } else {
                 let mut messages = vec![json!({"role":"system","content":system})];
-                messages.extend(s.messages.clone());
+                messages.extend_from_slice(&s.messages);
                 messages
             };
-            let tools = opt
-                .policy
-                .route
-                .request(&opt.policy, s, self.db, &config, round)?;
-            let mut req = json!({"model":"amd-engine","messages":messages,"tools":tools,"tool_choice":"auto",
+            let tools = if config["text_only"] == true {
+                ensure!(
+                    !opt.policy.edit && !opt.policy.remote && opt.policy.role.is_none(),
+                    "text-only adapter cannot perform an editing or delegated task"
+                );
+                json!([])
+            } else {
+                opt.policy
+                    .route
+                    .request(&opt.policy, s, self.db, &config, round)?
+            };
+            let mut req = json!({"model":crate::backend::chat_model(&config),"messages":null,"tools":null,"tool_choice":"auto",
                 "stream":opt.stream,"stream_options":{"include_usage":true},"seed":opt.seed,"max_tokens":remain.min(opt.per_call)});
+            req["messages"] = Value::Array(messages);
+            req["tools"] = tools;
             opt.configure(&mut req);
             // Only one controller owns this turn, including template previews.
             if config["decision_mode"].is_string()
@@ -153,17 +179,27 @@ impl Job<'_> {
             {
                 req["amd_decision"] = json!({"mode":"disabled"});
             }
-            let Some(r) = self
-                .request(req, &config, round, budget.work, false)
-                .await?
-            else {
+            turn.prepare(opt, self.db, s, round, &req, self.backend.is_replay());
+            let submitted = Instant::now();
+            let response = self.request(req, &config, round, budget.work, false).await;
+            if response.as_ref().is_err_and(|e| e.is::<request::Replan>()) {
+                if !live::switching() {
+                    round += 1;
+                }
+                continue;
+            }
+            let Some(r) = response? else {
                 return self
                     .close(&budget, &config, round + 1, Stop::TIME, &turn.recovery)
                     .await;
             };
             let s = &mut *self.s;
             let db = &mut *self.db;
+            if live::switching() {
+                continue;
+            }
             if live::correct(db, s).await? {
+                round += 1;
                 continue;
             }
             if r.finish == "length" {
@@ -200,6 +236,7 @@ impl Job<'_> {
                 if self.s.close_turns {
                     self.s.messages.push(answer);
                 }
+                self.s.ending = None;
                 let s = &*self.s;
                 self.db.save(
                     s,
@@ -212,11 +249,26 @@ impl Job<'_> {
                 );
             }
             ensure!(round < opt.rounds, "tool round limit");
-            if let Some(reason) = turn.group(self, r, round, &budget).await? {
+            let before = s.counters.tools;
+            let input = r.usage["prompt_tokens"].as_u64();
+            let stop = turn.group(self, r, round, &budget).await?;
+            round += 1;
+            if self.s.counters.tools > before
+                && !self.backend.is_replay()
+                && self.s.binding.as_deref() == config["fingerprint"].as_str()
+            {
+                self.backend.observe_tool(
+                    &config,
+                    input,
+                    submitted.elapsed(),
+                    opt.policy.pair_group.is_some(),
+                );
+            }
+            if let Some(reason) = stop {
                 self.db
                     .save(self.s, "discard", json!({"reason":"refused"}), false)?;
                 return self
-                    .close(&budget, &config, round + 1, reason, &turn.recovery)
+                    .close(&budget, &config, round, reason, &turn.recovery)
                     .await;
             }
             if let Some(question) = opt.policy.route.question() {
@@ -233,12 +285,13 @@ impl Job<'_> {
         let _ = fs::remove_file(&cancel);
         let before = self.db.head;
         tokio::select! {
-            _=tokio::signal::ctrl_c()=>{},
-            _=async{while !cancel.exists(){tokio::time::sleep(Duration::from_millis(50)).await;}}=>{},
+            _=signals::stop()=>{},
+            _=async{while !live::stopped() && !cancel.exists(){tokio::time::sleep(Duration::from_millis(50)).await;}}=>{},
             r=self.verify_candidate(candidate)=>return r,
         }
-        let error = anyhow::anyhow!("cancelled");
+        let error = anyhow::Error::new(Failure::Cancelled);
         if self.db.head != before {
+            self.s.ending = Some("cancelled".into());
             self.interrupt_check(&error)?;
             self.db.save(
                 self.s,
@@ -258,7 +311,7 @@ impl Job<'_> {
             && self.db.check_started(&id)?
         {
             let mut failed = json!({"valid":false,"passed":false,"error":error.to_string()});
-            evidence(self.s, self.db, &id, &mut failed);
+            evidence(self.s, self.db, &id, &mut failed, None);
             self.s.pending = None;
         }
         Ok(())
@@ -279,10 +332,7 @@ impl Job<'_> {
         candidate: Option<&workspace::Tree>,
         deadline: Option<Instant>,
     ) -> Result<Value> {
-        ensure!(
-            self.s.pending.is_none(),
-            "unresolved effect, inspect /status then use /restore last"
-        );
+        ensure!(self.s.pending.is_none(), Failure::UncertainEffect);
         let which = self
             .opt
             .policy
@@ -295,6 +345,7 @@ impl Job<'_> {
         s.counters.checks += 1;
         self.db
             .save(s, "check_start", json!({"id":id,"scope":which}), false)?;
+        let head = self.db.git_head();
         self.db.timing.begin_tool();
         let mut v = until(
             deadline,
@@ -303,23 +354,27 @@ impl Job<'_> {
                 candidate.unwrap_or(&s.tree),
                 &s.omitted,
                 which,
-                &mut self.db.staging,
+                check::Local {
+                    staging: &mut self.db.staging,
+                    prepared: None,
+                },
             ),
         )
         .await
         .unwrap_or_else(|| Err(anyhow::anyhow!("check deadline")))
         .unwrap_or_else(|e| json!({"error":e.to_string(),"passed":false}));
         self.db.timing.end_tool();
-        evidence(s, self.db, &id, &mut v);
+        evidence(s, self.db, &id, &mut v, head);
         s.pending = None;
         self.db
             .save(s, "check_end", v.clone(), candidate.is_none())?;
         Ok(v)
     }
 }
-fn evidence(s: &mut State, db: &Store, id: &str, v: &mut Value) {
+fn evidence(s: &mut State, db: &Store, id: &str, v: &mut Value, head: Option<String>) {
     v["branch"] = json!(db.branch);
-    v["git_head"] = json!(db.git_head());
+    // Do not attribute a check to a commit made while the child was running.
+    v["git_head"] = json!(head.filter(|start| db.git_head().as_ref() == Some(start)));
     v["run"] = json!(id);
     v["commit"] = json!(db.head);
     s.tests.push(v.clone());

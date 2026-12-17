@@ -48,7 +48,7 @@ def main():
                 pci[field] = None
     lines = args.log.read_text(encoding="utf-8", errors="replace").splitlines()
     hardware = [s for s in lines if s.startswith((
-        "amd-engine: OS=", "amd-engine: AMD ", "matrix ", "heap ", "type ", "subgroup ",
+        "crimson: OS=", "crimson: AMD ", "matrix ", "heap ", "type ", "subgroup ",
         "Vulkan device=", "Device type=", "Host type=", "Bar type=", "engine: shared RAM ",
         "engine: model loaded in ", "engine: preload: Unavailable(\"shared RAM needs"))]
     if not any(s.startswith("Vulkan device=") for s in hardware):

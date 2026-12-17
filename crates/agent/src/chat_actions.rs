@@ -79,16 +79,37 @@ impl Chat {
                 } else {
                     arg.to_string()
                 };
-                let (store, state) = db.open_session(&name, cmd == "/new")?;
+                let mut notes = vec![];
+                let (store, state) =
+                    db.open_session(&name, cmd == "/new", &mut |n| notes.push(n.to_owned()))?;
+                let disabled = self.backend.no_tools();
+                let render = self.backend.rendering();
+                if let Some((_, selected)) = store.selection()? {
+                    ensure!(
+                        self.default_http.is_some(),
+                        "open this bound session with --session and HTTP"
+                    );
+                    self.backend = selected.reconnect(disabled)?;
+                    self.engine.config = Value::Null;
+                } else if let Some((port, adapter)) = self.default_http {
+                    self.backend = Backend::http_adapter(port, adapter);
+                    self.backend.restrict_tools(disabled);
+                    self.engine.config = Value::Null;
+                } else {
+                    ensure!(
+                        !self.backend.is_http(),
+                        "restart with --session after leaving the private worker"
+                    );
+                }
+                self.backend.set_rendering(render);
                 *db = store;
                 *s = state;
-                // Session options reset, but the backend is still the same.
                 self.engine.reset_session();
                 self.opts = self.initial.clone();
                 self.skills = Default::default();
                 self.mcp = Default::default();
                 self.opts.policy.route.leave()?;
-                json!({"session":name,"branch":db.branch,"head":db.head,"status":db.status(s)})
+                json!({"session":name,"branch":db.branch,"head":db.head,"status":db.status(s),"notes":notes})
             }
             "/undo" => {
                 ensure!(opt.policy.edit, "requires isolated-edit");
@@ -101,11 +122,14 @@ impl Chat {
             "/clear" => {
                 let old = db.head;
                 s.messages.clear();
+                s.book = s.book.compacted(0);
                 s.attachments.clear();
                 s.task.clear();
                 s.context = Value::Null;
                 db.save(s, "clear", json!({"source":old}), true)?;
-                json!({"active_context":"cleared","kept":"files, pins, evidence and prior history","source":old})
+                json!({"active_context":"cleared","kept":"files, pins, evidence and prior history","source":old,
+                    "stored_in":db.directory(),"stored_bytes":db.stored_bytes(),
+                    "note":"Nothing was deleted. The text of earlier turns stays there unencrypted until you delete that directory"})
             }
             "/detach" => {
                 let id = s

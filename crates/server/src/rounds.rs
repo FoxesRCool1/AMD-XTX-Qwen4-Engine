@@ -6,13 +6,14 @@ use std::path::Path;
 /// The log file of [`Options::round_log`], appended to; `None` (reported, not fatal) if it cannot be
 /// opened.
 pub fn open(p: &Path) -> Option<std::io::BufWriter<std::fs::File>> {
-    append(p)
+    append(p, 0o666)
         .map_err(|e| eprintln!("engine: round log {}: {e}", p.display()))
         .ok()
         .map(std::io::BufWriter::new)
 }
 
-fn append(p: &Path) -> std::io::Result<std::fs::File> {
+/// Opens an existing log or creates it with `mode`, less the umask.
+fn append(p: &Path, mode: u32) -> std::io::Result<std::fs::File> {
     use std::{
         fs::File,
         io::{ErrorKind, Read},
@@ -24,6 +25,10 @@ fn append(p: &Path) -> std::io::Result<std::fs::File> {
     }
     let mut options = File::options();
     options.append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+    #[cfg(not(unix))]
+    let _ = mode;
     match options.clone().create_new(true).open(p) {
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
         other => return other,
@@ -52,21 +57,36 @@ fn append(p: &Path) -> std::io::Result<std::fs::File> {
     options.open(p)
 }
 
+/// `--test-token-log`. An option and not a variable, so that no server inherits it from a test.
+pub fn token_log(
+    path: Option<String>,
+    opt: &crate::engine_worker::Options,
+) -> Result<Option<std::path::PathBuf>, String> {
+    if path.is_some() {
+        if opt.round_log.is_none() {
+            return Err("--test-token-log needs --round-log".into());
+        }
+        eprintln!("crimson-server: --test-token-log keeps the content of every answer on disk");
+    }
+    Ok(path.map(Into::into))
+}
+
+/// Parity runs only. Reversible token IDs never go to a normal round log.
+pub fn write_tokens(path: &Path, prompt_n: usize, seed: u32, ids: &[u32]) {
+    let row = serde_json::json!({"seed": seed, "prompt_n": prompt_n, "ids": ids});
+    let result = append(path, 0o600)
+        .and_then(|mut file| std::io::Write::write_fmt(&mut file, format_args!("{row}\n")));
+    if let Err(e) = result {
+        eprintln!("engine: test token log: {e}");
+    }
+}
+
 /// One JSON line per round of `g`: request time (Unix seconds), prompt length, seed, then the
 /// fields of [`spec::RoundLog`]. Write errors are reported once per request and otherwise ignored.
 pub fn write_rounds(f: &mut impl std::io::Write, prompt: &[u32], seed: u32, g: &spec::Generated) {
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
-    // Parity runs only. Never write reversible token IDs to a normal round log.
-    if let Some(path) = std::env::var_os("AMD_ENGINE_TEST_TOKEN_LOG") {
-        let row = serde_json::json!({"seed":seed, "prompt_n":prompt.len(), "ids":g.tokens});
-        let result = append(Path::new(&path))
-            .and_then(|mut file| std::io::Write::write_fmt(&mut file, format_args!("{row}\n")));
-        if let Err(e) = result {
-            eprintln!("engine: test token log: {e}");
-        }
-    }
     let r3 = |x: f32| (x as f64 * 1e3).round() / 1e3;
     let mut r = Ok(());
     for l in &g.stats.log {
@@ -104,4 +124,22 @@ fn round_log_refuses_weights_even_under_an_alias() {
     assert_eq!(fs::read(&log).unwrap(), b"{}\n{}\n");
     assert_eq!(fs::read(&model).unwrap(), b"GGUF fixture");
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn token_ids_need_the_option_and_stay_private() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let mut opt = crate::engine_worker::Options::serving();
+    assert_eq!(token_log(None, &opt), Ok(None));
+    assert!(token_log(Some("ids".into()), &opt).is_err());
+    opt.round_log = Some("rounds".into());
+    assert_eq!(token_log(Some("ids".into()), &opt), Ok(Some("ids".into())));
+    let path = std::env::temp_dir().join(format!("token-test-{}", std::process::id()));
+    write_tokens(&path, 3, 1, &[7, 8]);
+    write_tokens(&path, 3, 2, &[9]);
+    assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    fs::remove_file(path).unwrap();
 }

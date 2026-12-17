@@ -1,8 +1,11 @@
-//! Optional, model-free PTY fixture. It uses the real plan and controller,
+//! Optional local Git fixture. It uses the real plan and controller,
 //! and owns a fresh local Git topology for exactly one synthetic job.
 use super::*;
+mod approval;
 mod changes;
 mod git;
+mod observe;
+pub(super) use observe::observe;
 use tokio::sync::Notify;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -23,6 +26,7 @@ pub struct Demo {
     repo: git::Repo,
     gate: Notify,
     case: String,
+    approval: std::cell::RefCell<approval::Stage>,
 }
 
 impl Demo {
@@ -34,6 +38,7 @@ impl Demo {
             matches!(
                 case,
                 "green"
+                    | "handoff"
                     | "later"
                     | "red"
                     | "diverge"
@@ -63,6 +68,7 @@ impl Demo {
         Ok(Some(Self {
             repo,
             gate: Notify::new(),
+            approval: Default::default(),
             case: case.to_string(),
         }))
     }
@@ -84,6 +90,9 @@ impl Demo {
             return Ok("Dispatch locked".into());
         }
         ensure!(!j.stopped() || s == "/proceed", "stopped");
+        if line.starts_with("/approve-push") {
+            return self.approve(j, line);
+        }
         if let Some(response) = self.change(j, n, s)? {
             return Ok(response);
         }
@@ -155,6 +164,7 @@ impl Demo {
             }
             "doch nicht pushen" => {
                 j.cancel(Self::push(j).context("push absent or already started, check outcome")?)?;
+                self.withdrawn();
                 Ok("Push withdrawn".into())
             }
             _ => bail!("Unclear demo instruction. No effect."),
@@ -213,6 +223,7 @@ impl Demo {
                 Ok(merged.into())
             }
             Operation::Push => {
+                self.consume(merged)?;
                 {
                     let p = j.plan.borrow();
                     let step = &p.steps[j.active.get()];
@@ -259,7 +270,7 @@ impl Demo {
         }
     }
 
-    pub async fn run(&self, j: &Journal, head: i64) -> Result<Value> {
+    pub async fn run(&self, j: &Journal, chat: &mut Chat) -> Result<Value> {
         let base = self
             .repo
             .create(matches!(self.case.as_str(), "red" | "repair-red"))
@@ -307,7 +318,7 @@ impl Demo {
                 }
                 Err(_) => Phase::Failed,
             };
-            j.complete(phase, head)?;
+            j.complete(phase, chat.db.head)?;
             if self.case == "later"
                 && phase == Phase::Completed
                 && matches!(op, Operation::Push | Operation::Later)
@@ -333,6 +344,9 @@ impl Demo {
                 &format!("{op:?} {phase:?} {reason}"),
             )
             .await;
+            if self.case == "handoff" && op == Operation::Test && phase == Phase::Completed {
+                self.authorize(chat, j, &merged).await?;
+            }
             if j.next()?.is_none() {
                 break;
             }
@@ -345,48 +359,4 @@ impl Demo {
         }
         Ok(json!({"answer":"Demo ended","live":j.summary(),"remote":remote,"base":base}))
     }
-}
-
-// An interrupted fixture may leave a started reservation after updating
-// the bare remote. Observe the exact ref without launching Git or retrying.
-pub(super) fn observe(mut report: Value, plan: &plan::Plan) -> Value {
-    let observed = || -> Option<Value> {
-        let commit = plan.steps.first()?;
-        if commit.operation != Some(Operation::Commit) {
-            return None;
-        }
-        let push = plan
-            .steps
-            .iter()
-            .find(|s| s.operation == Some(Operation::Push) && s.phase == Phase::Started)?;
-        let merge = plan.steps.get(1)?;
-        if !push.after.contains(&1)
-            || merge.operation != Some(Operation::Merge)
-            || merge.phase != Phase::Completed
-        {
-            return None;
-        }
-        let want = merge.oid.as_ref()?;
-        let id = commit
-            .instruction
-            .strip_prefix("Commit synthetic feature in /tmp/h20-demo-")?
-            .strip_suffix("/one")?;
-        if !id.bytes().all(|c| c.is_ascii_digit() || c == b'-') {
-            return None;
-        }
-        let path = PathBuf::from(format!("/tmp/h20-demo-{id}/origin.git/refs/heads/main"));
-        if path.canonicalize().ok()? != path || fs::metadata(&path).ok()?.len() > 65 {
-            return None;
-        }
-        let oid = fs::read_to_string(path).ok()?;
-        let oid = oid.trim();
-        if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return None;
-        }
-        Some(json!({"remote_oid":oid,"target_reached":oid==want,"retry":false}))
-    };
-    if let Some(value) = observed() {
-        report["observation"] = value;
-    }
-    report
 }

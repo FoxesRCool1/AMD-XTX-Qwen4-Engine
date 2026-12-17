@@ -93,7 +93,7 @@ target/release/bench-endpoint --prompts copy,long,reason --seeds 5 --n 512 --war
 ```
 
 For 250K, stop the first server. Start a fresh one with
-`target/release/amd-engine-server --ctx 262144 --preload`.
+`target/release/crimson-server --ctx 262144 --preload`.
 Run the following command in another terminal.
 
 ```sh

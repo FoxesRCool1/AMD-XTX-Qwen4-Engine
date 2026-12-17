@@ -254,7 +254,7 @@ class Cohorts(unittest.TestCase):
             )
             replay = root / "responses.json"
             replay.write_text(json.dumps(frames))
-            cli = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+            cli = os.getenv("HARNESS_CLI", "target/release/crimson")
             limits = cohort_tasks.matrix.LIMITS["tokens"]
             with patch.object(
                 cohort_trial.q.gym, "tool", return_value=(0, "ok")

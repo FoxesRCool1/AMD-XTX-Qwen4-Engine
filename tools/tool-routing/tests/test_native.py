@@ -5,7 +5,6 @@ import subprocess
 import unittest
 
 import base
-import common
 import fake
 from fake import call, names
 

@@ -14,6 +14,9 @@ pub(super) async fn health(State(app): State<Arc<App>>) -> (StatusCode, Json<Val
         "loaded": !stopped && app.loaded.load(Ordering::Acquire),
         "pending": app.metrics.pending.load(Ordering::Relaxed),
     });
+    if !stopped && body["loaded"] == false && app.load_refused.load(Ordering::Acquire) {
+        body["load_refused"] = json!(true);
+    }
     if *app.asleep.lock().unwrap() {
         body["asleep"] = json!(true);
     }

@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as path:
     original = "def add(a, b):\n    return a - b\n"
     (project / "calc.py").write_text(original)
     env = dict(os.environ, AMD_AGENT_HOME=str(root / "state"))
-    cli = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+    cli = os.getenv("HARNESS_CLI", "target/release/crimson")
     cmd = [cli, "agent", "chat", "--json", "--workspace", project, "--port", args.port,
            "--mode", "isolated-edit", "--check", "python", "--tokens", "8192",
            "--rounds", "32", "--seconds", "180", "--effort", "off", "--seed", args.seed]

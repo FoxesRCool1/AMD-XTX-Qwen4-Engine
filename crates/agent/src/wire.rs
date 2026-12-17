@@ -1,6 +1,11 @@
-//! AMD-Engine emits one JSON data line per SSE event. Keep bytes until LF.
+//! Crimson emits one JSON data line per SSE event. Keep bytes until LF.
 use super::*;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+mod output;
+mod strict;
+use output::{Event, Output};
+pub(crate) use strict::parse;
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug)]
 pub struct Call {
@@ -15,6 +20,8 @@ impl Call {
 }
 #[derive(Default)]
 pub struct Reply {
+    pub generation: String,
+    pub serial_only: bool,
     pub text: String,
     pub reasoning_bytes: usize,
     pub calls: BTreeMap<usize, Call>,
@@ -25,8 +32,10 @@ pub struct Reply {
 }
 #[derive(Default)]
 pub struct Decoder {
+    text_only: bool,
+    side: bool,
     buf: Vec<u8>,
-    reply: Reply,
+    output: Output,
     done: bool,
     id: Option<String>,
     total: usize,
@@ -41,23 +50,55 @@ pub(super) fn error_detail(value: &Value, fallback: &str) -> String {
 }
 
 impl Decoder {
-    pub fn text(&self) -> &str {
-        &self.reply.text
+    pub(crate) fn new(text_only: bool, request: Option<&str>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let mut decoder = Self {
+            text_only,
+            ..Default::default()
+        };
+        decoder.output.reply.generation = request
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("local-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        decoder
     }
-    fn event(&mut self, v: Value) -> Result<()> {
+    pub(crate) fn side_channel(&mut self) {
+        self.side = true;
+        self.text_only = true;
+    }
+    pub fn fail(&mut self) {
+        let _ = self.output.apply(Event::Error);
+    }
+    pub fn text(&self) -> &str {
+        &self.output.reply.text
+    }
+    fn event(&mut self, v: Value, stream: bool) -> Result<()> {
         ensure!(!self.done, "failed stream");
         if v.get("error").is_some() {
-            bail!("failed stream · {}", error_detail(&v, "server error"));
+            let kind = inference::Failure::response(
+                v["error"]["code"]
+                    .as_u64()
+                    .and_then(|code| code.try_into().ok())
+                    .unwrap_or_default(),
+                "/v1/chat/completions",
+                &v,
+            );
+            return Err(kind.diagnostic(format!(
+                "failed stream · {}",
+                error_detail(&v, "server error")
+            )));
         }
-        if let Some(id) = v["id"].as_str() {
+
+        if !v["id"].is_null() {
+            let id = v["id"].as_str().context("invalid stream id")?;
             ensure!(self.id.get_or_insert(id.into()) == id, "mixed streams");
         }
-        let r = &mut self.reply;
+        let out = &mut self.output;
         if !v["usage"].is_null() {
-            r.usage = v["usage"].clone();
+            out.apply(Event::Usage(&v["usage"]))?;
         }
         if !v["timings"].is_null() {
-            r.timings = v["timings"].clone();
+            out.reply.timings = v["timings"].clone();
         }
         let choices = v["choices"].as_array().context("missing choices")?;
         if choices.is_empty() {
@@ -65,38 +106,97 @@ impl Decoder {
         }
         let c = &choices[0];
         ensure!(
-            choices.len() == 1 && r.finish.is_empty() && c["index"].as_u64().unwrap_or(0) == 0,
+            choices.len() == 1
+                && out.reply.finish.is_empty()
+                && c.get("index").is_none_or(|i| i == 0),
             "unexpected choice"
         );
-        let d = c.get("delta").unwrap_or(&c["message"]);
-        r.text.push_str(d["content"].as_str().unwrap_or_default());
-        r.reasoning_bytes += d["reasoning_content"].as_str().unwrap_or_default().len();
-        if let Some(items) = d["tool_calls"].as_array() {
-            for (i, item) in items.iter().enumerate() {
-                let n = if c.get("delta").is_some() {
-                    item["index"].as_u64().context("missing call index")? as usize
-                } else {
-                    i
-                };
-                ensure!(n < 32, "too many calls");
-                let call = r.calls.entry(n).or_default();
-                if let Some(id) = item["id"].as_str() {
-                    ensure!(call.id.is_empty() || call.id == id, "changed tool id");
-                    call.id = id.into();
-                }
-                let f = &item["function"];
-                call.name.push_str(f["name"].as_str().unwrap_or_default());
-                call.arguments
-                    .push_str(f["arguments"].as_str().unwrap_or_default());
+        let (key, other) = if stream {
+            ("delta", "message")
+        } else {
+            ("message", "delta")
+        };
+        let d = &c[key];
+        ensure!(
+            d.is_object()
+                && c.get(other).is_none()
+                && d.get("role").is_none_or(|r| r == "assistant")
+                && d["function_call"].is_null(),
+            "invalid assistant channel"
+        );
+        fn optional(v: &Value) -> Result<&str> {
+            if v.is_null() {
+                Ok("")
+            } else {
+                v.as_str().context("expected string delta")
             }
         }
-        if let Some(reason) = c["finish_reason"].as_str() {
-            r.finish = reason.into();
+        out.apply(Event::Text(optional(&d["content"])?))?;
+        out.apply(Event::ReasoningBytes(
+            optional(&d["reasoning_content"])?.len(),
+        ))?;
+        if !d["tool_calls"].is_null() {
+            let items = d["tool_calls"].as_array().context("invalid tool calls")?;
+            ensure!(
+                !self.text_only || items.is_empty(),
+                if self.side {
+                    "side tool call discarded"
+                } else {
+                    "tool call on a text-only channel"
+                }
+            );
+            for (i, item) in items.iter().enumerate() {
+                let n = if stream {
+                    usize::try_from(item["index"].as_u64().context("missing call index")?)?
+                } else {
+                    ensure!(
+                        item.get("index").is_none_or(|v| v == i),
+                        "changed call index"
+                    );
+                    i
+                };
+                let f = &item["function"];
+                ensure!(
+                    item.get("type").is_none_or(|t| t == "function") && f.is_object(),
+                    "invalid tool channel"
+                );
+                if let Some(call) = out.reply.calls.get(&n) {
+                    ensure!(
+                        item.get("id").is_none_or(|v| v == &call.id) && f["name"].is_null(),
+                        "changed tool id or name"
+                    );
+                } else {
+                    out.apply(Event::ToolBegin(
+                        n,
+                        item["id"].as_str().context("missing tool id")?,
+                        f["name"].as_str().context("missing tool name")?,
+                    ))?;
+                }
+                out.apply(Event::Arguments(n, optional(&f["arguments"])?))?;
+            }
+        }
+        if !c["finish_reason"].is_null() {
+            let reason = c["finish_reason"]
+                .as_str()
+                .context("invalid finish reason")?;
+            ensure!(!reason.is_empty(), "empty finish reason");
+            out.reply.finish = reason.into();
         }
         Ok(())
     }
     pub fn push(&mut self, chunk: &[u8], sse: bool, ms: u64) -> Result<()> {
-        self.total += chunk.len();
+        let result = self.consume(chunk, sse, ms);
+        if result.is_err() {
+            self.fail();
+        }
+        result
+    }
+    fn consume(&mut self, chunk: &[u8], sse: bool, ms: u64) -> Result<()> {
+        ensure!(
+            self.output.state == output::State::Open,
+            "generation already closed"
+        );
+        self.total = self.total.saturating_add(chunk.len());
         ensure!(self.total <= 16 << 20, "response too large");
         if !sse {
             self.buf.extend(chunk);
@@ -114,34 +214,57 @@ impl Decoder {
             }
             let data = line.strip_prefix("data:").context("invalid SSE")?.trim();
             if data == "[DONE]" {
+                ensure!(!self.done, "duplicate stream end");
                 self.done = true;
                 continue;
             }
-            self.event(serde_json::from_str(data)?)?;
-            if !self.reply.text.is_empty() {
-                self.reply.visible_ms.get_or_insert(ms);
+            self.event(parse(data.as_bytes())?, true)?;
+            if !self.output.reply.text.is_empty() {
+                self.output.reply.visible_ms.get_or_insert(ms);
             }
         }
         Ok(())
     }
+    #[cfg(test)]
     pub fn finish(self, sse: bool, recover: bool) -> Result<Reply> {
         self.finish_turn(sse, recover, false)
     }
 
-    pub fn finish_turn(mut self, sse: bool, recover: bool, superseded: bool) -> Result<Reply> {
+    pub fn finish_turn(self, sse: bool, recover: bool, superseded: bool) -> Result<Reply> {
+        self.finish_checked(sse, recover, superseded, |_| Ok(()))
+    }
+
+    pub(crate) fn finish_checked(
+        mut self,
+        sse: bool,
+        recover: bool,
+        superseded: bool,
+        validate: impl FnOnce(&Reply) -> Result<()>,
+    ) -> Result<Reply> {
+        if let Err(e) = self
+            .seal(sse, recover, superseded)
+            .and_then(|_| validate(&self.output.reply))
+        {
+            self.fail();
+            return Err(e);
+        }
+        self.output.apply(Event::End)?;
+        Ok(std::mem::take(&mut self.output.reply))
+    }
+    fn seal(&mut self, sse: bool, recover: bool, superseded: bool) -> Result<()> {
         if sse {
             ensure!(self.done && self.buf.is_empty(), "truncated stream")
         } else {
-            self.event(serde_json::from_slice(&self.buf)?)?;
+            self.event(parse(&self.buf)?, false)?;
         }
-        let mut r = self.reply;
+        let r = &mut self.output.reply;
         ensure!(r.usage["completion_tokens"].is_u64(), "missing usage");
         // A length cut can contain fragments of a mutating call. Only the
         // usage is meaningful, never its arguments or visible text.
         if (recover || superseded) && r.finish == "length" {
             r.calls.clear();
             r.text.clear();
-            return Ok(r);
+            return Ok(());
         }
         ensure!(
             if r.calls.is_empty() {
@@ -152,18 +275,17 @@ impl Decoder {
             "incomplete response ({})",
             r.finish
         );
-        let mut ids = HashSet::new();
-        for (i, (&n, c)) in r.calls.iter().enumerate() {
-            ensure!(
-                n == i
-                    && !c.id.is_empty()
-                    && ids.insert(&c.id)
-                    && !c.name.is_empty()
-                    && (recover || serde_json::from_str::<Value>(&c.arguments)?.is_object()),
-                "invalid tool call"
-            );
+
+        for i in 0..r.calls.len() {
+            self.output.apply(Event::ToolEnd(i))?;
+            if !recover {
+                ensure!(
+                    parse(self.output.reply.calls[&i].arguments.as_bytes())?.is_object(),
+                    "invalid tool call"
+                );
+            }
         }
-        Ok(r)
+        Ok(())
     }
 }
 #[test]
@@ -184,3 +306,6 @@ fn utf8_interleaved() {
     d.push(&raw.as_bytes()[..raw.len() - 10], true, 1).unwrap();
     assert!(d.finish(true, false).is_err());
 }
+
+#[cfg(test)]
+mod ma07;

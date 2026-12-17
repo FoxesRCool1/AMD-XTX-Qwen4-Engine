@@ -7,8 +7,8 @@ cards are useful, especially when testing experimental host expert placement.
 
 Please include:
 
-- the output of `amd-engine-server --list-devices` and `amd-engine info`,
-- the commit from `amd-engine-server --version`, kernel and distribution,
+- the output of `crimson-server --list-devices` and `crimson info`,
+- the commit from `crimson-server --version`, kernel and distribution,
 - the GPU load line with the Vulkan driver, Mesa and build-time glslang versions,
 - the command and the complete message; for a failed load, the VRAM in use before it
   (`cat /sys/class/drm/card*/device/mem_info_vram_used`),

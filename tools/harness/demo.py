@@ -117,6 +117,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("backend", choices=["native", "http"])
     parser.add_argument("dest", type=Path)
-    parser.add_argument("--binary", default="target/release/amd-engine")
+    parser.add_argument("--binary", default="target/release/crimson")
     a = parser.parse_args()
     run(a.binary, a.backend, a.dest)

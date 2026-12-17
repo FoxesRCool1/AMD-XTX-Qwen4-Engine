@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "artifact",
@@ -32,7 +32,7 @@ dependencies = [
  "serde",
  "serde_json",
  "server",
- "sha2",
+ "stdio",
  "syn 2.0.119",
  "tokio",
  "tower",
@@ -71,7 +71,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "artifact"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
 ]
@@ -159,7 +159,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "benchrun"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gguf",
  "libc",
@@ -249,11 +249,13 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent",
  "model",
+ "rusqlite",
  "serde_json",
+ "stdio",
  "template",
  "tokenizer",
 ]
@@ -448,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "decision"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "model2vec-rs",
  "serde",
@@ -538,7 +540,7 @@ checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
 
 [[package]]
 name = "engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "benchrun",
  "gguf",
@@ -548,6 +550,7 @@ dependencies = [
  "rayon",
  "reference",
  "serde_json",
+ "stdio",
  "template",
  "tokenizer",
  "vision",
@@ -721,9 +724,10 @@ dependencies = [
 
 [[package]]
 name = "gguf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "memmap2",
+ "stdio",
 ]
 
 [[package]]
@@ -738,10 +742,11 @@ dependencies = [
 
 [[package]]
 name = "gpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ash",
  "benchrun",
+ "stdio",
 ]
 
 [[package]]
@@ -1219,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gguf",
  "quant",
@@ -1424,7 +1429,7 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quant"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gguf",
  "libloading",
@@ -1528,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "reference"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gguf",
  "model",
@@ -1583,13 +1588,12 @@ dependencies = [
 
 [[package]]
 name = "routing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "decision",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -1750,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "artifact",
  "axum",
@@ -1763,6 +1767,7 @@ dependencies = [
  "model",
  "serde_json",
  "sha2",
+ "stdio",
  "template",
  "tokenizer",
  "tokio",
@@ -1882,6 +1887,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "stdio"
+version = "0.2.0"
+
+[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1934,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "template"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gguf",
  "minijinja",
@@ -2025,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "tokenizer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gguf",
 ]
@@ -2248,7 +2257,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vision"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gguf",
 ]

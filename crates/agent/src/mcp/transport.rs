@@ -118,8 +118,8 @@ fn response(v: Value, id: &Value) -> Result<Option<Value>> {
         return Ok(None);
     }
     ensure!(
-        v.get("error").is_some() || v.get("result").is_some(),
-        "missing MCP result"
+        v.get("error").is_some() != v.get("result").is_some(),
+        "ambiguous or missing MCP result"
     );
     Ok(Some(v))
 }
@@ -178,7 +178,7 @@ impl Transport {
                     buf.extend(&bytes[..n]);
                     reader.consume(n);
                     if buf.last() == Some(&b'\n') {
-                        if let Some(result) = response(serde_json::from_slice(&buf)?, id)? {
+                        if let Some(result) = response(wire::parse(&buf)?, id)? {
                             return Ok(result);
                         }
                         buf.clear();
@@ -239,7 +239,7 @@ impl Transport {
                         }
                         let line = std::str::from_utf8(&buf)?.trim_end();
                         if line.is_empty() && !data.is_empty() {
-                            if let Some(result) = response(serde_json::from_str(&data)?, id)? {
+                            if let Some(result) = response(wire::parse(data.as_bytes())?, id)? {
                                 return Ok(result);
                             }
                             data.clear();
@@ -250,7 +250,7 @@ impl Transport {
                         buf.clear();
                     }
                 }
-                response(serde_json::from_slice(&buf)?, id)?.context("missing response")
+                response(wire::parse(&buf)?, id)?.context("missing response")
             }
         }
     }

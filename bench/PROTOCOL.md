@@ -293,16 +293,16 @@ set -e
 sha256sum -c SHA256SUMS
 export AMD_ENGINE_MODEL=/path/to/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 export AMD_ENGINE_WORKLOADS="$PWD"
-./server --list-devices
-./amd-engine quant-check
-./bench-env >environment.json
+./crimson server --list-devices
+./crimson quant-check
+./crimson bench-env >environment.json
 ./device-test --ignored --nocapture --test-threads=1 device_and_budgets upload_download_all_heaps arena_alignment axpy_and_subgroups
 ./load-test --ignored --nocapture --test-threads=1
-./server --host 127.0.0.1 --port 18090 --ctx 131072 --kv q8
+./crimson server --host 127.0.0.1 --port 18090 --ctx 131072 --kv q8
 ```
 
 In another shell in the same directory, export the same model and workload variables.
-Run `./bench-endpoint --url http://127.0.0.1:18090 --expect-prompt-tokens 1307,19505,407 --out cold.jsonl`.
+Run `./crimson bench-endpoint --url http://127.0.0.1:18090 --expect-prompt-tokens 1307,19505,407 --out cold.jsonl`.
 Keep the manifest with the results. Only compare builds with the same client. Record CPU
 and RAM quotas, GPU clocks and any PLE locking warning. Automatic clocks make these
 diagnostic runs unsuitable for the release check above.

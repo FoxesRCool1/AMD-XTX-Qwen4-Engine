@@ -223,3 +223,14 @@ pub enum Command {
         _slot: Arc<tokio::sync::OwnedSemaphorePermit>,
     },
 }
+
+impl Command {
+    /// Confirms a finished unload. The permit goes back first: whoever sees the answer may send the
+    /// next control request at once, and only one is admitted at a time.
+    pub fn unloaded(self) {
+        if let Self::Unload { done, _slot } = self {
+            drop(_slot);
+            let _ = done.send(());
+        }
+    }
+}

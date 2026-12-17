@@ -38,6 +38,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Compile optional kernels and wait modes
         run: cargo check --workspace --all-targets --locked --features engine/xtx-sparse,gpu/blocking-wait,engine/causal-prefill,engine/independent-prefill,engine/kernel-tuning
+      - name: Test RDNA3 matrix tooling
+        run: python3 -B tools/rdna3/test_matrix.py
       - name: Test quality comparisons and tuning tools
         run: |
           cargo test --release --locked -p engine --example q91b
@@ -47,36 +49,64 @@ jobs:
         run: cargo test --workspace --release --locked
       - name: Offline startup and storage (model-free)
         run: |
-          cargo build --release --locked -p cli -p server
+          cargo build --release --locked -p cli -p server --message-format=json-render-diagnostics | python3 -B tools/harness/h00_release_features.py
+          python3 -B tools/harness/h00_release_defaults.py target/release/crimson
+          AMD_ENGINE_PORTABLE=1 cargo test --release --locked -p gguf --lib locate::
           python3 -B tools/integrity/fast.py
+          python3 -B tools/harness/test_h00_architecture.py
+          python3 -B tools/harness/test_h00_boundaries.py
+          python3 -B tools/harness/test_h00_29.py
+          cargo test --release --locked -p agent --features native backend::
+          cargo test --release --locked -p agent --features native wire::
+          python3 -B tools/harness/test_h00_golden.py
+          python3 -B tools/harness/test_h00_storage.py
+          python3 -B tools/harness/h00_21_verify.py target/release/crimson
+          python3 -B tools/harness/h00_22_verify.py --processes target/release/crimson
+          python3 -B tools/harness/test_cli.py TestAgent.test_empty_workspace_cannot_replace_lost_packed_history
+          python3 -B tools/harness/h00_features.py
+          cargo check --locked -p cli --features native,blink
+      - name: Report Rust complexity and estimated module graphs
+        run: python3 -B tools/harness/h00_quality.py . --summary "$GITHUB_STEP_SUMMARY" >target/h00-quality.json
       - name: Agent controls, PTY and local MCP transports
         run: |
           python3 -B tools/cli/controls.py
           python3 -B tools/cli/terminal.py
           sha256sum -c tools/harness/h20_routes.sha256
-          python3 -B tools/harness/test_h20.py
           python3 -B tools/harness/test_cli.py -k test_retention_
           python3 -B tools/cli/dashboards.py
           python3 -B tools/cli/interactive.py
+          python3 -B tools/harness/h00_20_verify.py target/release/crimson
+          python3 -B tools/harness/h00_queue.py target/release/crimson
+          python3 -B tools/harness/h00_status.py target/release/crimson target/release/crimson-server --portable
           if ! /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 -- /usr/bin/true; then
             export CLI_HTTP_ONLY=1
+          elif [ "$(nproc)" -ge 4 ] && [ "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" -gt 9437184 ]; then
+            cargo test --release --locked -p agent m33_private_paired_then_serial -- --ignored
           fi
+          python3 -B tools/harness/test_h19_prepare.py
+          python3 -B -m unittest discover -s tools/harness -p 'test_h20*.py'
+          python3 -B tools/harness/h00_23_verify.py target/release/crimson
+          python3 -B tools/harness/test_h00_ma08.py
           python3 -B tools/cli/h20.py
           python3 -B tools/harness/h20_client_test.py
           python3 -B tools/harness/h20_order.py
+          python3 -B tools/harness/h20_compaction.py
+          python3 -B tools/harness/h00_live_safety.py target/release/crimson
           python3 -B tools/harness/h20_oracle.py --fixture --sizes 4096 >target/h20-oracle.jsonl
           python3 -B tools/cli/regressions.py
           python3 -B tools/cli/extensions.py
           cargo build --release --locked -p cli --features cli/h20-demo
           python3 -B tools/cli/h20_git.py
+          python3 -B tools/harness/h00_27_git.py --demo target/release/crimson
       - name: Tool routing, native actions and local MCP servers (model-free)
         run: |
           cargo build --release --locked -p cli -p routing
+          sha256sum -c configs/tool-routing/ma09.sha256
           ./tools/tool-routing/run test --suite all
-      - name: Multi-agent release checks (model-free)
-        run: python3 -m unittest discover -s tools/multiagent
       - name: Agent soak cancellation checks (model-free)
         run: python3 -IB tools/test_soak.py
+      - name: Multi-agent release checks (model-free)
+        run: python3 -m unittest discover -s tools/multiagent
 
   rdna:
     name: SPIR-V and offline RADV pipelines

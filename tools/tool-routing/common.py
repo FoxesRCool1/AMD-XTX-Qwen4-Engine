@@ -12,7 +12,7 @@ CONFIG = REPO / "configs/tool-routing"
 CATALOG = CONFIG / "catalog.json"
 RUNS = REPO / "runs/tool-routing"
 BIN = Path(os.getenv("TOOL_ROUTING_BIN", REPO / "target/release/tool-routing"))
-CLI = Path(os.getenv("HARNESS_CLI", REPO / "target/release/amd-engine"))
+CLI = Path(os.getenv("HARNESS_CLI", REPO / "target/release/crimson"))
 SHARES = (("train", 0.55), ("calibration", 0.2), ("validation", 1.0))
 
 

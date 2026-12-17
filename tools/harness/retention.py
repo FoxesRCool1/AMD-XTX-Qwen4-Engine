@@ -3,8 +3,10 @@
 import argparse
 import json
 import os
+import sqlite3
 import subprocess
 import time
+from contextlib import closing
 from pathlib import Path
 
 
@@ -55,7 +57,9 @@ def collect_history(binary, root, env, original, source):
     objects = next(Path(env["AMD_AGENT_HOME"]).rglob("objects"))
 
     def size():
-        return sum(f.stat().st_size for f in objects.iterdir() if f.is_file())
+        with closing(sqlite3.connect(objects.parent / "history.sqlite")) as db:
+            packed = db.execute("select total(length(body)) from state_objects").fetchone()[0]
+        return int(packed) + sum(f.stat().st_size for f in objects.iterdir() if f.is_file())
 
     before = size()
     current = call("recall")

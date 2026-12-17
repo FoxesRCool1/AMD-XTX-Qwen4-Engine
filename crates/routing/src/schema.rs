@@ -84,10 +84,16 @@ fn is(v: &Value, ty: &str) -> bool {
 }
 
 pub fn check(schema: &Value, v: &Value) -> Result<()> {
-    walk(schema, v, "arguments", 0)
+    walk(schema, v, "arguments", 0, false)
 }
 
-fn walk(s: &Value, v: &Value, at: &str, depth: usize) -> Result<()> {
+/// Direct MCP uses JSON Schema's open-object default. Routed tools keep
+/// the stricter allow-list for model-generated keys.
+pub fn check_mcp(schema: &Value, v: &Value) -> Result<()> {
+    walk(schema, v, "arguments", 0, true)
+}
+
+fn walk(s: &Value, v: &Value, at: &str, depth: usize, open: bool) -> Result<()> {
     ensure!(depth <= DEPTH, "{at}: nested too deeply");
     if let Some(b) = s.as_bool() {
         ensure!(b, "{at}: not allowed");
@@ -135,7 +141,7 @@ fn walk(s: &Value, v: &Value, at: &str, depth: usize) -> Result<()> {
         );
         if let Some(schema) = s.get("items") {
             for (i, item) in items.iter().enumerate() {
-                walk(schema, item, &format!("{at}[{i}]"), depth + 1)?;
+                walk(schema, item, &format!("{at}[{i}]"), depth + 1, open)?;
             }
         }
     }
@@ -146,7 +152,7 @@ fn walk(s: &Value, v: &Value, at: &str, depth: usize) -> Result<()> {
         }
         for (key, value) in map {
             if let Some(schema) = s["properties"].get(key) {
-                walk(schema, value, &format!("{at}.{key}"), depth + 1)?;
+                walk(schema, value, &format!("{at}.{key}"), depth + 1, open)?;
                 continue;
             }
             // JSON Schema would accept an undeclared key. A model that invents one has
@@ -158,20 +164,22 @@ fn walk(s: &Value, v: &Value, at: &str, depth: usize) -> Result<()> {
                     value,
                     &format!("{at}.{key}"),
                     depth + 1,
+                    open,
                 )?,
-                _ if s.get("properties").is_none() && s["additionalProperties"].is_null() => {}
+                _ if (open || s.get("properties").is_none())
+                    && s.get("additionalProperties").is_none() => {}
                 _ => bail!("{at}: unexpected {key}"),
             }
         }
     }
     for item in s["allOf"].as_array().into_iter().flatten() {
-        walk(item, v, at, depth + 1)?;
+        walk(item, v, at, depth + 1, open)?;
     }
     for (key, exact) in [("anyOf", false), ("oneOf", true)] {
         if let Some(options) = s[key].as_array() {
             let n = options
                 .iter()
-                .filter(|o| walk(o, v, at, depth + 1).is_ok())
+                .filter(|o| walk(o, v, at, depth + 1, open).is_ok())
                 .count();
             ensure!(
                 n == 1 || (n > 1 && !exact),

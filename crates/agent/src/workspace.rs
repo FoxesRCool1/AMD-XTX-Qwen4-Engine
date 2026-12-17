@@ -9,7 +9,12 @@ use std::os::unix::{
     io::AsRawFd,
 };
 
+mod apply;
+pub(crate) mod exact;
+mod git;
+pub(crate) use git::git;
 mod memo;
+pub(crate) mod scan;
 
 mod tree;
 pub use tree::{Tree, fingerprint};
@@ -124,12 +129,15 @@ pub(crate) fn read(path: &Path) -> Result<String> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
+    read_file(f)
+}
+fn read_file(f: File) -> Result<String> {
     let m = f.metadata()?;
     ensure!(
         m.is_file() && m.nlink() == 1 && m.len() <= LIMIT as u64,
         "unsafe or oversized file"
     );
-    let mut s = String::new();
+    let mut s = String::with_capacity(m.len() as usize);
     f.take((LIMIT + 1) as u64).read_to_string(&mut s)?;
     ensure!(
         s.len() <= LIMIT && !s.contains('\0') && !s.contains("PRIVATE KEY-----"),
@@ -152,16 +160,27 @@ pub struct Objects(pub PathBuf);
 impl Objects {
     pub fn put(&self, b: impl AsRef<[u8]>) -> Result<String> {
         let id = hash(&b);
-        let path = self.0.join(&id);
-        if self.get(&id).is_err() {
-            let data = b.as_ref();
+        self.ensure_object(&id, b.as_ref())?;
+        Ok(id)
+    }
+    // Callers supply the SHA-256 of these exact bytes. Tree caches both
+    // together, so even a hit compares the full file without rehashing it.
+    fn ensure_object(&self, id: &str, data: &[u8]) -> Result<()> {
+        let path = self.0.join(id);
+        // Exact comparison also catches damage on a writer-local hit.
+        if !self.read_object(id).is_ok_and(|stored| stored == data) {
             artifact::publish(&path, &format!("object:{id}"), data.len() as u64, |f| {
                 f.write_all(data)
             })?;
         }
-        Ok(id)
+        Ok(())
     }
     pub fn get(&self, id: &str) -> Result<Vec<u8>> {
+        let b = self.read_object(id)?;
+        ensure!(hash(&b) == id, "damaged object {id}");
+        Ok(b)
+    }
+    fn read_object(&self, id: &str) -> Result<Vec<u8>> {
         ensure!(
             id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             "bad object id"
@@ -173,107 +192,11 @@ impl Objects {
         ensure!(f.metadata()?.is_file(), "not a regular object");
         let mut b = Vec::new();
         f.read_to_end(&mut b)?;
-        ensure!(hash(&b) == id, "damaged object {id}");
+
         Ok(b)
     }
     pub fn text(&self, id: &str) -> Result<String> {
         Ok(String::from_utf8(self.get(id)?)?)
-    }
-    /// The snapshot, and the source-like files it leaves out (see [`reportable`]).
-    /// One unreadable file never refuses the whole workspace.
-    pub fn capture(&self, root: &Path) -> Result<(Tree, Vec<String>)> {
-        Self::scan(root, |text| self.put(text))
-    }
-
-    /// Check for external edits without recording new user content.
-    pub fn inspect(root: &Path) -> Result<(Tree, Vec<String>)> {
-        Self::scan(root, |text| Ok(hash(text)))
-    }
-
-    fn scan(root: &Path, record: impl Fn(&str) -> Result<String>) -> Result<(Tree, Vec<String>)> {
-        let mut tree = Tree::new();
-        let mut omitted = std::collections::BTreeSet::new();
-        // Limit Git workspaces to the index plus nonignored untracked paths.
-        // Never ask Git to run a monitor, filters, diff helpers or hooks.
-        let listed = if root.join(".git").exists() {
-            let out = std::process::Command::new("/usr/bin/git")
-                .current_dir(root)
-                .env_clear()
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .args([
-                    "--no-optional-locks",
-                    "-c",
-                    "core.fsmonitor=false",
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                    "ls-files",
-                    "-co",
-                    "--exclude-standard",
-                    "-z",
-                ])
-                .output()?;
-            ensure!(out.status.success(), "cannot enumerate project");
-            Some(
-                out.stdout
-                    .split(|b| *b == 0)
-                    .map(|p| p.to_owned())
-                    .collect::<std::collections::HashSet<_>>(),
-            )
-        } else {
-            None
-        };
-        let mut pending = vec![(dir(root)?, String::new())];
-        let mut total = 0;
-        while let Some((parent, prefix)) = pending.pop() {
-            for entry in fs::read_dir(fd(&parent))? {
-                let e = entry?;
-                let Ok(name) = e.file_name().into_string() else {
-                    continue;
-                };
-                let key = format!("{prefix}{name}");
-                let ty = e.file_type()?;
-                if ty.is_dir() && path_ok(&format!("{key}/x.rs")) && !e.path().join(".git").exists()
-                {
-                    pending.push((dir(&e.path())?, format!("{key}/")));
-                    ensure!(
-                        pending.len() < 1024,
-                        "too many directories, choose a smaller workspace"
-                    );
-                } else if ty.is_file()
-                    && path_ok(&key)
-                    && listed
-                        .as_ref()
-                        .is_none_or(|files| files.contains(key.as_bytes()))
-                {
-                    // Oversized, linked, binary or key material: leave it out.
-                    let Ok(s) = read(&e.path()) else {
-                        if reportable(&key) {
-                            omitted.insert(key);
-                        }
-                        continue;
-                    };
-                    total += s.len();
-                    ensure!(
-                        total <= 64 << 20 && tree.len() < 20000,
-                        "choose a smaller workspace"
-                    );
-                    tree.insert(key, record(&s)?);
-                } else if ty.is_file() && listed.is_none() && reportable(&key) {
-                    omitted.insert(key);
-                }
-            }
-        }
-        // Git names every project file, including those below a skipped directory.
-        for path in listed.iter().flatten() {
-            if let Ok(path) = std::str::from_utf8(path)
-                && !path.is_empty()
-                && reportable(path)
-                && !tree.contains_key(path)
-            {
-                omitted.insert(path.to_owned());
-            }
-        }
-        Ok((tree, omitted.into_iter().take(OMITTED).collect()))
     }
     pub fn edit(
         &self,
@@ -323,48 +246,11 @@ impl Objects {
         t.insert(path.into(), id.clone());
         Ok(id)
     }
-    // Human-only, one path per apply. Re-open each component without following links.
-    pub fn apply(&self, root: &Path, base: &Tree, t: &Tree, path: &str) -> Result<()> {
-        ensure!(
-            path_ok(path) && base.get(path) != t.get(path),
-            "no applicable change"
-        );
-        let mut parent = dir(root)?;
-        let mut parts = path.split('/').peekable();
-        while let Some(part) = parts.next() {
-            if parts.peek().is_some() {
-                parent = dir(&fd(&parent).join(part))?;
-                continue;
-            }
-            let dst = fd(&parent).join(part);
-            let tmp = fd(&parent).join(format!(".amd-agent-{}", std::process::id()));
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            let result = (|| -> Result<()> {
-                f.write_all(&self.get(&t[path])?)?;
-                f.sync_all()?;
-                if let Some(id) = base.get(path) {
-                    ensure!(hash(read(&dst)?) == *id, "version conflict in {path}");
-                    f.set_permissions(dst.symlink_metadata()?.permissions())?;
-                    fs::rename(&tmp, dst)?;
-                } else {
-                    use std::os::unix::fs::PermissionsExt;
-                    f.set_permissions(fs::Permissions::from_mode(0o666 & !umask()))?;
-                    fs::hard_link(&tmp, dst)?;
-                }
-                parent.sync_all()?;
-                Ok(())
-            })();
-            let _ = fs::remove_file(tmp);
-            return result;
-        }
-        bail!("missing destination")
-    }
     pub fn diff(&self, base: &Tree, t: &Tree) -> Result<String> {
         let mut out = String::new();
+        if base == t {
+            return Ok(out);
+        }
         for (p, id) in t {
             if base.get(p) == Some(id) {
                 continue;

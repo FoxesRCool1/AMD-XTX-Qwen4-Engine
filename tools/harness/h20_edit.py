@@ -67,7 +67,7 @@ def verify(opts, proxy, root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", default="target/release/amd-engine")
+    parser.add_argument("--cli", default="target/release/crimson")
     parser.add_argument("--port", type=int, required=True)
     opts = parser.parse_args()
     with tempfile.TemporaryDirectory() as td, ThreadingHTTPServer(("127.0.0.1", 0), Record) as proxy:

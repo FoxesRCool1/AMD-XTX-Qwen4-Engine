@@ -2,6 +2,29 @@
 //! which prefix it found, what was reused and whether anything was evicted.
 use super::*;
 
+pub(super) fn compatible<'a>(s: &'a State, config: &Value) -> &'a Value {
+    match (&s.binding, config["fingerprint"].as_str()) {
+        (Some(old), Some(new)) if old == new && !new.is_empty() => &s.context["cache"],
+        _ => &Value::Null,
+    }
+}
+
+#[test]
+fn old_cache_cost_requires_a_confirmed_binding() {
+    let mut s = State {
+        context: json!({"cache":{"cached":900}}),
+        ..Default::default()
+    };
+    assert!(compatible(&s, &Value::Null).is_null());
+    s.binding = Some("previous".to_owned());
+    assert_eq!(
+        compatible(&s, &json!({"fingerprint":"previous"}))["cached"],
+        900
+    );
+    assert!(compatible(&s, &json!({"fingerprint":"replacement"})).is_null());
+    assert!(compatible(&s, &Value::Null).is_null());
+}
+
 pub fn observe(s: &mut State, usage: &Value, timings: &Value) {
     let details = &usage["prompt_tokens_details"];
     let Some(cached) = details["cached_tokens"].as_u64() else {

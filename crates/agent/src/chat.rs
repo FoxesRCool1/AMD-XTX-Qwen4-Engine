@@ -4,6 +4,7 @@ pub struct Chat {
     pub db: Store,
     pub s: session::State,
     pub backend: Backend,
+    pub default_http: Option<(u16, Option<backend::Format>)>,
     pub opts: Options,
     pub initial: Options,
     pub root: PathBuf,
@@ -23,6 +24,13 @@ pub(crate) fn command_line(line: &str) -> bool {
 }
 
 impl Chat {
+    pub(crate) fn reset_model(&mut self) {
+        self.draft = None;
+        self.opts.experiments.expected = None;
+        self.opts.experiments.prepared = None;
+        self.opts.policy.control = Default::default();
+        self.engine = Default::default();
+    }
     pub fn recover(&mut self) -> Result<()> {
         self.s = self.db.load(self.db.head, false)?;
         Ok(())
@@ -43,6 +51,23 @@ impl Chat {
         } else {
             line
         };
+        if line.split_whitespace().next() == Some("/model-switch") {
+            let mut req = handoff::Request::parse(line["/model-switch".len()..].trim())?;
+            if command == "model-switch" {
+                req.apply = collect;
+            }
+            let mut job = Job {
+                db: &mut self.db,
+                s: &mut self.s,
+                backend: &mut self.backend,
+                opt: &self.opts,
+            };
+            let report = job.change_model(req, None).await?;
+            if req.apply {
+                self.reset_model();
+            }
+            return Ok(report);
+        }
         let mut data = self.dispatch(command, line, keep, collect).await?;
         if self.opts.policy.control_tools || self.opts.policy.route.on() {
             // The turn is already committed. A failed follow-up cannot undo it.
@@ -118,8 +143,12 @@ impl Chat {
         if cmd == "/submit" {
             ensure!(arg.is_empty(), "use /draft to edit before /submit");
             let value = previous.context("no draft")?;
-            if !value.ids.is_empty() {
-                opts.experiments.expected = Some(value.ids);
+            ensure!(
+                value.source == db.head && db.branch_head(&db.branch)? == value.source,
+                "draft stale, resubmit the current task"
+            );
+            if let Some(binding) = value.binding {
+                opts.experiments.expected = Some((binding, value.ids));
             }
             opts.experiments.prepared = value.prepared;
             submitted = value.text;
@@ -145,8 +174,8 @@ impl Chat {
             }
             "/check" => job.check_with_cancel(None).await?,
             "/swarm" | "/swarm2" => job.reviewed_task(root, arg, cmd == "/swarm2").await?,
-            "/attach" if arg.starts_with('@') => media::snapshot(db, s, &arg[1..])?,
-            "/attach" => media::attach(db, s, Path::new(arg))?,
+            "/attach" if arg.starts_with('@') => media::snapshot(db, s, &arg[1..]).await?,
+            "/attach" => media::attach(db, s, Path::new(arg)).await?,
             "/compact" => job.compact().await?,
             "/run" => job.message(arg).await?,
             "/resume" if arg.trim().is_empty() => {
@@ -174,7 +203,7 @@ impl Job<'_> {
         let before = self.s.counters.generated;
         let started = Instant::now();
         let mut data = self.swarm(root, task, parallel).await?;
-        if !matches!(self.backend, Backend::Replay(_)) {
+        if !self.backend.is_replay() {
             let wall = started.elapsed().as_secs_f64();
             let generated = self.s.counters.generated.saturating_sub(before);
             data["report"]["wall_ms"] = json!(wall * 1000.);

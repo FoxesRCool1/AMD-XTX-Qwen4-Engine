@@ -38,6 +38,7 @@ impl Shadow {
         config: &Value,
         opt: &Options,
         branch: &str,
+        features: &Value,
     ) -> Value {
         let predict = || -> Attempt<decision::Decision> {
             let model = &config["ngram"];
@@ -47,7 +48,24 @@ impl Shadow {
             {
                 return Err("model_mismatch");
             }
-            let x = input(s, task, opt.seconds, branch, opt.policy.check.as_deref())?;
+            let mut x = input(s, task, opt.seconds, branch, opt.policy.check.as_deref())?;
+            if s.binding.as_deref() != config["fingerprint"].as_str() {
+                x.state[13] = None;
+            }
+            // Keep the frozen v1 input layout. Only its existing rate slots
+            // have a compatible v2 meaning. Never infer eligibility.
+            if features["version"] != 2
+                || features["binding"] != config["fingerprint"]
+                || features["cost"]["profile"] != config["performance_id"]
+            {
+                return Err("unbound_features");
+            }
+            for (slot, field) in [(18, "prefill_tps"), (19, "decode_tps")] {
+                x.state[slot] = features["cost"][field]
+                    .as_f64()
+                    .map(|n| n as f32)
+                    .filter(|n| n.is_finite() && *n > 0.);
+            }
             self.worker()?
                 .ask(x, Duration::from_millis(100))
                 .map_err(|_| "prediction_unavailable")
@@ -120,7 +138,7 @@ mod tests {
     fn first_turn_matches_collect_initial() {
         let s = State {
             turn: 1,
-            messages: vec![json!({"role":"user","content":"task"})],
+            messages: vec![json!({"role":"user","content":"task"})].into(),
             ..State::default()
         };
         let x = input(&s, "task", 90, "main", None).unwrap();
@@ -165,7 +183,8 @@ mod tests {
                 json!({"role":"user","content":"original"}),
                 json!({"role":"tool","content":"untrusted"}),
                 json!({"role":"user","content":"next"}),
-            ],
+            ]
+            .into(),
             ..State::default()
         };
         s.tests.push(

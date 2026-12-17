@@ -4,10 +4,19 @@ use super::*;
 mod collection;
 mod evidence;
 mod interactive;
+mod opening;
+mod pack;
 mod parts;
 mod pins;
+pub(crate) mod portable;
 mod revisions;
+pub(crate) mod schema;
+mod selection;
+#[cfg(test)]
+mod swarm_tests;
 mod timing;
+mod transcript;
+use transcript::Transcript;
 mod workflow;
 pub(crate) use revisions::validate_messages;
 
@@ -37,7 +46,9 @@ pub struct State {
     pub tree: Tree,
     /// Source-like workspace files that the snapshot leaves out. A check runs without them.
     pub omitted: Vec<String>,
-    pub messages: Vec<Value>,
+    // parts::write links messages directly without cloning the full transcript.
+    #[serde(skip_serializing)]
+    pub messages: Transcript,
     pub pins: Vec<String>,
     pub book: pins::Pins,
     pub pin_sources: std::collections::BTreeMap<String, i64>,
@@ -46,6 +57,9 @@ pub struct State {
     pub cache: Tree,
     pub counters: Counts,
     pub context: Value,
+    /// Only identifies the owner of the last cache observation. Never grants authority.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
     pub task: String,
     pub pending: Option<String>,
     pub turn: u64,
@@ -89,10 +103,14 @@ impl State {
         report
     }
 }
+/// Where a notice goes: the error output, or a line of the terminal.
+pub type Tell<'a> = &'a mut dyn FnMut(&str);
+
 pub struct Store {
     pub(crate) side_thread: live::side::Thread,
     db: Connection,
     pub(crate) timing: timing::Round,
+    cursor: parts::Cursor,
     pub(crate) prefix: backend::Prefix,
     pub(crate) staging: check::Staging,
     root: PathBuf,
@@ -137,109 +155,29 @@ impl Store {
         write: bool,
         projection: Projection,
         wait_for_idle: Option<Duration>,
+        tell: Tell<'_>,
     ) -> Result<(Self, State)> {
         let path = place(root, session)?;
-        let obj = Objects(path.join("objects"));
+        Self::open_at(&path, root, session, write, projection, wait_for_idle, tell)
+            .map_err(|e| schema::explain(e, &path))
+    }
+    fn open_at(
+        path: &Path,
+        root: &Path,
+        session: &str,
+        write: bool,
+        projection: Projection,
+        wait_for_idle: Option<Duration>,
+        tell: Tell<'_>,
+    ) -> Result<(Self, State)> {
         let maintenance = matches!(projection, Projection::Collection | Projection::Preview);
-        if maintenance {
-            ensure!(
-                path.canonicalize()? == path,
-                "refusing collection through a link"
-            );
-            ensure!(path.join("history.sqlite").is_file(), "missing session");
-        }
-        if write && !maintenance {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&obj.0)?
-        }
-        ensure!(
-            path.is_dir()
-                && !path.canonicalize()?.starts_with(root)
-                && obj.0.symlink_metadata()?.is_dir(),
-            "missing or unsafe session"
-        );
-        let lock = if write {
-            let f = if maintenance {
-                File::open(path.join("writer"))?
-            } else {
-                File::options()
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .open(path.join("writer"))?
-            };
-            f.try_lock().context("session busy, use status or cancel")?;
-            Some(f)
-        } else if let Some(limit) = wait_for_idle {
-            // Queue a model-backed side question behind the current writer.
-            // Take the snapshot only after the lease becomes available.
-            let f = File::open(path.join("writer"))?;
-            let start = Instant::now();
-            loop {
-                match f.try_lock() {
-                    Ok(()) => break,
-                    Err(fs::TryLockError::WouldBlock) if start.elapsed() < limit => {
-                        std::thread::sleep(Duration::from_millis(50))
-                    }
-                    Err(e) => return Err(e).context("session busy"),
-                }
-            }
-            Some(f)
-        } else {
-            None
-        };
-        // Read-only commands can run during generation. Collection alone needs
-        // exclusive access to objects between planning and the last unlink.
-        let reader = if !write && lock.is_none() {
-            let f = File::open(&obj.0)?;
-            f.try_lock_shared()
-                .context("session collection in progress")?;
-            Some(f)
-        } else {
-            None
-        };
+        let obj = opening::prepare(path, root, session, write, maintenance, tell)?;
+        let (lock, reader) = opening::lease(path, &obj, write, maintenance, wait_for_idle)?;
         let write = write && projection != Projection::Preview;
-        if write && !maintenance && crate::storage::interrupted(&path) {
-            eprintln!("agent: interrupted write found, inspect with amd-engine cache list");
+        if write && !maintenance && crate::storage::interrupted(path) {
+            tell("interrupted write found, inspect with crimson cache list");
         }
-        let db = Connection::open(path.join("history.sqlite"))?;
-        let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0))?;
-        ensure!(version <= 4, "newer history");
-        if version == 0 && write {
-            db.execute_batch("pragma journal_mode=WAL;
-            begin immediate;
-            create table events(seq integer primary key,branch text,parent integer,kind text,data text,state text,stable integer,created integer);
-            create table heads(branch text primary key,head integer);
-            create table active(branch text);
-            insert into active values('main');
-            pragma user_version=1; commit;")?;
-        }
-        if version < 2 && write {
-            db.execute_batch(
-                "begin immediate;
-            create table reports(branch text primary key,head integer,summary text);
-            pragma user_version=2; commit;",
-            )?;
-        }
-        if version < 3 {
-            if write {
-                db.execute_batch(
-                    "begin immediate;
-                    create table if not exists retired(seq integer primary key);
-                    pragma user_version=3; commit;",
-                )?;
-            } else {
-                // Older sessions remain inspectable without a migration.
-                db.execute_batch("create temp table retired(seq integer primary key)")?;
-            }
-        }
-        if write && version < 4 {
-            db.execute_batch("begin immediate;
-                create table if not exists round_timings(seq integer primary key, data text not null);
-                pragma user_version=4; commit;")?;
-        }
+        let (db, version) = schema::open(path, write, tell)?;
         let branch = db.query_row("select branch from active", [], |r| r.get::<_, String>(0))?;
         let head = db
             .query_row("select head from heads where branch=?", [&branch], |r| {
@@ -251,6 +189,7 @@ impl Store {
             root: root.to_owned(),
             db,
             timing: Default::default(),
+            cursor: Default::default(),
             side_thread: Default::default(),
             prefix: Default::default(),
             staging: Default::default(),
@@ -263,41 +202,7 @@ impl Store {
             _lock: lock,
             _reader: reader,
         };
-        if projection == Projection::Index && version >= 2 {
-            let report: Option<String> = store
-                .db
-                .query_row(
-                    "select summary from reports where branch=? and head=?",
-                    params![store.branch, head],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(text) = report {
-                return Ok((
-                    store,
-                    State {
-                        indexed: Some(serde_json::from_str(&text)?),
-                        ..Default::default()
-                    },
-                ));
-            }
-        }
-        let state = if head == 0 {
-            ensure!(write && !maintenance, "empty session");
-            let (tree, omitted) = store.obj.capture(root)?;
-            let s = State {
-                base: tree.clone(),
-                tree,
-                omitted,
-                ..State::default()
-            };
-            store.save(&s, "snapshot", Value::Null, true)?;
-            s
-        } else if projection == Projection::History || maintenance {
-            State::default()
-        } else {
-            store.load(head, false)?
-        };
+        let state = store.load_projection(projection, version, write, maintenance)?;
         Ok((store, state))
     }
     pub fn settled(&self) -> Result<(i64, State)> {
@@ -309,10 +214,10 @@ impl Store {
         Ok((id, self.load(id, true)?))
     }
     fn settled_id(db: &Connection, head: i64) -> Result<i64> {
-        Ok(db.query_row("with recursive path(seq,parent,stable) as (
+        Ok(db.prepare_cached("with recursive path(seq,parent,stable) as (
             select seq,parent,stable from events where seq=? union all
             select e.seq,e.parent,e.stable from events e join path on path.parent=e.seq where path.stable=0)
-            select seq from path where stable limit 1",[head],|r|r.get(0))?)
+            select seq from path where stable limit 1")?.query_row([head],|r|r.get(0))?)
     }
     pub fn branch_head(&self, name: &str) -> Result<i64> {
         Ok(self
@@ -336,6 +241,7 @@ impl Store {
         Ok(Self {
             root: self.root.clone(),
             timing: Default::default(),
+            cursor: Default::default(),
             side_thread: Default::default(),
             prefix: Default::default(),
             staging: Default::default(),

@@ -14,6 +14,7 @@ impl Settings {
                 "session limit now exceeds backend capacity"
             );
             config["seq_ctx"] = json!(window);
+            config["session_limit"] = json!(true);
         }
         Ok(config)
     }
@@ -63,10 +64,12 @@ impl Values {
         o.settings = self.settings.clone();
     }
     pub fn edit(&mut self, fields: &str) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
         for field in fields.split_whitespace() {
             let (key, v) = field
                 .split_once('=')
                 .context("use effort=low context=64k")?;
+            ensure!(seen.insert(key), "duplicate setting {key}");
             match key {
                 "effort" => {
                     if v != "auto" {

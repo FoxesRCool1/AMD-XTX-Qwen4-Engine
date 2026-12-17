@@ -34,7 +34,7 @@ def audit(path):
         ).fetchall()
     counts = Counter()
     seen, pending = {}, {}
-    for kind, raw, head in events:
+    for index, (kind, raw, head) in enumerate(events):
         data = json.loads(raw)
         if kind == "user":
             seen.clear()
@@ -51,7 +51,14 @@ def audit(path):
             # A sibling read in the same response had no chance to inform an edit.
             seen.update(pending)
             pending.clear()
-        if kind != "tool_end":
+        if kind == "tool_gate" and data["name"] in EDITS:
+            # Destination checks can reject the edit before tool_start.
+            # Count a refusal only if the immutable tree really stayed put.
+            if not index or data["output"].get("executed") is not False:
+                raise ValueError("invalid gated edit")
+            before = saved(path, events[index - 1][2])["tree"]
+            tool = data["name"]
+        elif kind != "tool_end":
             continue
         out = data["output"]
         after = saved(path, head)["tree"]

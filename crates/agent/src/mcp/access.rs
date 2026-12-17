@@ -90,6 +90,7 @@ impl Loaded {
         json!({"type":"function","function":{"name":self.qualified(),"description":"External tool. Only explicitly approved arguments are permitted.","parameters":self.schema["inputSchema"]}})
     }
     pub async fn invoke(&self, obj: &workspace::Objects, args: &Value) -> Result<Value> {
+        tools::schema::mcp_input(&self.schema["inputSchema"], args)?;
         let current = specs(&self.root, self.trusted)?;
         ensure!(
             identity(

@@ -4,13 +4,18 @@ use super::*;
 use std::collections::VecDeque;
 mod control;
 mod delivery;
+mod followup;
+mod handoff;
+pub(crate) use handoff::{boundary, refresh_model, requested, switching, transferring};
 #[cfg(feature = "h20-demo")]
 mod demo;
 mod plan;
 mod router;
 pub mod side;
 use chat::Chat;
+pub(crate) use plan::Plan;
 use plan::{Journal, Phase};
+
 use router::{Intent, Mode};
 use std::rc::Rc;
 use tokio::sync::mpsc;
@@ -18,9 +23,22 @@ use tokio::sync::mpsc;
 pub type Input = mpsc::Receiver<std::io::Result<String>>;
 tokio::task_local! { static ACTIVE: Rc<Journal>; }
 
+pub(crate) fn position() -> Option<(i64, u64)> {
+    ACTIVE.try_with(|j| (j.job, j.plan.borrow().revision)).ok()
+}
+
 pub fn enabled() -> bool {
     router::mode().is_some()
 }
+/// A full terminal queue must still pass controls, including STOP and STEER.
+/// Use the same rules as delivery for separate tasks in natural language.
+pub fn adds_work(line: &str) -> bool {
+    line.trim().starts_with("/before ")
+        || router::route(line, router::mode().unwrap_or(Mode::Explicit), false)
+            .iter()
+            .any(|(intent, _)| matches!(intent, Intent::Queue | Intent::Append))
+}
+
 pub fn accepts(line: &str) -> bool {
     #[cfg(feature = "h20-demo")]
     if enabled() && line.starts_with("/h20-demo ") {
@@ -31,31 +49,28 @@ pub fn accepts(line: &str) -> bool {
             || matches!(
                 line.split_whitespace().next(),
                 Some("/run" | "/check" | "/resume" | "/live-resume")
-            ))
+            )
+            || (line.starts_with("/model-switch ")
+                && line.split_whitespace().any(|arg| arg == "--apply")))
 }
 
 pub fn capture(id: i64, req: &Value, config: &Value) -> Option<tokio::sync::watch::Sender<bool>> {
     ACTIVE
         .try_with(|j| {
-            if req["metadata"]["branch_id"] != j.branch || config["h20_side"] != true {
+            if req["metadata"]["branch_id"] != j.branch {
                 return None;
             }
             let (admit, ready) = tokio::sync::watch::channel(false);
             j.snapshot
                 .replace(Some(side::Snapshot::current(id, req, config, ready)));
-            Some(admit)
+            (config["h20_side"] == true && req["stream"] == true).then_some(admit)
         })
         .ok()
         .flatten()
 }
 
-pub fn stale() -> bool {
-    ACTIVE
-        .try_with(|j| j.stopped() || j.pending().is_some())
-        .unwrap_or(false)
-}
-
-pub use control::correct;
+pub(crate) use control::{automatic_step, stopped};
+pub use control::{correct, stale};
 
 async fn notice(j: &Journal, id: u64, state: &str, text: &str) {
     events::emit(
@@ -80,7 +95,7 @@ pub fn latest(db: &Store, arg: &str) -> Result<Value> {
 async fn work(chat: &mut Chat, line: &str, j: &Journal) -> Result<Value> {
     #[cfg(feature = "h20-demo")]
     if let Some(demo) = &j.demo {
-        return demo.run(j, chat.db.head).await;
+        return demo.run(j, chat).await;
     }
     let mut command = if j.floor > 0 {
         format!("/run {}", j.plan.borrow().steps[j.active.get()].instruction)
@@ -100,13 +115,23 @@ async fn work(chat: &mut Chat, line: &str, j: &Journal) -> Result<Value> {
             j.complete(Phase::Cancelled, chat.db.head)?;
             bail!("job stopped before dispatch")
         }
+        let checks = chat.s.tests.len();
         let result = chat.execute("chat", &command, None, false).await;
+        if j.switch.direct.replace(false) && result.is_ok() {
+            j.switch.next.replace(Some(chat.backend.clone()));
+        }
+        handoff::settle(chat, j).await;
+        // An invalid or timed-out tool check can leave the final model
+        // answer looking successful while its evidence is unverified.
+        let unverified =
+            chat.s.tests.len() > checks && chat.db.status(&chat.s)["result"] != "check passed";
         let phase = match &result {
             _ if chat.s.pending.is_some() => Phase::Unknown,
             _ if j.stopped() => Phase::Cancelled,
             Err(_) => Phase::Failed,
             Ok(data)
-                if data["passed"] == false
+                if unverified
+                    || data["passed"] == false
                     || data["valid"] == false
                     || chat.s.ending.is_some()
                     || data["status"]["result"] == "check failed" =>
@@ -167,6 +192,23 @@ impl Driver {
     async fn input(&mut self, delivery: delivery::Routed) -> Result<bool> {
         let line = delivery.line.as_str();
         let number = delivery.number;
+        if let Some(target) = line.strip_prefix("/model-switch ") {
+            ensure!(!self.j.stopped(), "job stopped");
+            #[cfg(feature = "h20-demo")]
+            if let Some(demo) = &self.j.demo {
+                demo.check_switch(&self.j)?;
+            }
+            self.j.switch.request(number, target)?;
+            self.j.snapshot.take();
+            notice(
+                &self.j,
+                number,
+                "switch_pending",
+                "Model switch requested. Waiting for the current tool boundary.",
+            )
+            .await;
+            return Ok(true);
+        }
         if line == "/side-cancel" {
             notice(
                 &self.j,
@@ -179,6 +221,10 @@ impl Driver {
         }
         if let Some(id) = line.strip_prefix("/withdraw ") {
             self.j.cancel(id.parse()?)?;
+            #[cfg(feature = "h20-demo")]
+            if let Some(demo) = &self.j.demo {
+                demo.withdrawn();
+            }
             notice(
                 &self.j,
                 number,
@@ -204,6 +250,7 @@ impl Driver {
                 !text.trim().is_empty() && !chat::command_line(text.trim()),
                 "expected an instruction"
             );
+            followup::check(text, self.thread.discussed, self.j.has_check)?;
             let id = self.j.write(|p| p.before(number, step.parse()?, text))?;
             notice(
                 &self.j,
@@ -232,16 +279,19 @@ impl Driver {
             }
             match intent {
                 Intent::Stop => {
-                    self.j.stop()?;
-                    fs::write(&self.cancel, "cancel")?;
                     self.queue.clear();
-                    notice(
-                        &self.j,
-                        id,
-                        "stopped",
+                    let mut text = String::from(
                         "Dispatch locked. Cancellation requested. Started effects may remain.",
-                    )
-                    .await;
+                    );
+                    if let Err(e) = self.j.stop() {
+                        text.push_str(&format!(
+                            " STOP not saved: {e:#}. Inspect /live-plan before retry."
+                        ));
+                    }
+                    if let Err(e) = fs::write(&self.cancel, "cancel") {
+                        text.push_str(&format!(" Could not write cancel file: {e}."));
+                    }
+                    notice(&self.j, id, "stopped", &text).await;
                     return Ok(true);
                 }
                 Intent::Status => notice(&self.j, id, "status", &self.status()?).await,
@@ -250,8 +300,14 @@ impl Driver {
                         !self.j.stopped() && self.queue.len() < 8 && text.len() <= 16384,
                         "side queue unavailable or question too long"
                     );
+                    self.thread.discussed = true;
                     self.queue.push_back((id, text.to_owned()));
-                    notice(&self.j, id, "side", "Side question received").await;
+                    let message = if self.waiting() {
+                        "Side queued until Main completes"
+                    } else {
+                        "Side question received"
+                    };
+                    notice(&self.j, id, "side", message).await;
                 }
                 Intent::Clarify => {
                     notice(
@@ -265,6 +321,11 @@ impl Driver {
                 _ => {
                     if intent == Intent::Pin {
                         self.j.preview(Some((id, text)))?;
+                    } else if let Err(e) =
+                        followup::check(text, self.thread.discussed, self.j.has_check)
+                    {
+                        notice(&self.j, id, "refused", &e.to_string()).await;
+                        continue;
                     }
                     let step = self.j.enqueue(id, intent, text)?;
                     notice(
@@ -283,13 +344,28 @@ impl Driver {
     async fn run(&mut self, chat: &mut Chat, line: &str, input: &mut Input) -> Result<Value> {
         let j = self.j.clone();
         let main = ACTIVE.scope(j.clone(), work(chat, line, &j));
-        self.drive(input, main, std::future::ready).await
+        self.drive(input, main, |_| std::future::ready(())).await
     }
 }
 
 pub async fn execute(chat: &mut Chat, line: &str, input: &mut Input) -> Result<Value> {
     let mode = router::mode().context("live mode disabled")?;
-    let j = Rc::new(Journal::open(&chat.db, line, &chat.s)?);
+    // A follow-up may arrive just after the previous live job settled.
+    if chat.db.side_thread.discussed {
+        let task = match line.trim().split_once(char::is_whitespace) {
+            Some(("/run" | "/resume", arg)) => arg,
+            _ => line,
+        };
+        ensure!(!followup::reference(task), followup::CLARIFY);
+    }
+    let j = Rc::new(Journal::open(
+        &chat.db,
+        line,
+        &chat.s,
+        chat.opts.policy.check.is_some(),
+    )?);
+    chat.db.side_thread.discussed = false;
+    j.switch.direct.set(line.starts_with("/model-switch "));
     if line == "/check" || matches!(history::direct(line), Some(history::Direct::Check)) {
         j.snapshot
             .replace(side::Snapshot::from_state(&chat.db, &chat.opts, Value::Null).ok());

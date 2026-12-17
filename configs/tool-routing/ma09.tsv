@@ -1,0 +1,25 @@
+# Synthetic held-out repositories. Columns are repo, name, description, English and German wording.
+glacier	ice_depth	Retrieve ice thickness from an expedition log.	How deep is the ice at the northern borehole?	Welche Eisdicke wurde am nördlichen Bohrloch gemessen?
+glacier	snow_line	Find the altitude of the seasonal snowline on a glacier.	Show me this year's snow line.	Auf welcher Höhe liegt dieses Jahr die Schneegrenze?
+glacier	ice_depth+snow_line	-	Get ice depth and snow line for the same glacier.	Hole Eisdicke und Schneegrenze für denselben Gletscher.
+glacier	-	-	Explain how glaciers move.	Erkläre die Entstehung von Gletscherspalten.
+atlas	map_scale	Show a cartographic sheet's scale and units.	Which map scale is printed on sheet seven?	Wie groß ist der Maßstab von Blatt sieben?
+atlas	contour_interval	Read the vertical spacing between contour lines on a survey map.	How far apart are these elevation curves vertically?	Welchen Höhenunterschied haben benachbarte Höhenlinien?
+atlas	map_scale+contour_interval	-	Look up the map scale and contour interval.	Prüfe Maßstab und Höhenlinienabstand dieser Karte.
+atlas	-	-	Describe a Mercator projection in one sentence.	Erkläre kurz die Mercatorprojektion.
+looms	thread_count	Show warp and weft thread counts for a woven fabric.	How many strands per centimetre did we use on the blue sample?	Wie viele Fäden pro Zentimeter hat das blaue Muster?
+looms	dye_batch	Find the pigment lot used to colour a textile sample.	Which dye batch went into the scarf?	Welche Farbcharge kam beim Schal zum Einsatz?
+looms	thread_count+dye_batch	-	Check thread count and dye batch for sample nine.	Ich brauche Fadendichte und Farbcharge von Muster neun.
+looms	-	-	Give me a short definition of weaving.	Was versteht man unter Weben?
+observatory	lunar_phase	Return the moon phase for an observation date.	What did the moon look like on the night of the eclipse?	Welche Mondphase war in der Nacht der Finsternis?
+observatory	cloud_cover	Retrieve the measured fraction of sky obscured by clouds at night.	Look up last night's cloud cover.	Wie stark war der Himmel letzte Nacht bewölkt?
+observatory	lunar_phase+cloud_cover	-	Find both the lunar phase and cloud cover for Friday.	Ermittle Mondphase und Bewölkung für Freitag.
+observatory	-	-	Why does a total eclipse happen?	Wie entsteht eine totale Finsternis?
+concerts	concert_hall	Look up the venue for a scheduled performance.	Where did we book the string quartet?	In welchem Saal spielt das Streichquartett?
+concerts	set_list	Return the ordered pieces for a concert.	Show the set list for Saturday.	Welche Stücke stehen Samstag auf dem Programm?
+concerts	concert_hall+set_list	-	Fetch the concert hall and set list for the recital.	Wo ist der Konzertabend und was wird gespielt?
+concerts	-	-	What does allegro mean?	Was bedeutet Allegro?
+orchard	bloom_date	Find the recorded first flowering of a fruit variety.	When did the early pear trees start to flower?	Wann haben die frühen Birnbäume zu blühen begonnen?
+orchard	harvest_weight	Show the mass of fruit picked from an orchard plot.	Show the harvest weight for the west plot.	Wie viel Obst wurde auf der Westfläche geerntet?
+orchard	bloom_date+harvest_weight	-	Get bloom date and harvest weight for the plums.	Wann blühten die Pflaumen und wie schwer war die Ernte?
+orchard	-	-	Describe how bees pollinate a blossom.	Wie bestäuben Bienen eine Blüte?

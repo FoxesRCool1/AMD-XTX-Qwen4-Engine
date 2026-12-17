@@ -4,7 +4,7 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Default)]
-struct References {
+pub(super) struct References {
     counts: HashMap<String, usize>,
     caches: HashSet<String>,
     archives: HashSet<String>,
@@ -53,7 +53,7 @@ impl References {
         Ok(())
     }
 
-    fn trace(&mut self, obj: &Objects, state: &State) -> Result<()> {
+    pub(super) fn trace(&mut self, obj: &Objects, state: &State) -> Result<()> {
         for key in state.base.values().chain(state.tree.values()) {
             self.add(key);
         }
@@ -95,7 +95,7 @@ impl References {
         Ok(())
     }
 
-    fn verify(&self, obj: &Objects) -> Result<()> {
+    pub(super) fn verify(&self, obj: &Objects) -> Result<()> {
         for key in self.counts.keys() {
             if !self.caches.contains(key) && !self.archives.contains(key) {
                 obj.get(key)
@@ -118,7 +118,6 @@ fn removable(path: &Path, key: &str) -> Option<File> {
 }
 
 struct Revision {
-    key: String,
     stable: bool,
     source: Option<i64>,
 }
@@ -182,7 +181,6 @@ impl Store {
                 revisions.insert(
                     id,
                     Revision {
-                        key: row.get(1)?,
                         stable,
                         source: row.get(7)?,
                     },
@@ -191,22 +189,68 @@ impl Store {
         }
 
         let mut refs = References::default();
+        let mut reader = pack::Reader::new(&self.db, &self.obj)?;
         while let Some(id) = pending.pop() {
             if !live.insert(id) {
                 continue;
             }
             let rev = revisions.get(&id).context("missing retained revision")?;
-            let (state, parts) = self.load_parts(id, false)?;
-            for key in parts {
+            let state = self.load_parts(&mut reader, id, false)?;
+            for key in reader.loose.drain(..) {
                 refs.add(&key);
             }
             pending.extend(state.pin_sources.values().copied());
             pending.extend(rev.source);
-            refs.add(&rev.key);
             refs.trace(&self.obj, &state)?;
         }
+        // A copy from before an upgrade is the way back. It needs its objects as well.
+        let live_objects: HashSet<String> = refs.counts.keys().cloned().collect();
+        let mut copies = vec![];
+        for copy in schema::copies(self.directory())? {
+            schema::look(&copy, |db| {
+                let mut copy_reader = pack::Reader::new(db, &self.obj)?;
+                for key in schema::states(db)? {
+                    let state = parts::read(&mut copy_reader, &key)?;
+                    for key in copy_reader.loose.drain(..) {
+                        refs.add(&key);
+                    }
+                    refs.trace(&self.obj, &state)?;
+                }
+                Ok(())
+            })
+            .with_context(|| {
+                format!(
+                    "cannot read {}. Nothing was collected. Move it away to collect without it",
+                    copy.display()
+                )
+            })?;
+            copies.push(copy);
+        }
         refs.verify(&self.obj)?;
+        let only_copies: u64 = refs
+            .counts
+            .keys()
+            .filter(|key| !live_objects.contains(*key))
+            .filter_map(|key| fs::metadata(self.obj.0.join(key)).ok())
+            .map(|m| m.len())
+            .sum();
 
+        let retained = reader.packed;
+        let mut packed = vec![];
+        let mut reusable = 0u64;
+        if pack::available(&self.db)? {
+            let mut q = self
+                .db
+                .prepare("select key,length(body) from state_objects")?;
+            let mut rows = q.query([])?;
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                if !retained.contains_key(&key) {
+                    packed.push(key);
+                    reusable += row.get::<_, i64>(1)? as u64;
+                }
+            }
+        }
         let mut unused = vec![];
         let mut bytes = 0u64;
         for entry in fs::read_dir(&self.obj.0)? {
@@ -233,7 +277,14 @@ impl Store {
         if apply {
             // Commit the expiration first. Interruption can leave unreferenced
             // blobs, never a retained revision pointing to a swept object.
+            self.cursor.take();
             let tx = self.db.transaction()?;
+            {
+                let mut delete = tx.prepare("delete from state_objects where key=?")?;
+                for key in &packed {
+                    delete.execute([key])?;
+                }
+            }
             {
                 let mut retire = tx.prepare("insert into retired(seq) values(?)")?;
                 for id in revisions.keys().filter(|id| !live.contains(id)) {
@@ -250,9 +301,12 @@ impl Store {
         Ok(json!({
             "applied": apply, "keep_per_branch": keep, "expired_commits": expired,
             "expired_projections": revisions.len()-live.len(), "retained_projections":live.len(),
-            "retained_objects":refs.counts.len(), "shared_objects":refs.counts.values().filter(|&&n|n>1).count(),
-            "references":refs.counts.values().sum::<usize>(),
-            "unused_objects":unused.len(), "unused_bytes":bytes
+            "retained_objects":refs.counts.len()+retained.len(), "shared_objects":refs.counts.values().chain(retained.values()).filter(|&&n|n>1).count(),
+            "references":refs.counts.values().chain(retained.values()).sum::<usize>(),
+            "unused_objects":unused.len()+packed.len(), "unused_bytes":bytes+reusable,
+            "packed_objects":packed.len(), "reusable_bytes":reusable,
+            "copies":copies, "bytes_only_in_copies":only_copies, "session":self.directory(),
+            "kept":"history.sqlite keeps every instruction and tool record as text"
         }))
     }
 }

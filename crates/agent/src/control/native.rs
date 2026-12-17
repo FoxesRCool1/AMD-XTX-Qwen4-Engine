@@ -44,7 +44,7 @@ impl Proposals {
         Ok(match name {
             "engine_status" => engine.status(o),
             "engine_models" => {
-                json!({"local":catalog(b).await,"worker":engine.config["model_id"],"profile":engine.config["profile"],"switch":"startup only"})
+                json!({"local":b.catalog().await,"worker":engine.config["model_id"],"profile":engine.config["profile"],"switch":"startup only"})
             }
             "engine_capabilities" => capabilities(),
             "engine_plan" => {
@@ -72,7 +72,7 @@ impl Proposals {
     }
 }
 pub fn capabilities() -> Value {
-    json!({"session":{"effort":LEVELS,"context_ki":[16,32,64,128,256],"temperature":[0,2],"output":[1,262144],"thinking":"0..output-1, thinking on","swarm":"requires edit and checks"},
+    json!({"session":{"effort":LEVELS,"context_ki":crate::budget::WINDOWS_KI,"temperature":[0,2],"output":[1,crate::budget::MAX_OUTPUT],"thinking":"0..output-1, thinking on","swarm":"requires edit and checks"},
         "startup_only":["model","KV","MTP","draft depth","VRAM budget","checkpoint","decision model","tool rights"],
         "actions":["/engine","/swarm","/context","/skills","/mcp","/permissions"],
         "scope":"session, next request","source":"host options, limited by worker seq_ctx"})

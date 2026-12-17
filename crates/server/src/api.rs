@@ -112,8 +112,11 @@ pub struct App {
     asleep: std::sync::Mutex<bool>,
     /// The model sits in VRAM.
     pub loaded: Arc<AtomicBool>,
+    pub load_refused: Arc<AtomicBool>,
     pub placement: Option<crate::engine_worker::placement::Report>,
     pub chunk: Arc<std::sync::atomic::AtomicU32>,
+    pub resources: crate::engine_worker::resources::Shared,
+    pub worker_epoch: Arc<std::sync::atomic::AtomicU64>,
     /// Permanent failure, independent of lazy loading and idle unload.
     pub stopped: Arc<AtomicBool>,
     /// A streaming request waits this long for the engine's first event (so a refused load is an HTTP
@@ -124,6 +127,7 @@ pub struct App {
     /// environment block (TODO B1). Set by `main`.
     pub config: Value,
     started: u64,
+    instance_id: String,
     next_id: AtomicU64,
 }
 
@@ -179,13 +183,22 @@ impl App {
             jobs,
             asleep: Default::default(),
             loaded,
+            load_refused: Default::default(),
             placement: None,
             chunk: Default::default(),
+            resources: Default::default(),
+            worker_epoch: Default::default(),
             stopped: Arc::default(),
             stream_wait: Duration::from_secs(3),
             metrics: Metrics::default(),
             config: json!({}),
             started: now(),
+            // The public "created" field has only second resolution.
+            instance_id: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+                .to_string(),
             next_id: AtomicU64::new(0),
         })
     }
@@ -317,6 +330,12 @@ fn parse(body: &Bytes) -> Result<Value, ApiError> {
 async fn models(State(app): State<Arc<App>>) -> Json<Value> {
     // Listing models must not commit a lazy server to a chunk before it sees the GPU.
     let mut config = app.config.clone();
+    config["worker_epoch"] = json!(app.worker_epoch.load(Ordering::Acquire));
+    if app.loaded.load(Ordering::Acquire)
+        && let Some(resources) = app.resources.lock().unwrap().as_ref()
+    {
+        config["resources"] = resources.snapshot();
+    }
     if let Some(slot) = &app.placement
         && app.loaded.load(Ordering::Acquire)
     {
@@ -348,7 +367,7 @@ async fn models(State(app): State<Arc<App>>) -> Json<Value> {
             "object": "model",
             "created": app.started,
             "owned_by": "amd-engine",
-            "meta": {"n_ctx": app.ctx, "n_vocab": app.tok.tokens.len(), "engine": config},
+            "meta": {"instance_id":app.instance_id,"n_ctx": app.ctx, "n_vocab": app.tok.tokens.len(), "engine": config},
         }],
     }))
 }

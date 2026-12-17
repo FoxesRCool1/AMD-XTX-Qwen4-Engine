@@ -94,7 +94,7 @@ class Engine(BaseHTTPRequestHandler):
         config = {"seq_ctx": 131072, "seqs": 1}
         if self.server.preview:
             config["amd_preview"] = True
-        self.send({"data": [{"id": "test", "meta": {"engine": config}}]})
+        self.send({"data": [{"id": "test", "meta": {"chat_protocol": "amd-engine-chat-v1", "engine": config}}]})
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

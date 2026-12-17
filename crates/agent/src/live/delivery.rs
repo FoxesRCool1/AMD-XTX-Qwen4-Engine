@@ -16,6 +16,14 @@ impl Routed {
 }
 
 impl Driver {
+    pub(super) fn waiting(&self) -> bool {
+        self.j
+            .snapshot
+            .borrow()
+            .as_ref()
+            .is_none_or(|s| !s.config.is_null() && s.config["h20_side"] != true)
+    }
+
     fn receive(&mut self, line: &str) -> Routed {
         let number = self.number + 1;
         // The Git fixture owns its compound instruction and writes a single
@@ -50,37 +58,41 @@ impl Driver {
         }
     }
 
-    pub(super) async fn drive<F: Future<Output = Routed> + Unpin>(
+    pub(super) async fn drive<F: Future<Output = ()> + Unpin>(
         &mut self,
         input: &mut Input,
         main: impl Future<Output = Result<Value>>,
-        mut resolve: impl FnMut(Routed) -> F,
+        mut ready: impl FnMut(u64) -> F,
     ) -> Result<Value> {
         let j = self.j.clone();
-        let mut pending = VecDeque::new();
+        let mut pending = VecDeque::<(Routed, F)>::new();
         tokio::pin!(main);
-        let mut result = None;
+        let mut result: Option<Result<Value>> = None;
         let mut receiving = true;
         let mut side = None;
         loop {
+            if let Some(next) = j.switch.next.take() {
+                self.backend = next;
+                self.thread = Default::default();
+            }
             if side.is_none()
+                && !j.switch.pending()
+                && !j.switch.direct.get()
+                && (result.is_some() || !self.waiting())
                 && let Some((id, text)) = self.queue.pop_front()
             {
                 let snapshot = j.snapshot_with_pins();
-                let mut backend = self.backend.clone();
-                let mut thread = self.thread.clone();
+                let failed = result.as_ref().is_some_and(Result::is_err);
+                let backend = self.backend.clone();
+                let thread = self.thread.clone();
                 let timeout = self.timeout;
                 side = Some(Box::pin(async move {
                     let answer = tokio::time::timeout(timeout, async {
-                        let mut snap = snapshot?;
-                        if snap.config.is_null() {
-                            snap.config = backend.config().await?;
-                        }
-                        snap.answer(&mut backend, &text, &mut thread, id).await
+                        snapshot?.live(backend, thread, &text, id, failed).await
                     })
                     .await
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("side request timed out")));
-                    (id, answer, thread)
+                    (id, answer)
                 }));
             }
             if side.is_none()
@@ -91,43 +103,53 @@ impl Driver {
             tokio::select! {
                 biased;
                 message=input.recv(),if receiving && pending.len() < 32=>match message{
-                    Some(Ok(text)) if result.is_some() && text.trim()!="/side-cancel"=>{
-                        self.number += 1;
-                        notice(&j,self.number,"refused","Job ended. Submit again as a new turn.").await;
-                    }
                     Some(Ok(text))=>{
+                        if text.trim() == "/side-cancel" && side.is_none() {
+                            self.queue.pop_front();
+                        }
                         let message = self.receive(text.trim());
                         if message.stop() {
                             pending.clear();
                             if self.apply(message).await {side=None;}
+                            if let Some(Ok(out)) = &mut result {
+                                out["live"] = j.summary();
+                            }
                         } else if result.is_some() {
-                            if self.apply(message).await {side=None;}
+                            if message.line == "/side-cancel" || matches!(message.parts.as_slice(), [(Intent::Status, _)]) {
+                                if self.apply(message).await {side=None;}
+                            } else {
+                                notice(&j,message.number,"refused","Job ended. Submit again as a new turn.").await;
+                            }
                         } else {
-                            let mut decision = resolve(message);
+                            // Timing can delay a receipt but cannot replace its
+                            // intent, text or identity with a model prediction.
+                            let mut decision = ready(message.number);
                             if pending.is_empty() {
                                 // Apply ready rules in this poll, even in a burst.
                                 tokio::select! {
                                     biased;
-                                    value=&mut decision=>if self.apply(value).await {side=None;},
-                                    _=std::future::ready(())=>pending.push_back(decision),
+                                    ()=&mut decision=>if self.apply(message).await {side=None;},
+                                    _=std::future::ready(())=>pending.push_back((message, decision)),
                                 }
                             } else {
-                                pending.push_back(decision);
+                                pending.push_back((message, decision));
                             }
                         }
                     }
                     Some(Err(e))=>return Err(e.into()), None=>receiving=false,
                 },
-                decision=async{pending.front_mut().unwrap().await},if !pending.is_empty()=>{
-                    pending.pop_front();
-                    if self.apply(decision).await {side=None;}
+                ()=async{(&mut pending.front_mut().unwrap().1).await},if !pending.is_empty()=>{
+                    let (message, _) = pending.pop_front().unwrap();
+                    if self.apply(message).await {side=None;}
                 }
                 out=async{side.as_mut().unwrap().await},if side.is_some()=>{
                     side=None;
-                    let (id,answer,thread)=out;
-                    self.thread=thread;
+                    let (id,answer)=out;
                     match answer{
-                        Ok(v)=>notice(&j,id,"side_done",&format!("Side complete · snapshot {}",v["source"])).await,
+                        Ok((source, thread))=>{
+                            self.thread=thread;
+                            notice(&j,id,"side_done",&format!("Side complete · snapshot {source}")).await;
+                        }
                         Err(e)=>notice(&j,id,"side_failed",&format!("Side incomplete · {e:#}")).await,
                     }
                 }

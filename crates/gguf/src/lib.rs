@@ -5,6 +5,10 @@
 //! Tensor data starts at the next multiple of `general.alignment` (default 32) after the infos;
 //! each tensor offset is relative to that start. `dims[0]` is the innermost (row) length.
 
+#[cfg(not(test))]
+#[macro_use(eprintln)]
+extern crate stdio;
+
 use memmap2::Mmap;
 use std::collections::BTreeMap;
 use std::fmt;

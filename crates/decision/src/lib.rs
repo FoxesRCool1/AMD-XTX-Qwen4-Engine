@@ -19,10 +19,13 @@ pub const PLE: &str = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b8
 pub type Result<T> = std::result::Result<T, String>;
 
 pub fn sha(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in Sha256::digest(bytes) {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 15) as usize] as char);
+    }
+    out
 }
 
 pub fn checked(path: &Path, size: u64, digest: &str) -> Result<Vec<u8>> {
@@ -213,4 +216,12 @@ fn caps() {
     assert_eq!(cap(10, Some(usize::MAX), 0, Some(2)), Some(2));
     assert_eq!(cap(5, None, 0, Some(3)), None);
     assert_eq!(cap(1, Some(2), 0, None), None);
+}
+
+#[test]
+fn sha_has_canonical_width_and_case() {
+    assert_eq!(
+        sha(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
 }

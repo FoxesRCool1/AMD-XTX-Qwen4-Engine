@@ -12,7 +12,7 @@
     "openai": [
       {
         "id": "qwen4-35b-amd-engine",
-        "name": "Qwen4 35B-A3B (AMD-Engine, local)",
+        "name": "Qwen4 35B-A3B (Crimson, local)",
         "baseUrl": "http://127.0.0.1:8080/v1",
         "envKey": "AMD_ENGINE_API_KEY",
         "capabilities": {

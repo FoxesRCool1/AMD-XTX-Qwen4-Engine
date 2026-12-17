@@ -130,7 +130,7 @@ class Routing(base.Case):
                 # The next request no longer shows it.
                 self.assertNotIn("tickets__find_tickets", names(server.requests[1]))
 
-    def test_t04_one_call_id_acts_once(self):
+    def test_t04_call_ids_are_request_local(self):
         steps = iter([
             [call("tickets__get_ticket", {"id": 381}, "same")],
             [call("tickets__get_ticket", {"id": 381}, "same")],
@@ -147,11 +147,24 @@ class Routing(base.Case):
         results = [json.loads(m["content"]) for m in server.requests[-1]["messages"]
                    if m["role"] == "tool"]
         self.assertNotIn("duplicate", results[0])
-        self.assertTrue(results[1]["duplicate"])
-        self.assertIn("already used", results[2]["error"])
+        self.assertNotIn("duplicate", results[1])
+        self.assertNotIn("error", results[2])
+        self.assertNotEqual(results[0]["text"], results[2]["text"])
         # Two intended calls with equal arguments both run.
         self.assertEqual(results[3]["text"], results[4]["text"])
-        self.assertEqual(len(self.events("tool_start")), 3)
+        starts = self.events("tool_start")
+        self.assertEqual(len(starts), 5)
+        self.assertEqual(len({s["call_id"] for s in starts}), 5)
+
+    def test_t04_duplicate_id_within_one_request_runs_nothing(self):
+        for other in (381, 5):
+            calls = [call("tickets__get_ticket", {"id": n}, "same") for n in (381, other)]
+            server = self.endpoint(lambda _: {"tool_calls": calls})
+            p = self.run_agent("run", *self.routed(), "Read issue 381 from the tracker",
+                               port=server.port, ok=False)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("duplicate tool id", p.stderr)
+            self.assertEqual(self.events("tool_start"), [])
 
     def test_t04_a_cut_stream_runs_nothing(self):
         part = {"choices": [{"index": 0, "delta": {"tool_calls": [{

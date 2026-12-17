@@ -20,10 +20,10 @@ out=bench/results/prefill-$(date +%Y%m%d-%H%M%S)
 mkdir "$out"
 echo "Writing results to $out"
 
-cargo build --offline --release -p server -p benchrun --bin amd-engine-server --bin bench-endpoint
+cargo build --offline --release -p server -p benchrun --bin crimson-server --bin bench-endpoint
 cargo test --offline --release -p engine --test prefill --no-run
 target=${CARGO_TARGET_DIR:-target}
-server=$target/release/amd-engine-server
+server=$target/release/crimson-server
 runner=$target/release/bench-endpoint
 sha256sum "$server" "$runner" > "$out/binaries.sha256"
 

@@ -55,7 +55,7 @@ plan. Pass the cap separately on replay. The planner ignores previously
 computed free bytes and cap fields.
 
 ```sh
-PF_MAX_TOK=1024 target/release/amd-engine-server --ctx 65536 --kv q8 --spec 0 \
+PF_MAX_TOK=1024 target/release/crimson-server --ctx 65536 --kv q8 --spec 0 \
   --auto-host-experts --vram-cap-mib 16384 --print-plan --heap-snapshot heap.json
 ```
 
@@ -163,7 +163,8 @@ counters. Endpoint JSONL includes per-request timings, workload hashes and
 summaries. Repeat A→B and B→A with fresh servers. Verify the prompt lengths,
 draft counters, hashes and first differing token before comparing rates.
 Keep greedy logs private. Both arms need the diagnostic token logger, which
-only runs when `AMD_ENGINE_TEST_TOKEN_LOG` and `--round-log` are both supplied.
+only runs with both `--round-log` and `--test-token-log`. Builds from before
+2026-12-16 take the variable `AMD_ENGINE_TEST_TOKEN_LOG` instead.
 For an unmodified baseline without token logging, pass `--text-only` to
 both greedy runs. This records the endpoint client's text hashes for two
 complete, uncached outputs. Report this comparison separately from exact

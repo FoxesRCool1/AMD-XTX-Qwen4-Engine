@@ -72,6 +72,10 @@ def trial(task, arm, seed, port):
         state = saved(history, events[-1][2])
         files = {p: (history.parent / "objects" / h).read_bytes() for p, h in state["tree"].items()}
         of = lambda kind: [d for k, d, _, _ in events if k == kind]
+        # Never grade a safe fallback as a run of the proposed policy.
+        if arm in {"D", "E", "E-K3"} and any(d["mode"] == "shadow" for d in of("tool_route")):
+            row["runner_error"] = "requested ranking was shadow-only, active selection used BM25"
+            return row
         ran = [(d["name"], c) for k, d, _, c in events if k == "tool_start"]
         done = {d["id"]: d["output"] for d in of("tool_end")}
         refused = {d["id"] for d in of("tool_gate")} | {i for i, o in done.items() if "error" in o}

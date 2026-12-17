@@ -45,9 +45,9 @@ echo "Writing results to $out (desktop VRAM $vram_mib MiB, level $level_before b
 echo "extra server flags: ${B7_SERVER_ARGS:-none}" | tee "$out/server-args.txt"
 start=$(date +%s)
 
-cargo build --offline --release -p server -p benchrun --bin amd-engine-server --bin bench-endpoint
+cargo build --offline --release -p server -p benchrun --bin crimson-server --bin bench-endpoint
 target=${CARGO_TARGET_DIR:-target}
-server=$target/release/amd-engine-server
+server=$target/release/crimson-server
 runner=$target/release/bench-endpoint
 sha256sum "$server" "$runner" > "$out/binaries.sha256"
 echo "Warming the PLE shard in the host file cache"

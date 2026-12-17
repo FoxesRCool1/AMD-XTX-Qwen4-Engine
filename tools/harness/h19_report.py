@@ -10,8 +10,7 @@ from pathlib import Path
 from statistics import median
 
 import h19
-from census_history import database
-from session_state import saved
+from session_state import database, read_object, saved, verified_pack_bytes
 
 PARTS = {
     "store",
@@ -67,9 +66,12 @@ def measure(history, records, live):
     objects = history.parent / "objects"
     setup = saved(history, events[0][3])
     initial = {*setup["tree"].values(), events[0][3]}
-    root = json.loads((objects / events[0][3]).read_bytes())
+    with database(history) as db:
+        root = read_object(history, db, events[0][3])
     initial.update(root.get("parts", {}).values())
     actual = sum(p.stat().st_size for p in objects.iterdir() if p.name not in initial)
+    with database(history) as db:
+        actual += verified_pack_bytes(db, initial)
     if actual != sum(r["object_bytes"] for r in records):
         raise ValueError("object growth mismatch")
     prompts, usage, checks = [], [], []

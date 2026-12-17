@@ -6,6 +6,10 @@
 //! * [`tower`]: the vision tower beside the model — image embeddings for the engine thread.
 //! * [`text`]: token bytes → reasoning / content deltas, stop strings.
 
+#[cfg(not(test))]
+#[macro_use(eprintln)]
+extern crate stdio;
+
 pub mod api;
 mod args;
 pub mod budget;

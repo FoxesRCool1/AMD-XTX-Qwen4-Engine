@@ -13,7 +13,7 @@ project.mkdir()
 image = Path("refs/vision/img/small100.png").resolve()
 env = dict(os.environ, AMD_AGENT_HOME=str(dest / "state"))
 args = [
-    "target/release/amd-engine",
+    "target/release/crimson",
     "agent",
     "chat",
     "--json",

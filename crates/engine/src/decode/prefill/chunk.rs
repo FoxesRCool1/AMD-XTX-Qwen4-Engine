@@ -36,13 +36,22 @@ impl Decoder<'_> {
 
     /// Use the exact preflight choice for a budgeted load.
     pub fn select_planned_chunk(&self, planned: Option<u32>) -> impl Drop + use<> {
+        self.select_with_headroom(planned, 0)
+    }
+
+    /// Reserve room for optional dynamic state before promoting the chunk.
+    /// Placement and explicit overrides have already fixed their chunk.
+    #[must_use]
+    pub fn select_with_headroom(&self, planned: Option<u32>, private: u64) -> impl Drop + use<> {
         assert!(self.pf.is_none());
         let n = planned
             .or_else(format::configured_chunk)
             .unwrap_or_else(|| {
                 server_chunk(&self.gpu.name, prefill_format(), || {
                     let bytes = Self::prefill_plan(self.ctx, LARGE).bytes();
-                    let fits = fits_large(self.gpu, bytes).unwrap_or(false);
+                    let fits = bytes
+                        .checked_add(private)
+                        .is_some_and(|need| fits_large(self.gpu, need).unwrap_or(false));
                     if !fits {
                         eprintln!(
                             "engine: insufficient prefill budget for 2048 tokens, using 1024"
@@ -70,9 +79,13 @@ fn fits_large(gpu: &Gpu, scratch: u64) -> Result<bool> {
 // can share the same heap as scratch. Always leave the allocator's device reserve.
 fn has_room(scratch: u64, device_free: u64, bar_free: Option<u64>) -> bool {
     let bar = Decoder::prefill_bar_bytes(LARGE);
-    let device = scratch + gpu::DEVICE_KEEP;
+    let Some(device) = scratch.checked_add(gpu::DEVICE_KEEP) else {
+        return false;
+    };
     match bar_free {
-        None => device_free >= device + bar,
+        None => device
+            .checked_add(bar)
+            .is_some_and(|need| device_free >= need),
         Some(free) => device_free >= device && free >= bar,
     }
 }
@@ -103,6 +116,10 @@ mod tests {
         let need = scratch + gpu::DEVICE_KEEP;
         let bar = Some(32 << 20);
         assert!(has_room(scratch, need, bar));
+        let private = 230 << 20;
+        assert!(!has_room(scratch + private, need, bar));
+        assert!(has_room(scratch + private, need + private, bar));
+        assert!(!has_room(u64::MAX, u64::MAX, None));
         assert!(!has_room(scratch, need - 1, bar));
         assert!(!has_room(scratch, need, Some(16 << 20)));
         assert!(!has_room(scratch, need, None));

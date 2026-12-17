@@ -75,79 +75,7 @@ impl<'g> Decoder<'g> {
         let total = step_scratch(ab);
         let mut scratch = arena(total)?;
         let mut a = |n: u64| scratch.alloc(n).map(|s| s.addr);
-        let hcf = HcFusedScratch {
-            part: a(HcFusedScratch::BYTES[0])?,
-            counter: a(HcFusedScratch::BYTES[1])?,
-            fin: a(HcFusedScratch::BYTES[2])?,
-        };
-        let gb = GdnScratch::BYTES;
-        let gdn = GdnScratch {
-            qkvz: a(gb[0])?,
-            ba: a(gb[1])?,
-            qkv: a(gb[2])?,
-            o: a(gb[3])?,
-            y: a(gb[4])?,
-        };
-        let attn = AttnScratch {
-            qf: a(ab[0])?,
-            kf: a(ab[1])?,
-            vf: a(ab[2])?,
-            ikf: a(ab[3])?,
-            iqf: a(ab[4])?,
-            q: a(ab[5])?,
-            iq: a(ab[6])?,
-            score: a(ab[7])?,
-            sel: a(ab[8])?,
-            part: a(ab[9])?,
-            o: a(ab[10])?,
-        };
-        let mb = MoeScratch::BYTES;
-        let moe = MoeScratch {
-            logits: a(mb[0])?,
-            ids: a(mb[1])?,
-            wts: a(mb[2])?,
-            g: a(mb[3])?,
-            u: a(mb[4])?,
-            h: a(mb[5])?,
-            ys: a(mb[6])?,
-            sg: a(mb[7])?,
-            su: a(mb[8])?,
-            sh: a(mb[9])?,
-            sy: a(mb[10])?,
-            sgate: a(mb[11])?,
-        };
-        let s = Scratch {
-            hcf,
-            gdn,
-            attn,
-            moe,
-            res: [a(8192 * 4)?, a(8192 * 4)?],
-            mixed: a(2048 * 4)?,
-            inj: [a(16)?, a(16)?],
-            out: a(2048 * 4)?,
-            ple: PleScratch {
-                key: a(PleScratch::BYTES[0])?,
-                value: a(PleScratch::BYTES[1])?,
-            },
-            logits: a(N_VOCAB as u64 * 4)?,
-            cand: a(cand_bytes(N_VOCAB))?,
-            m_res: [0, 0],
-            m_cat: 0,
-            hc: HcScratch {
-                xn: 0,
-                li: 0,
-                lo: 0,
-                g: 0,
-            },
-        };
-        let ple_win = a(WIN_BYTES)?;
-        let (m_res, m_cat) = ([a(8192 * 4)?, a(8192 * 4)?], a(4 * 4096 * 4)?);
-        let hc = HcScratch {
-            xn: a(HcScratch::BYTES[0])?,
-            li: a(HcScratch::BYTES[1])?,
-            lo: a(HcScratch::BYTES[2])?,
-            g: a(HcScratch::BYTES[3])?,
-        };
+        let (s, ple_win) = Scratch::layout(ab, true, &mut a)?;
 
         let n_gdn = (0..N_LAYER).filter(|&i| !is_attn(i)).count() as u64;
         let mut states = arena(n_gdn * GdnState::BYTES.next_multiple_of(256))?;
@@ -202,10 +130,6 @@ impl<'g> Decoder<'g> {
             });
         }
         let ple = PleW::from_weights(w);
-        let mut s = s;
-        s.m_res = m_res;
-        s.m_cat = m_cat;
-        s.hc = hc;
         let mcache = cache(&mut caches)?;
         let weights = w.get("blk.40.nextn.eh_proj.weight").map(|eh| {
             assert_eq!(eh.dims, vec![4096, 2048]);

@@ -1,5 +1,30 @@
 use super::*;
 
+pub(crate) fn stopped() -> bool {
+    ACTIVE.try_with(|j| j.stopped()).unwrap_or(false)
+}
+
+// A queued step or applied live correction must not silently reuse
+// external tool grants from the original task.
+pub(crate) fn automatic_step() -> bool {
+    ACTIVE
+        .try_with(|j| {
+            j.active.get() != 0
+                || j.plan
+                    .borrow()
+                    .steps
+                    .iter()
+                    .any(|s| s.phase == Phase::Applied)
+        })
+        .unwrap_or(false)
+}
+
+pub fn stale() -> bool {
+    ACTIVE
+        .try_with(|j| j.stopped() || j.pending().is_some() || j.switch.pending())
+        .unwrap_or(false)
+}
+
 impl Journal {
     pub(super) fn preview(&self, extra: Option<(u64, &str)>) -> Result<session::State> {
         let mut state = self.pins.borrow().pin_copy();
@@ -60,12 +85,12 @@ pub async fn correct(db: &mut Store, s: &mut session::State) -> Result<bool> {
             Some(json!({"job":j.job,"step":id}))
         };
         if let Some(data) = data {
-            next.anchor_pins();
             let instruction = if pin {
                 "Continue with the current user pins."
             } else {
                 &text
             };
+            next.anchor_for(instruction);
             next.messages
                 .push(json!({"role":"user","content":instruction}));
             db.save(&next, if pin { "live_pin" } else { "steer" }, data, false)?;

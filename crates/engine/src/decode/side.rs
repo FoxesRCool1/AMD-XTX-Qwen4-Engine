@@ -87,6 +87,19 @@ fn capacity(need: u32) -> Option<u32> {
 }
 
 impl<'g> Decoder<'g> {
+    fn side_page_bytes(&self) -> u64 {
+        (2 * AttnCache::cell_bytes(self.kv_q8) + 64)
+            * u64::from(PAGE)
+            * self.caches.len() as u64
+            * 2
+    }
+
+    /// Maximum private growth, including the unaligned fork's partial
+    /// pooled key. Both images of each page share one allocation.
+    pub fn side_headroom(&self) -> u64 {
+        2 * self.checkpoint_bytes() + self.side_page_bytes() * u64::from((MAX + 3).div_ceil(PAGE))
+    }
+
     pub(crate) fn side_lease(&self, at: u32) -> Result<SideLease<'g>> {
         let size = self.checkpoint_bytes() * 2;
         self.gpu.check_budget(Heap::Device, size, RESERVE)?;
@@ -129,8 +142,7 @@ impl SideLease<'_> {
             return Ok(false);
         };
         let count = (n + self.at - self.base()).div_ceil(PAGE) as usize;
-        let size =
-            (2 * AttnCache::cell_bytes(d.kv_q8) + 64) * u64::from(PAGE) * d.caches.len() as u64 * 2;
+        let size = d.side_page_bytes();
         while self.pages.len() < count {
             self.gpu
                 .check_budget(Heap::Device, size, RESERVE.max(keep_free))?;

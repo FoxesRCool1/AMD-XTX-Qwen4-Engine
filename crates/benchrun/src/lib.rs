@@ -16,9 +16,11 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// The repository this crate was built from.
+/// Default output root. A portable bundle writes relative to its working directory.
 pub fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    gguf::locate::build_checkout()
+        .unwrap_or(Path::new("."))
+        .to_path_buf()
 }
 
 /// Use the server's discovery rules for the hashes. Remote runs can have no local model.
@@ -135,7 +137,10 @@ fn system() -> Value {
 }
 
 fn git() -> Value {
-    let r = repo();
+    let Some(r) = gguf::locate::build_checkout() else {
+        // Do not attribute a portable binary to an unrelated local repository.
+        return json!({"commit": null, "dirty": null});
+    };
     let r = r.to_string_lossy();
     let commit = cmd("git", &["-C", &r, "rev-parse", "HEAD"]);
     let dirty = cmd(

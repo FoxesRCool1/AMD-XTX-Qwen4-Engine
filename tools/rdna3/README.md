@@ -11,7 +11,7 @@ Choose the Vulkan device explicitly with `--list-devices`. Use a separate target
 
 ```sh
 cargo build --locked --release --target-dir target/profile -p server --features transfer-profile
-bin=target/profile/release/amd-engine-server
+bin=target/profile/release/crimson-server
 "$bin" --list-devices
 export AMD_ENGINE_GPU_REPORT=1 PF_TRACE=1 PF_MAX_TOK=512
 # Set AMD_ENGINE_NO_WMMA=1 before startup for Windows or unverified cooperative paths.
@@ -21,7 +21,7 @@ export AMD_ENGINE_GPU_REPORT=1 PF_TRACE=1 PF_MAX_TOK=512
 
 ```sh
 python3 tools/rdna3/probe.py --port 18763 --length 8192 --warm > one.out
-python3 tools/rdna3/manifest.py one.server --profile one --binary target/profile/release/amd-engine-server \
+python3 tools/rdna3/manifest.py one.server --profile one --binary target/profile/release/crimson-server \
   --shards "$AMD_ENGINE_MODEL" "$PLE" --link "$LINK" --device "/sys/class/drm/$CARD/device" > one.json
 python3 tools/rdna3/export.py one.out > one.csv
 ```
@@ -30,7 +30,7 @@ The client expects a fresh server. Wait for the loaded message before starting i
 
 On Windows use a Developer Command Prompt with the SDK installed. Use `set AMD_ENGINE_NO_WMMA=1`, `set AMD_ENGINE_GPU_REPORT=1`, `set PF_TRACE=1`, `set PF_MAX_TOK=512` and the same Cargo command. Start with e.g.
 ```bat
-target\profile\release\amd-engine-server.exe --device 0 --host 127.0.0.1 --port 18763 --hash-weights --preload --ctx 131072 --kv q8 --seqs 1 --spec 2 --host-cache-budget 12 2> one.server
+target\profile\release\crimson-server.exe --device 0 --host 127.0.0.1 --port 18763 --hash-weights --preload --ctx 131072 --kv q8 --seqs 1 --spec 2 --host-cache-budget 12 2> one.server
 ```
 Replace device 0 with the correct index. Use the same Python commands, changing the binary suffix, using `"%AMD_ENGINE_MODEL%" "%PLE%"` as the two paths and omitting sysfs. Run `cargo test --locked -p gguf --lib positioned` and `cargo test --locked -p model --release --test ple_cache -- --include-ignored --nocapture`. Test two full start, POST /unload and reload cycles on localhost, confirming the same shard hashes and output. Windows PLE pass zero uses whatever pages the OS provides. Record actual hard faults with the OS profiler, without flushing caches.
 

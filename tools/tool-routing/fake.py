@@ -24,8 +24,10 @@ class Endpoint:
                 self.wfile.write(body)
 
             def do_GET(self):
-                config = {"seq_ctx": window, "seqs": 1, "mmproj": False, **(engine or {})}
-                self.send({"data": [{"id": "test", "meta": {"engine": config}}]})
+                # R0 addresses this worker with the engine alias, irrespective of its display ID.
+                config = {"seq_ctx": window, "seqs": 1, "mmproj": False,
+                          "chat_model": "amd-engine", **(engine or {})}
+                self.send({"data": [{"id": "test", "meta": {"chat_protocol": "amd-engine-chat-v1", "engine": config}}]})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

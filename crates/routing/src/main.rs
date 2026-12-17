@@ -11,7 +11,7 @@ const USAGE: &str = "\
 tool-routing rank CATALOG [--assets DIR] [--bundle DIR] [--features]
     stdin, one JSON object per line: {\"query\", \"mode\", \"k\", \"budget\", \"sources\"}
 tool-routing bench CATALOG --sizes 10,100,1000 [--assets DIR] [--mode hybrid]
-tool-routing show CATALOG    tools, aliases, hashes, schema sizes";
+tool-routing show CATALOG [--features]    tools, aliases, hashes, schema sizes, optional functions";
 
 fn rss(field: &str) -> Option<f64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -169,7 +169,7 @@ fn bench(a: &Args) -> Result<()> {
         };
         let mut ranker = Ranker::default();
         ranker.wait = Some(Duration::from_secs(10));
-        if let Some(dir) = a.assets.as_ref().filter(|_| a.mode != Mode::Bm25) {
+        if let Some(dir) = a.assets.as_ref().filter(|_| a.mode.encoder()) {
             ranker.encoder(Some(dir.into()))?;
         }
         if let Some(dir) = &a.bundle {
@@ -217,11 +217,12 @@ fn bench(a: &Args) -> Result<()> {
 fn show(a: &Args) -> Result<()> {
     for s in &Catalog::read(Path::new(&a.catalog))?.servers {
         for t in &s.tools {
-            println!(
-                "{}",
-                json!({"id":t.id(),"alias":t.alias(),"hash":t.hash,"tokens":t.estimate(),
-                    "effects":t.effects,"unchecked":t.unchecked})
-            );
+            let mut row = json!({"id":t.id(),"alias":t.alias(),"hash":t.hash,"tokens":t.estimate(),
+                    "effects":t.effects,"unchecked":t.unchecked});
+            if a.features {
+                row["function"] = t.function();
+            }
+            println!("{row}");
         }
     }
     Ok(())

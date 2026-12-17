@@ -1,6 +1,7 @@
 //! A compaction operates on whole assistant/tool groups. Original messages
 //! remain content-addressed. Every user message survives verbatim.
 use super::*;
+use crate::inference::TokenCounter;
 use session::State;
 
 mod cache;
@@ -13,7 +14,7 @@ pub fn reduces(count: usize, usable: usize) -> bool {
 }
 
 fn stage(count: usize, usable: usize) -> &'static str {
-    match 100 * count / usable {
+    match 100 * count as u128 / usable as u128 {
         0..70 => "ok",
         70..82 => "warn",
         82..92 => "prepare",
@@ -21,11 +22,22 @@ fn stage(count: usize, usable: usize) -> &'static str {
     }
 }
 
-pub fn system(s: &State) -> String {
-    system_for(s, s.edit_handles)
+pub fn local_system(handles: bool, skill: Option<&str>, config: &Value) -> String {
+    let mut system = system_for(handles);
+    if let Some(skill) = skill {
+        system.push_str(skill);
+    }
+    if config["text_only"] == true {
+        system.push_str("\nNo tools are available. Answer only from the supplied text. State any missing evidence.");
+    }
+    system
 }
 
-pub fn system_for(_s: &State, handles: bool) -> String {
+pub fn system(s: &State) -> String {
+    system_for(s.edit_handles)
+}
+
+pub fn system_for(handles: bool) -> String {
     // This choice must stay constant for the entire session, even before
     // the first pin and after the last revocation. Never interpolate user
     // data or revision numbers into the system prefix.
@@ -90,24 +102,30 @@ pub async fn fit(
     reference: bool,
 ) -> Result<Vec<u32>> {
     let start = Instant::now();
-    let ctx = config["seq_ctx"].as_u64().context("missing seq_ctx")? as usize;
-    let reserve = req["max_tokens"].as_u64().context("max_tokens")? as usize
-        + if reference { 0 } else { 1536 };
-    let usable = ctx.saturating_sub(reserve);
-    ensure!(usable > 0, "lower --per-call for this context");
+    let plan = b.plan(
+        config,
+        req["max_tokens"].as_u64().context("max_tokens")?,
+        reference,
+    )?;
+    req["max_tokens"] = json!(plan.output);
+    let (ctx, reserve, usable) = (plan.window, plan.reserve, plan.usable);
     media::expand(&db.obj, s, req["messages"].as_array_mut().unwrap(), config)?;
     let revision = s.book.revision;
     let clean = (revision > 0).then(|| req.clone());
     s.book.render(req["messages"].as_array_mut().unwrap())?;
-    let old = b.tokens_cached(req, db.prefix.enabled(config)).await?;
+    let old = b.token_ids(req, db.prefix.enabled(config)).await?;
     let count = old.len();
     let estimated = config["estimated"] == true || old.contains(&u32::MAX);
+    let cache = cache::compatible(s, config);
     let mut report = json!({"input":count,"reserve":reserve,"window":ctx,"stage":stage(count, usable),
-        "last":s.context["last"],"origins":s.context["origins"],"cache":s.context["cache"],
+        "last":s.context["last"],"origins":s.context["origins"],"cache":cache,
         "free":usable.saturating_sub(count),"estimated":config["estimated"]==true,"prefix_estimated":estimated});
     report["categories"] = breakdown(req["messages"].as_array().unwrap(), &req["tools"], s);
+    if plan.internal > 0 || config["limits"]["uncertainty_tokens"].is_u64() {
+        report["plan"] = json!(plan);
+    }
     if reference || (!force && stage(count, usable) != "reduce") {
-        ensure!(count <= usable, "reference context overflow");
+        plan.check(count)?;
         if !reference
             && !force
             && let Some((ids, origin)) = recall::surface(&db.obj, s, b, req, usable).await?
@@ -131,6 +149,7 @@ pub async fn fit(
     let mut best = None;
     let mut probes = 0;
     let mut last_error = None;
+    let mut smallest = count;
     for pass in reduce::PASSES {
         if pass == reduce::Pass::KeepLatest {
             if best.is_some() {
@@ -161,11 +180,12 @@ pub async fn fit(
             }
         };
         let size = ids.len();
+        smallest = smallest.min(size);
         if size >= count || size > usable {
             continue;
         }
         best = Some((candidate, ids));
-        if force || pass == reduce::Pass::KeepLatest || size <= usable * 6 / 10 {
+        if force || pass == reduce::Pass::KeepLatest || size as u128 * 10 <= usable as u128 * 6 {
             break;
         }
     }
@@ -173,10 +193,9 @@ pub async fn fit(
         if let Some(e) = last_error {
             return Err(e.context("cannot validate compaction"));
         }
-        ensure!(
-            count <= usable,
-            "protected context too large, split task or reduce output budget"
-        );
+        if count > usable {
+            plan.check(smallest)?;
+        }
         s.context = report;
         return Ok(old);
     };
@@ -193,12 +212,15 @@ pub async fn fit(
         revision == s.book.revision && db.head == source && db.branch_head(&db.branch)? == source,
         "stale compaction"
     );
+    // APPEND lives in the separate plan and survives this transaction.
+    // A queued pin or correction instead requires a fresh render.
+    ensure!(!live::stale(), "compaction superseded by live input");
     let archive = db.obj.put(serde_json::to_vec(&s.messages)?)?;
     let mut next = s.clone();
     // Validate all objects and earlier excerpt links before saving either
     // revision. Every newly created link points into the complete archive.
     db.verify_objects(&mut next)?;
-    next.messages = candidate.messages;
+    next.messages = candidate.messages.into();
     next.book = compacted;
     db.obj.get(&archive)?;
     db.save_compaction(s, &mut next, force, |source, next| {
@@ -236,15 +258,21 @@ pub async fn fit(
 }
 impl Job<'_> {
     pub async fn compact(&mut self) -> Result<Value> {
-        let mut system = system_for(self.s, self.opt.policy.handles());
-        if let Some(skill) = &self.opt.policy.skill {
-            system.push_str(skill);
-        }
-        let mut messages = vec![json!({"role":"system","content":system})];
-        messages.extend(self.s.messages.clone());
-        let mut req = json!({"messages":messages,"tools":self.opt.policy.shown(self.s),"max_tokens":self.opt.per_call});
-        self.opt.configure(&mut req);
         let config = self.opt.settings.limit(self.backend.config().await?)?;
+        let system = local_system(
+            self.opt.policy.handles(),
+            self.opt.policy.skill.as_deref(),
+            &config,
+        );
+        let mut messages = vec![json!({"role":"system","content":system})];
+        messages.extend(self.s.messages.to_vec());
+        let tools = if config["text_only"] == true {
+            Vec::new()
+        } else {
+            self.opt.policy.shown(self.s)
+        };
+        let mut req = json!({"model":backend::chat_model(&config),"messages":messages,"tools":tools,"max_tokens":self.opt.per_call});
+        self.opt.configure(&mut req);
         fit(
             self.db,
             self.s,

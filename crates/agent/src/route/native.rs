@@ -125,8 +125,8 @@ fn added(policy: &Policy, sources: &str) -> Vec<(Row, String, Value)> {
             (("engine_configure", &["configure"], "", "effort context window Einstellungen ändern Kontext", ["Setze 64k und Effort low", "Set the context to 64k"]),
                 "Propose session settings together. All are checked as one change, and the user confirms it.".into(),
                 json!({"type":"object","additionalProperties":false,"properties":{
-                    "effort":{"enum":modes},"context_ki":{"enum":[16,32,64,128,256]},
-                    "output_tokens":{"type":"integer","minimum":1,"maximum":262144},
+                    "effort":{"enum":modes},"context_ki":{"enum":crate::budget::WINDOWS_KI},
+                    "output_tokens":{"type":"integer","minimum":1,"maximum":crate::budget::MAX_OUTPUT},
                     "thinking_tokens":{"type":"integer","minimum":0,"maximum":262143},
                     "temperature":{"type":"number","minimum":0,"maximum":2}}})),
             (("engine_restore", &["configure"], "", "undo previous settings zurücksetzen", ["Stell die alten Einstellungen wieder her", "Restore the previous settings"]),

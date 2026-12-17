@@ -41,11 +41,13 @@ impl Client {
             }
             Ok(Err(_)) => {
                 self.disconnected = true;
-                bail!("MCP protocol or transport error, outcome unknown, reconnect explicitly")
+                Err(inference::Failure::UncertainEffect.diagnostic(
+                    "MCP protocol or transport error, outcome unknown, reconnect explicitly",
+                ))
             }
             Err(_) => {
                 self.cancel().await;
-                bail!("MCP timeout, outcome unknown")
+                Err(inference::Failure::UncertainEffect.diagnostic("MCP timeout, outcome unknown"))
             }
         }
     }
@@ -61,7 +63,7 @@ impl Client {
             limit: Duration::from_millis(spec.timeout_ms),
             tools: BTreeMap::new(),
         };
-        let hello=c.request("initialize",json!({"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"amd-engine","version":env!("CARGO_PKG_VERSION")}})).await?;
+        let hello=c.request("initialize",json!({"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"crimson","version":env!("CARGO_PKG_VERSION")}})).await?;
         ensure!(
             hello["protocolVersion"] == VERSION && hello["capabilities"]["tools"].is_object(),
             "unsupported MCP version or server"
@@ -281,9 +283,10 @@ impl Registry {
                 .deny(obj);
         }
         let args: Value =
-            serde_json::from_str(data).map_err(|_| anyhow::anyhow!("expected JSON arguments"))?;
+            wire::parse(data.as_bytes()).map_err(|_| anyhow::anyhow!("expected JSON arguments"))?;
         safe_text(&args.to_string())?;
         ensure!(args.is_object(), "expected object");
+        tools::schema::mcp_input(&schema["inputSchema"], &args)?;
         if op == "call" {
             let path = obj.0.parent().context("missing session")?.join("cancel");
             let _ = fs::remove_file(&path);
@@ -295,7 +298,7 @@ impl Registry {
             let v = tokio::select! {
                 v=c.call(key,&args)=>v?,
                 _=stop=>{c.cancel().await;bail!("MCP cancelled, outcome unknown")}
-                _=tokio::signal::ctrl_c()=>{c.cancel().await;bail!("MCP cancelled, outcome unknown")}
+                _=signals::stop()=>{c.cancel().await;bail!("MCP cancelled, outcome unknown")}
             };
             let v = excerpt(obj, v)?;
             if let Some(id) = v["object"].as_str() {

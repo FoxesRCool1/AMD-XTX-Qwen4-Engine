@@ -1,4 +1,4 @@
-"""One real, already supervised, loopback AMD-Engine endpoint. Never launches a worker."""
+"""One real, already supervised, loopback Crimson endpoint. Never launches a worker."""
 import argparse
 import hashlib
 import json

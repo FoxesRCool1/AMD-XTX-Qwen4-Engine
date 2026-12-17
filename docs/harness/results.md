@@ -237,7 +237,7 @@ mkdir -p "$r"
 # Use the engine test executable printed by the engine test command.
 PF_F16=1 bash "$x" native "$r/gpu" "$ENGINE_TEST" snapshot_roundtrip --ignored --nocapture
 bash "$x" native "$r/native-guard" python3 tools/harness/window.py native "$r/native" --explicit
-DECISION_CTX=262144 bash "$x" target/release/amd-engine-server "$r/http-guard" python3 tools/harness/window.py http "$r/http" --explicit
+DECISION_CTX=262144 bash "$x" target/release/crimson-server "$r/http-guard" python3 tools/harness/window.py http "$r/http" --explicit
 HARNESS_CLI="$H07" bash "$x" native "$r/h07-guard" python3 tools/harness/window.py native "$r/baseline" --explicit
 python3 tools/harness/checkpoint.py compare "$r"/{baseline,native,http}/window.jsonl
 python3 tools/harness/checkpoint.py restart "$r/restart"
@@ -259,7 +259,7 @@ cargo test --locked --offline --release -p agent -p cli --features cli/native,cl
 cargo clippy --locked --offline -p agent -p cli --all-targets --all-features --no-deps -- -D warnings
 cargo fmt --all --check
 TMPDIR=$PWD/target/tmp python3 -W error::ResourceWarning -m unittest discover -s tools/harness -v
-python3 tools/harness/retention.py target/release/amd-engine target/h06-replay --collect
+python3 tools/harness/retention.py target/release/crimson target/h06-replay --collect
 ```
 
 The [history cases](../../tools/harness/history_cases.py) include a killed
@@ -387,12 +387,12 @@ thinning, eviction and cache counters.
 
 ```sh
 DECISION_VISION="$HOME/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf" \
-  bash tools/decision/xtx.sh target/release/amd-engine-server target/h07/server8 \
-  python3 tools/harness/compaction.py target/h07/h06 target/release/amd-engine \
+  bash tools/decision/xtx.sh target/release/crimson-server target/h07/server8 \
+  python3 tools/harness/compaction.py target/h07/h06 target/release/crimson \
   target/h07/live8 --automatic --reverse
 DECISION_VISION="$HOME/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf" \
-  bash tools/decision/xtx.sh target/release/amd-engine-server target/h07/server9 \
-  python3 tools/harness/compaction.py target/h07/h06 target/release/amd-engine \
+  bash tools/decision/xtx.sh target/release/crimson-server target/h07/server9 \
+  python3 tools/harness/compaction.py target/h07/h06 target/release/crimson \
   target/h07/live9 --reverse
 ```
 
@@ -419,7 +419,7 @@ and rejection of a modified archive.
 Run the offline checks from the repository root with a fresh destination.
 
 ```sh
-python3 tools/harness/retention.py target/release/amd-engine target/retention-replay
+python3 tools/harness/retention.py target/release/crimson target/retention-replay
 ```
 
 For live recall, follow the GPU protocol and run the probe through
@@ -860,7 +860,7 @@ No new inference runs were needed.
 ```bash
 set -euo pipefail
 mkdir -p target/h13 target/tmp
-cp -n target/release/amd-engine target/h13/before-cli
+cp -n target/release/crimson target/h13/before-cli
 export TMPDIR="$PWD/target/tmp" HARNESS_CLI="$PWD/target/h13/before-cli"
 python3 -m unittest tools.harness.test_cli.TestAgent.test_fill_empty_file_once_with_current_version
 python3 -W error::ResourceWarning -m unittest tools.harness.test_census -v
@@ -1090,10 +1090,10 @@ cargo metadata --no-deps --format-version 1
 rg -n 'engine_worker|tool_calls|finish_reason|thinking_budget_tokens|reasoning_effort|apply_template' crates
 rg -n 'checkpoint|park_current|retained|kv_hot|seq_ctx|host_cache_budget' crates tools
 cargo build --locked --release -p server -p cli
-target/release/amd-engine info
-target/release/amd-engine tokenize abc
-target/release/amd-engine-server --print-config
-target/release/amd-engine agent doctor
+target/release/crimson info
+target/release/crimson tokenize abc
+target/release/crimson-server --print-config
+target/release/crimson agent doctor
 cargo test --release --locked -p server --test http
 python3 -m unittest discover -s tools/multiagent
 bash bench/results/r9700-20261212/candidate.sh
@@ -1110,9 +1110,9 @@ in the raw directory. The wrapper also uses target/decision-ref/bench-endpoint.
 r=target/harness-ref
 x=tools/decision/xtx.sh
 py=target/decision-env/bin/python
-bash "$x" "$r/amd-engine-server" "$r/xtx"
-bash "$x" "$r/amd-engine-server" "$r/reference" python3 tools/harness/reference.py
-bash "$x" "$r/amd-engine-server" "$r/dev-server" "$py" tools/harness/development.py "$r/h04" "$r/dev"
+bash "$x" "$r/crimson-server" "$r/xtx"
+bash "$x" "$r/crimson-server" "$r/reference" python3 tools/harness/reference.py
+bash "$x" "$r/crimson-server" "$r/dev-server" "$py" tools/harness/development.py "$r/h04" "$r/dev"
 ```
 
 ### H05 to H10
@@ -1123,7 +1123,7 @@ python3 tools/harness/test_cli.py -v
 bash "$x" "$r/candidate" "$r/xtx-new"
 python3 tools/compare-xtx.py "$r/xtx/cold.jsonl" "$r/xtx-new/cold.jsonl"
 cmp "$r/xtx/probe.json" "$r/xtx-new/probe.json"
-DECISION_CTX=262144 bash "$x" target/release/amd-engine-server "$r/long-server" python3 tools/harness/window.py http "$r/http-long"
+DECISION_CTX=262144 bash "$x" target/release/crimson-server "$r/long-server" python3 tools/harness/window.py http "$r/http-long"
 bash "$x" native "$r/long-local" python3 tools/harness/window.py native "$r/native-long"
 bash "$x" native "$r/vision3" python3 tools/harness/media.py "$r/vision3"
 for mode in run swarm swarm2; do
@@ -1156,7 +1156,7 @@ mkdir "$d"
 curl -fsSL https://raw.githubusercontent.com/openai/human-eval/master/data/HumanEval.jsonl.gz -o "$d/humaneval.gz"
 curl -fsSL https://raw.githubusercontent.com/google-research/google-research/master/mbpp/sanitized-mbpp.json -o "$d/mbpp.json"
 server=target/harness-ref/candidate
-set -- python3 tools/harness/quality.py "$d" "$d/jobs-run" target/release/amd-engine "$server"
+set -- python3 tools/harness/quality.py "$d" "$d/jobs-run" target/release/crimson "$server"
 "$@" --freeze
 bash tools/decision/xtx.sh "$server" "$d/server" "$@"
 python3 tools/harness/quality_report.py "$d" "$d/jobs-run" "$d/server"
@@ -1241,14 +1241,14 @@ shadow pair is a development-only path.
 
 ```sh
 cargo build --locked --release -p server -p cli
-bash "$x" target/release/amd-engine-server "$r/xtx-final"
-bash "$x" "$r/amd-engine-server" "$r/xtx-repeat"
+bash "$x" target/release/crimson-server "$r/xtx-final"
+bash "$x" "$r/crimson-server" "$r/xtx-repeat"
 python3 tools/compare-xtx.py "$r/xtx-repeat/cold.jsonl" "$r/xtx-final/cold.jsonl"
-bash "$x" target/release/amd-engine-server "$r/xtx-confirm"
+bash "$x" target/release/crimson-server "$r/xtx-confirm"
 python3 tools/compare-xtx.py "$r/xtx-repeat/cold.jsonl" "$r/xtx-confirm/cold.jsonl"
 cargo build --locked --release -p cli --features native
-target/release/amd-engine agent doctor
-bash "$x" target/release/amd-engine-server "$r/demo-server4" python3 tools/harness/demo.py http "$r/http-demo4"
+target/release/crimson agent doctor
+bash "$x" target/release/crimson-server "$r/demo-server4" python3 tools/harness/demo.py http "$r/http-demo4"
 bash "$x" native "$r/demo-local4" python3 tools/harness/demo.py native "$r/native-demo4"
 for mode in swarm swarm2; do
     bash "$x" native "$r/budget-$mode" python3 tools/harness/roles.py "$mode" "$r/budget-$mode"
@@ -1282,7 +1282,7 @@ archive passed its SHA-256 check, Harbor import and help invocation.
 ```sh
 python3 -W error::ResourceWarning tools/harness/test_cli.py -v
 python3 tools/harness/constrained.py
-target/release/amd-engine-server --ctx 16384 --kv q8 --seqs 1 --park-budget 1 --host-cache-budget 1 --host-expert-layers 22 --print-config
+target/release/crimson-server --ctx 16384 --kv q8 --seqs 1 --park-budget 1 --host-cache-budget 1 --host-expert-layers 22 --print-config
 ```
 
 A replay with the native and Blink capable binary, both features idle, ran

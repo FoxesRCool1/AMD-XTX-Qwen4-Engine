@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::fs;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"AMDKV001";
@@ -69,11 +69,33 @@ impl Source {
         if tokens != expected[HEADER as usize..] {
             return Err("prefix_miss");
         }
+        // The decoder allocates the entire staging buffer before calling
+        // verify. Reject corrupt data here using constant scratch space, then
+        // recheck the actual staged bytes in case the file changed meanwhile.
+        let offset = expected.len() as u64;
+        let hash = Sha256::new().chain_update(expected);
+        let mut check = hash.clone();
+        let mut remaining = bytes - offset - 32;
+        let mut chunk = [0; 65536];
+        while remaining != 0 {
+            let count = remaining.min(chunk.len() as u64) as usize;
+            file.read_exact(&mut chunk[..count])
+                .map_err(|_| "truncated")?;
+            check.update(&chunk[..count]);
+            remaining -= count as u64;
+        }
+        let mut digest = [0; 32];
+        file.read_exact(&mut digest).map_err(|_| "truncated")?;
+        if digest != <[u8; 32]>::from(check.finalize()) {
+            return Err("invalid_payload");
+        }
+        file.seek(io::SeekFrom::Start(offset))
+            .map_err(|_| "read_error")?;
         Ok(Self {
             file,
             n,
             bytes,
-            hash: Sha256::new().chain_update(expected),
+            hash,
         })
     }
 

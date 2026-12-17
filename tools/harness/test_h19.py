@@ -13,14 +13,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import h19
 import h19_report as report
-from session_state import saved
+from session_state import read_object, saved
 
 
 class RoundBudget(unittest.TestCase):
     def test_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case"
-            cli = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+            cli = os.getenv("HARNESS_CLI", "target/release/crimson")
             history = h19.cell(cli, root, 100, 4000, host=True, repeats=2)
             records = [
                 json.loads(s) for s in (root / "turns.jsonl").read_text().splitlines()
@@ -73,7 +73,7 @@ class RoundBudget(unittest.TestCase):
     def test_parts_and_collection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case"
-            cli = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+            cli = os.getenv("HARNESS_CLI", "target/release/crimson")
             history = h19.cell(cli, root, 100, 32000, host=True, repeats=2)
 
             def command(*args, ok=True):
@@ -91,9 +91,8 @@ class RoundBudget(unittest.TestCase):
                 rows = db.execute(
                     "select seq,state from events where kind='turn' order by seq"
                 ).fetchall()
-                self.assertEqual(db.execute("pragma user_version").fetchone()[0], 4)
-            objects = history.parent / "objects"
-            roots = [json.loads((objects / key).read_bytes()) for _, key in rows]
+                self.assertEqual(db.execute("pragma user_version").fetchone()[0], 7)
+                roots = [read_object(history, db, key) for _, key in rows]
             self.assertEqual(len({r["parts"]["tree"] for r in roots}), 1)
             self.assertEqual(len({r["parts"]["task"] for r in roots}), 1)
             state = saved(history, rows[-1][1])
@@ -103,20 +102,27 @@ class RoundBudget(unittest.TestCase):
             self.assertEqual(command("recall")["messages"], state["messages"])
             command("restore", str(rows[-1][0]))
             # A retired root can still own the head of the retained message chain.
-            damaged = objects / roots[0]["parts"]["messages"]
-            original = damaged.read_bytes()
-            damaged.write_bytes(b"[]")
+            damaged = roots[0]["parts"]["messages"]
+
+            def replace(data):
+                with closing(sqlite3.connect(history)) as db:
+                    old, = db.execute("select body from state_objects where key=?", (damaged,)).fetchone()
+                    db.execute("update state_objects set body=? where key=?", (data, damaged))
+                    db.commit()
+                    return old
+
+            original = replace(b"[]")
             command("recall", ok=False)
             command("gc", "--apply", ok=False)
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
                 saved(history, rows[-1][1])
-            damaged.write_bytes(original)
+            replace(original)
             self.assertEqual(command("recall")["messages"], state["messages"])
 
     def test_timing_reader(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case"
-            cli = os.getenv("HARNESS_CLI", "target/release/amd-engine")
+            cli = os.getenv("HARNESS_CLI", "target/release/crimson")
             history = h19.cell(cli, root, 100, 4000, host=True)
             records = [
                 json.loads(line)
@@ -124,6 +130,10 @@ class RoundBudget(unittest.TestCase):
             ]
             result = report.measure(history, records, False)
             self.assertEqual(result["rounds"], 10)
+            # Ignoring packed payloads would spuriously improve the write ratio.
+            changed = [*records[:-1], dict(records[-1], object_bytes=0)]
+            with self.assertRaisesRegex(ValueError, "object growth mismatch"):
+                report.measure(history, changed, False)
             # Override clock-dependent fields to exercise both exact boundaries.
             sample = dict(
                 result,

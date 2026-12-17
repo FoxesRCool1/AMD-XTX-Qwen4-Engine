@@ -211,7 +211,7 @@ pub(super) fn serve<'w>(
             );
             if let (Some(run), Some(g)) = (side.as_mut(), generated) {
                 run.h20 = Some(serde_json::json!({"fork":fork,"slices":turns,"chunk":chunk,
-                    "rounds":rounds,"private_bytes":bytes,"copied_bytes":copied,
+                    "rounds":rounds,"pages":pages,"private_bytes":bytes,"copied_bytes":copied,
                     "main_start":main_start,"main_end":end.0,"main_prefill":at_prefill,
                     "device_high":device_high,"device_after":after}));
                 run.report(shop, g, false);

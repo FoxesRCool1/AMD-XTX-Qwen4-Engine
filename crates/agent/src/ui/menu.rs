@@ -17,6 +17,7 @@ pub(super) const ACTIONS: &[(&str, &str)] = &[
     ("Clear conversation", "/clear"),
     ("Side question", "/btw "),
     ("Model local", "/model"),
+    ("Switch model · preview port", "/model-switch "),
     ("Effort thinking", "/effort "),
     ("Profile mode", "/profile"),
     ("Compact history", "/compact"),
@@ -117,9 +118,10 @@ impl Ui {
             K::Enter if !self.number.is_empty() => {
                 let field = self.panel.trim_start_matches("Set ");
                 let line = format!("/engine plan {field}={}", self.number);
-                self.number.clear();
-                self.panel.clear();
-                self.submit(line, false);
+                if self.submit(&line, false) {
+                    self.number.clear();
+                    self.close_panel();
+                }
                 return;
             }
             _ => {}

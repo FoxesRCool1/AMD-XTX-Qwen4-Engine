@@ -36,6 +36,31 @@ fn only_a_fatal_load_stops_the_worker() {
     }
 }
 
+/// Whoever sees the confirmation may send the next control request at once. The server admits one at
+/// a time, so a permit that is still held then refuses `/resume` right after `/sleep`.
+#[test]
+fn a_confirmed_unload_has_returned_its_permit() {
+    let permits = Arc::new(tokio::sync::Semaphore::new(1));
+    for round in 0..1000 {
+        // Alternate between an unload that ends a loaded session and one between two sessions.
+        let loaded = round % 2 == 0;
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            run_loop(&rx, loaded, Default::default(), |next| {
+                *next = rx.recv().ok();
+                Ok(())
+            });
+        });
+        let (done, released) = tokio::sync::oneshot::channel();
+        let _slot = Arc::new(permits.clone().try_acquire_owned().unwrap());
+        tx.send(Command::Unload { done, _slot }).unwrap();
+        released.blocking_recv().unwrap();
+        assert_eq!(permits.available_permits(), 1, "loaded: {loaded}");
+        drop(tx);
+        worker.join().unwrap();
+    }
+}
+
 #[test]
 fn budget_refusal_unloads_and_next_job_retries() {
     use crate::worker::{GenRequest, Job, Sampling, Sink};

@@ -2,13 +2,16 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import random
 import subprocess
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
 from h20_probe import call, digest
+
+FILLER = "irrelevant filler " * 120
 
 
 class Oracle(BaseHTTPRequestHandler):
@@ -23,7 +26,7 @@ class Oracle(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.server.port:
             return self.send(json.load(call(self.server.port, self.path)))
-        self.send({"data": [{"meta": {"engine": {"seq_ctx": 262144}}}]})
+        self.send({"data": [{"meta": {"chat_protocol": "amd-engine-chat-v1", "engine": {"seq_ctx": 262144}}}]})
 
     def backend(self, path, body):
         if self.server.port:
@@ -46,9 +49,21 @@ class Oracle(BaseHTTPRequestHandler):
         ids = self.backend("/tokenize", {"content": prompt, "parse_special": True})["tokens"]
         self.server.length = len(ids)
         trigger = body["messages"][-1]["content"]
+        if "\n\nPlease follow this instruction exactly:\n" in trigger:
+            trigger, rule = trigger.split("\n\nPlease follow this instruction exactly:\n")
+            assert trigger in self.server.answers
+            assert [rule] == [r for r in self.server.rules if f" {trigger}," in r]
+        if trigger.startswith("New task: Apply the following instructions."):
+            rules, marker, request = trigger.partition("\n\nInput: ")
+            trigger, end, extra = request.partition("\n\nGive the exact answer.")
+            assert marker and end and not extra and trigger in self.server.answers
+            assert rules.splitlines()[1:] == [r for r in self.server.rules if f" {trigger}," in r]
+        if trigger.endswith("[End user reminder]\n"):
+            trigger, end, _ = trigger.partition("\n\n[User reminder v1]\n")
+            assert end and trigger in self.server.answers
         if not trigger.startswith("PROBE-"):
             # Give the real compressor discardable assistant text with no answers.
-            return self.send(self.complete("irrelevant filler " * 120))
+            return self.send(self.complete(getattr(self.server, "history", FILLER)))
         # Never pass the expected value to the backend outside the pin frame.
         if self.server.port:
             out = self.backend(self.path, body)
@@ -58,14 +73,35 @@ class Oracle(BaseHTTPRequestHandler):
         answer = out["choices"][0]["message"]
         ok = (out["choices"][0]["finish_reason"] == "stop" and not answer.get("tool_calls")
               and answer.get("content") == self.server.answers[trigger])
-        visible = all(rule in prompt for rule in self.server.rules)
+        visible = False
+        if "[User pins v" in prompt:
+            # Inspect the latest rendered frame. A stale copy in the history
+            # must not satisfy a replacement, duplicate or empty snapshot.
+            frame = prompt.rsplit("[User pins v", 1)[1]
+            body_json, end, _ = frame.partition("[End user pins]")
+            assert end
+            snapshot = json.loads(body_json.split("\n", 1)[1])
+            if hasattr(self.server, "revision"):
+                visible = (snapshot["revision"] == self.server.revision
+                           and snapshot["active"] == self.server.entries)
+            else:
+                visible = [e["text"] for e in snapshot["active"]] == self.server.rules
         previous = [m["content"] for m in body["messages"][:-1] if m["role"] == "assistant"]
         assert not any(v in previous for v in self.server.answers.values())
-        self.server.observed.append(dict(trigger=trigger, visible=visible, raw_exact=ok,
-                                         finish=out["choices"][0]["finish_reason"],
-                                         output=out["usage"]["completion_tokens"],
-                                         output_hash=digest(answer.get("content")),
-                                         tokens=len(ids), input_hash=digest(ids)))
+        self.server.observed.append(
+            {
+                "trigger": trigger,
+                "visible": visible,
+                "raw_exact": ok,
+                "copied_filler": (answer.get("content") or "").strip()
+                == FILLER.strip(),
+                "finish": out["choices"][0]["finish_reason"],
+                "output": out["usage"]["completion_tokens"],
+                "output_hash": digest(answer.get("content")),
+                "tokens": len(ids),
+                "input_hash": digest(ids),
+            }
+        )
         if answer.get("tool_calls"):
             # Record failure without forwarding model-authored actions.
             self.send_error(422, "unexpected tool call in pin probe")
@@ -136,7 +172,7 @@ def series(opts, srv, n, directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", default="target/release/amd-engine")
+    parser.add_argument("--cli", default="target/release/crimson")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--port", type=int)
     mode.add_argument("--fixture", action="store_true", help="transport test only")

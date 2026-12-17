@@ -23,7 +23,7 @@ The **compact** control keeps every project's records and distractors in the sam
 
 ## Freeze before inference
 
-Use the repository's GPU checks and an isolated AMD-Engine endpoint. Set the fixed Qwen4 model, Q8 K/V, two draft tokens, one sequence, 2,048-token prefill chunks and F16 prefill. The measured server is the tool-call release [896c25b](https://github.com/Maggus407/AMD-Engine/commit/896c25bc56f60790ddb4292acdf0c4c833b59961). No changes to the engine are required. Server context must fit the rendered prompt and 96 output tokens. Use 131072 for development, 65536 for the compact control, and 262144 with `--kv-hot 65536` for the tiered run.
+Use the repository's GPU checks and an isolated Crimson endpoint. Set the fixed Qwen4 model, Q8 K/V, two draft tokens, one sequence, 2,048-token prefill chunks and F16 prefill. The measured server is the tool-call release [896c25b](https://github.com/Maggus407/AMD-Engine/commit/896c25bc56f60790ddb4292acdf0c4c833b59961). No changes to the engine are required. Server context must fit the rendered prompt and 96 output tokens. Use 131072 for development, 65536 for the compact control, and 262144 with `--kv-hot 65536` for the tiered run.
 
 ```sh
 python3 -I tools/test_long_quality.py

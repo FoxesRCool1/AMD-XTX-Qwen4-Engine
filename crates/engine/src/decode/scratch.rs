@@ -11,6 +11,16 @@ impl Scratch {
         a: &mut dyn FnMut(u64) -> Result<u64>,
     ) -> Result<Scratch> {
         let mut a = |n: u64| a(cols * n);
+        Self::layout(AttnScratch::bytes(ctx), false, &mut a).map(|(s, _)| s)
+    }
+
+    /// Keep the exact arena order. Only the resident decoder inserts the
+    /// PLE window and MTP buffers between the candidates and HC scratch.
+    pub(super) fn layout(
+        ab: [u64; 11],
+        resident: bool,
+        a: &mut impl FnMut(u64) -> Result<u64>,
+    ) -> Result<(Self, u64)> {
         let hb = HcFusedScratch::BYTES;
         let hcf = HcFusedScratch {
             part: a(hb[0])?,
@@ -25,7 +35,6 @@ impl Scratch {
             o: a(gb[3])?,
             y: a(gb[4])?,
         };
-        let ab = AttnScratch::bytes(ctx);
         let attn = AttnScratch {
             qf: a(ab[0])?,
             kf: a(ab[1])?,
@@ -54,7 +63,8 @@ impl Scratch {
             sy: a(mb[10])?,
             sgate: a(mb[11])?,
         };
-        Ok(Scratch {
+        let mut window = 0;
+        let s = Scratch {
             hcf,
             gdn,
             attn,
@@ -69,14 +79,47 @@ impl Scratch {
             },
             logits: a(N_VOCAB as u64 * 4)?,
             cand: a(cand_bytes(N_VOCAB))?,
-            m_res: [0, 0],
-            m_cat: 0,
+            m_res: if resident {
+                window = a(WIN_BYTES)?;
+                [a(8192 * 4)?, a(8192 * 4)?]
+            } else {
+                [0, 0]
+            },
+            m_cat: if resident { a(4 * 4096 * 4)? } else { 0 },
             hc: HcScratch {
                 xn: a(HcScratch::BYTES[0])?,
                 li: a(HcScratch::BYTES[1])?,
                 lo: a(HcScratch::BYTES[2])?,
                 g: a(HcScratch::BYTES[3])?,
             },
-        })
+        };
+        Ok((s, window))
     }
+}
+
+#[test]
+fn arena_order() {
+    let mut sizes = vec![];
+    let (s, win) = Scratch::layout(AttnScratch::bytes(4096), true, &mut |n| {
+        sizes.push(n);
+        Ok(sizes.len() as u64)
+    })
+    .unwrap();
+    assert_eq!(win, s.cand + 1);
+    assert_eq!(s.m_res, [win + 1, win + 2]);
+    assert_eq!((s.m_cat, s.hc.xn), (win + 3, win + 4));
+    assert_eq!(
+        &sizes[win as usize - 1..win as usize + 3],
+        &[WIN_BYTES, 32768, 32768, 65536]
+    );
+    sizes.drain(win as usize - 1..win as usize + 3);
+    let mut columns = vec![];
+    let tmp = Scratch::alloc(4096, 2, &mut |n| {
+        columns.push(n);
+        Ok(columns.len() as u64)
+    })
+    .unwrap();
+    assert_eq!(tmp.m_res, [0; 2]);
+    assert_eq!(tmp.m_cat, 0);
+    assert_eq!(columns, sizes.iter().map(|n| 2 * n).collect::<Vec<_>>());
 }

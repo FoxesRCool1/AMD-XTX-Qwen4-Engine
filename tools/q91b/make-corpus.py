@@ -12,11 +12,11 @@ Every token file has one more token than positions are scored (the last one is o
 Sets (refs/q91b/sets.txt): name corpus first count mode; mode steps = the engine feeds 0..first by single
 steps, prefill = by prefill chunks (as a prompt is served).
 """
-import json, os, subprocess, sys
+import json, os, subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, "refs/q91b")
-CLI = os.path.join(ROOT, "target/release/amd-engine")
+CLI = os.path.join(ROOT, "target/release/crimson")
 COMMIT = "be1d63d"
 
 

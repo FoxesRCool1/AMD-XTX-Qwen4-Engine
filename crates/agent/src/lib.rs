@@ -1,16 +1,21 @@
 //! Opt-in coding harness. All backends share one tool loop.
+#[cfg(not(test))]
+#[macro_use(eprintln)]
+extern crate stdio;
+
 use anyhow::{Context, Result, bail, ensure};
 use backend::Backend;
+use output::say;
 use runtime::{Job, Options};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::Store;
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod backend;
+mod budget;
 mod chat;
 mod chat_actions;
 mod check;
@@ -20,15 +25,20 @@ mod controls;
 mod events;
 mod experiments;
 mod extend;
+mod handoff;
 mod history;
+pub mod inference;
 mod intent;
+mod invocation;
 mod live;
 mod mcp;
 mod media;
+mod output;
 mod replay;
 mod route;
 mod runtime;
 mod session;
+mod signals;
 mod skills;
 pub mod storage;
 mod swarm;
@@ -36,12 +46,7 @@ mod tools;
 mod ui;
 mod wire;
 mod workspace;
-fn hash(data: impl AsRef<[u8]>) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
+use routing::sha as hash;
 fn stamp() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -55,8 +60,16 @@ const HELP: &str = include_str!("help.txt");
 
 pub fn main(args: &[String]) -> Result<()> {
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
-        println!("{HELP}");
-        return Ok(());
+        return say(HELP);
+    }
+    if args[0] == "models" && args.get(1).is_some_and(|op| op == "list") {
+        ensure!(
+            args[2..]
+                .iter()
+                .all(|arg| matches!(arg.as_str(), "--offline" | "--json")),
+            "models list [--offline] [--json]"
+        );
+        return say(backend::profiles());
     }
     let mut worker = None;
     let result = tokio::runtime::Builder::new_current_thread()
@@ -68,224 +81,64 @@ pub fn main(args: &[String]) -> Result<()> {
             .join()
             .map_err(|_| anyhow::anyhow!("engine worker failed"))?;
     }
+    signals::pass_on();
     result
 }
 async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>) -> Result<()> {
-    let command = args[0].as_str();
-    let mut args = args[1..].iter();
-    let (mut root, mut session, mut kind, mut port) = (".", "default", "http", 8090u16);
-    let mut opts = Options {
-        policy: Default::default(),
-        rounds: 32,
-        tokens: 32768,
-        seconds: 900,
-        per_call: 8192,
-        stream: true,
-        effort: None,
-        settings: Default::default(),
-        seed: 11,
-        stable_tool_results: false,
-        close_turns: false,
-        diagnostics: false,
-        reference: false,
-        experiments: Default::default(),
-        attachments: vec![],
-    };
-    let mut setup = route::Setup::default();
-    let mut keep = None;
-    let mut collect = false;
-    let mut native = Vec::<String>::new();
-    let mut json_mode = false;
-    let mut screen = ui::Flags::default();
-    let mut offline = false;
-    let mut replay = None;
-    let mut task = vec![];
-    while let Some(a) = args.next() {
-        let mut val = || {
-            args.next()
-                .map(String::as_str)
-                .context("missing option value")
-        };
-        match a.as_str() {
-            "--workspace" => root = val()?,
-            "--keep" if command == "gc" && keep.is_none() => {
-                keep = Some(val()?.parse::<std::num::NonZeroUsize>()?.get())
-            }
-            "--apply" if command == "gc" => collect = true,
-            "--feature" if matches!(command, "swarm" | "swarm2") => task.insert(0, a),
-            "--session" => session = val()?,
-            "--ctx"
-            | "--kv"
-            | "--host-expert-layers"
-            | "--mmproj"
-            | "--host-cache-budget"
-            | "--seqs"
-            | "--model"
-            | "--ngram"
-            | "--device"
-            | "--park"
-            | "--park-budget" => native.extend([a.clone(), val()?.into()]),
-            "--hash-weights" => native.push(a.clone()),
-            "--backend" => kind = val()?,
-            "--attach" => opts.attachments.push(val()?.into()),
-            "--port" => port = val()?.parse()?,
-            "--replay" => {
-                kind = "replay";
-                replay = Some(val()?);
-            }
-            "--mode" => {
-                opts.policy.edit = match val()? {
-                    "read-only" => false,
-                    "isolated-edit" => true,
-                    _ => bail!("unknown mode"),
-                }
-            }
-            "--check" => {
-                let c = val()?;
-                check::argv(c)?;
-                opts.policy.check = Some(c.into())
-            }
-            "--seed" => opts.seed = val()?.parse()?,
-            "--effort" => {
-                let e = val()?;
-                control::effort(e)?;
-                opts.effort = Some(e.into());
-            }
-            "--task-pipe" => {
-                ensure!(command == "run", "requires run");
-                opts.policy.remote = true;
-                json_mode = true;
-            }
-            "--checkpoint" => opts.experiments.checkpoint = true,
-            "--tool-overlap" => opts.experiments.overlap = true,
-            "--edit-handles" => opts.policy.edit_handles = true,
-            "--repo-tools" => opts.policy.repo_tools = true,
-            "--close-turns" => opts.close_turns = true,
-            "--stable-tool-results" => opts.stable_tool_results = true,
-            "--draft-context" => opts.experiments.draft_context = true,
-            "--draft-prefill" => opts.experiments.draft_prefill = true,
-            #[cfg(feature = "blink")]
-            "--shadow" => opts.experiments.set_shadow(Path::new(val()?)),
-            "--trust-project" if command == "chat" => opts.policy.trust = true,
-            "--control-tools" if command == "chat" => opts.policy.control_tools = true,
-            "--offline" => offline = true,
-            "--diagnostics" => opts.diagnostics = true,
-            "--spec" => native.extend([a.clone(), val()?.into()]),
-            "--tui" if command == "chat" => screen.tui = true,
-            "--plain" if command == "chat" => screen.plain = true,
-            "--ascii" => screen.ascii = true,
-            "--events" if command == "chat" => {
-                screen.events = true;
-                json_mode = true;
-            }
-            "--json" => json_mode = true,
-            "--non-stream" => opts.stream = false,
-            "--reference" => opts.reference = true,
-            "--seconds" => opts.seconds = val()?.parse()?,
-            "--rounds" => opts.rounds = val()?.parse()?,
-            "--tokens" => opts.tokens = val()?.parse()?,
-            "--per-call" => opts.per_call = val()?.parse()?,
-            "--" => {
-                task.extend(args);
-                break;
-            }
-            "--direct-intents" => intent::widen(),
-            x if setup.option(x, &mut val)? => {}
-            x if x.starts_with('-') => bail!("unknown option {x}"),
-            _ => task.push(a),
-        }
+    let invocation::Invocation {
+        root,
+        mut opts,
+        setup,
+        offline,
+        direct,
+        target,
+        action,
+    } = invocation::parse(args)?;
+    if direct {
+        intent::widen();
     }
-    ensure!(
-        opts.tokens > 0
-            && opts.per_call > 0
-            && opts.per_call <= 262144
-            && (1..=86400).contains(&opts.seconds)
-            && opts.rounds <= 1024,
-        "invalid budget"
-    );
-    let task = task.into_iter().cloned().collect::<Vec<_>>().join(" ");
-    ensure!(
-        native.is_empty() || kind == "native",
-        "pass engine options to the HTTP server"
-    );
-    ensure!(
-        !opts.experiments.checkpoint
-            || (kind == "native"
-                && !opts.policy.remote
-                && matches!(command, "run" | "chat" | "resume")),
-        "--checkpoint needs local native run, chat or resume"
-    );
-    let fast = controls::fast(command, &task, &opts);
-    ensure!(
-        !opts.policy.remote || opts.attachments.is_empty(),
-        "no task attachments"
-    );
-    ensure!(
-        opts.attachments.is_empty() || matches!(command, "run" | "chat" | "resume"),
-        "--attach needs run, chat or resume"
-    );
+    let fast = controls::fast(action.command, &action.task, &opts);
     let root = Path::new(root).canonicalize()?;
-    opts.policy.route = route::Shared::open(&setup, &opts.policy)?;
-    if command == "catalog" {
-        return route::catalog(&root, session, &task, &opts);
-    }
-    let status_only = matches!(command, "status" | "correct")
-        || (command == "btw" && history::status_question(&task))
-        || (command == "run"
-            && !opts.reference
-            && !opts.policy.remote
-            && history::status_question(&task)
-            && opts.attachments.is_empty());
+    let status_only = action.status_only(&opts);
     if offline {
-        ensure!(
-            status_only
-                && fast
-                && command != "correct"
-                && !root.join(".git").exists()
-                && opts.policy.check.is_none()
-                && !opts.policy.remote
-                && opts.attachments.is_empty(),
-            "--offline agent permits only direct status in non-Git workspaces; run inference with amd-engine-server --offline"
-        );
-    }
-    // A native client must take the session lease before allocating the model.
-    let session_store = if command == "doctor" {
-        None
-    } else {
-        Some(Store::open(
+        controls::offline(
             &root,
-            session,
-            !status_only
-                && !matches!(
-                    command,
-                    "status" | "cancel" | "diff" | "btw" | "tree" | "recall" | "context"
-                ),
-            session::Projection::for_command(command, &task, status_only, collect)?,
-            (command == "btw" && !status_only).then(|| Duration::from_secs(opts.seconds)),
-        )?)
-    };
-    let backend = match if fast { "http" } else { kind } {
-        #[cfg(feature = "native")]
-        "native" => {
-            let snapshot = if opts.experiments.checkpoint {
-                let (db, _) = session_store.as_ref().context("missing session")?;
-                Some(db.checkpoint()?)
-            } else {
-                None
-            };
-            let (_, router, thread) =
-                server::startup::start_native(native, snapshot).context("engine startup")?;
-            *_worker = Some(thread);
-            Backend::Native(router)
-        }
-        "http" => Backend::Http(port),
-        "replay" => Backend::Replay(serde_json::from_slice(&fs::read(
-            replay.context("--replay FILE required")?,
-        )?)?),
-        _ => bail!("unknown backend"),
-    };
-    if command == "doctor" {
-        return controls::doctor(kind, &backend, &opts).await;
+            status_only && fast && action.command != "correct",
+            &opts,
+        )?;
+    }
+    if action.command == "migrate" {
+        ensure!(action.task.is_empty(), "migrate [--dry-run | --apply]");
+        let data = session::portable::migrate(&root, action.session, action.collect)?;
+        return say(json!({"schema":1,"session":action.session,"data":data}));
+    }
+    opts.policy.route = route::Shared::open(&setup, &opts.policy)?;
+    if action.command == "catalog" {
+        return route::catalog(&root, action.session, &action.task, &opts);
+    }
+    let mut notes = vec![];
+    // Take the session lease before allocating the model.
+    let session_store = action.open(&root, &opts, status_only, &mut notes)?;
+    let kind = target.kind;
+    let default_http = (kind == "http").then_some((target.port, target.adapter));
+    let mut backend = target.connect(
+        fast,
+        opts.experiments.checkpoint,
+        session_store.as_ref(),
+        _worker,
+    )?;
+    backend.restrict_tools(action.no_tools);
+    backend.set_rendering(action.render);
+    if action.command == "doctor" {
+        return controls::doctor(
+            kind,
+            &mut backend,
+            &opts,
+            action.probe_json,
+            action.calibrate,
+            args[0] == "models",
+        )
+        .await;
     }
     let (mut db, mut s) = session_store.context("missing session")?;
     if opts.policy.remote {
@@ -296,16 +149,24 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
     }
     for path in &opts.attachments {
         ensure!(!opts.policy.remote, "task isolation");
-        media::attach(&mut db, &mut s, path)?;
+        media::attach(&mut db, &mut s, path).await?;
     }
-    let interactive = screen.enabled(json_mode);
+    let invocation::Action {
+        command,
+
+        screen,
+        json_mode,
+        ..
+    } = &action;
+    let interactive = screen.enabled(*json_mode);
     let draft = opts.experiments.draft_prefill && backend.is_native();
     let read = draft || (screen.events && live::enabled());
-    let lines = experiments::Lines::new(!interactive && command == "chat" && read)?;
-    let mut chat = chat::Chat {
+    let lines = experiments::Lines::new(!interactive && *command == "chat" && read)?;
+    let chat = chat::Chat {
         db,
         s,
         backend,
+        default_http,
         initial: opts.clone(),
         opts,
         root,
@@ -316,10 +177,27 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
         skills: Default::default(),
     };
     if interactive {
-        return ui::run(chat, screen, session).await;
+        return ui::run(chat, action.screen, action.session, &notes).await;
     }
+    dispatch(chat, action, status_only).await
+}
+
+async fn dispatch(
+    mut chat: chat::Chat,
+    action: invocation::Action<'_>,
+    status_only: bool,
+) -> Result<()> {
+    let invocation::Action {
+        command,
+        task,
+        keep,
+        collect,
+        screen,
+        json_mode,
+        ..
+    } = action;
     let mut seq = 0;
-    loop {
+    while !signals::ended() {
         let line = if command == "chat" {
             let Some(line) = chat.lines.next().await? else {
                 break;
@@ -339,55 +217,36 @@ async fn cli(args: &[String], _worker: &mut Option<std::thread::JoinHandle<()>>)
             continue;
         }
         let outcome = chat.execute(command, &line, keep, collect).await;
+        if let Err(e) = &outcome
+            && !chat.opts.policy.remote
+            && let Some(hint) = output::owners(e)
+        {
+            eprintln!("{hint}");
+        }
         let data = match outcome {
             Ok(data) => data,
             Err(e) if command == "chat" => {
                 // What the store holds is what a restart would continue from.
                 chat.recover()?;
                 if json_mode {
-                    println!(
-                        "{}",
-                        json!({"schema":1,"session":chat.db.session_name(),"branch":chat.db.branch,"commit":chat.db.head,"error":format!("{e:#}")})
-                    );
+                    say(
+                        json!({"schema":1,"session":chat.db.session_name(),"branch":chat.db.branch,"commit":chat.db.head,"error":format!("{e:#}")}),
+                    )?;
                 } else {
-                    eprintln!("amd-engine: {e:#}");
+                    eprintln!("crimson: {e:#}");
                 }
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(session::schema::explain(e, chat.db.directory())),
         };
         if chat.opts.diagnostics {
             controls::report(status_only || line == "/status", &data);
         }
         let row = json!({"schema":1,"session":chat.db.session_name(),"branch":chat.db.branch,"commit":chat.db.head,"data":data});
         if json_mode {
-            println!("{row}")
+            say(row)?
         } else {
-            if let Some(text) = data["answer"].as_str() {
-                println!("{}", ui::clean(text))
-            }
-            if let Some(review) = data.get("control_review") {
-                println!("{}", serde_json::to_string_pretty(review)?);
-            }
-            if let Some(error) = data["control_review_error"].as_str() {
-                eprintln!("Settings review failed · {}", ui::clean(error));
-            }
-            if let Some(diff) = data["diff"].as_str() {
-                if command != "diff" || std::io::IsTerminal::is_terminal(&std::io::stdout()) {
-                    print!("{}", ui::clean(diff));
-                } else {
-                    print!("{diff}");
-                }
-                if let Some(command) = data["pick"].as_str() {
-                    println!("Check and import into this isolated branch with {command}");
-                }
-            }
-            if data.get("diff").is_none() || data.get("status").is_some() {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(data.get("status").unwrap_or(&data))?
-                );
-            }
+            output::human(command, &data)?;
         }
         if command != "chat" {
             break;

@@ -136,9 +136,9 @@ fn scripted(
                 ..
             } = match cmd {
                 Command::Gen(j) => j,
-                Command::Unload { done, .. } => {
+                unload @ Command::Unload { .. } => {
                     s.lock().unwrap().unloads += 1;
-                    let _ = done.send(());
+                    unload.unloaded();
                     continue;
                 }
             };
@@ -339,6 +339,39 @@ async fn greedy_tools_match_cold_prefill_with_or_without_caching() {
         r.script.lock().unwrap().match_prefill,
         [true, true, false, false]
     );
+}
+
+#[tokio::test]
+async fn private_side_requires_the_whole_explicit_output_reserve() {
+    let r = scripted(
+        fixture::model(),
+        4096,
+        "ok",
+        Duration::from_secs(3),
+        None,
+        true,
+    );
+    let mut body = json!({
+        "messages": user("Check the calendar."),
+        "metadata": {"session_id":"one","branch_id":"main"},
+        "max_tokens":4096,
+    });
+    // Ordinary requests retain the existing best-effort limit.
+    let (status, reply) = chat(&r, body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let room = 4096 - reply["usage"]["prompt_tokens"].as_u64().unwrap();
+    body.as_object_mut().unwrap().remove("max_tokens");
+    body["h20_side"] = json!(2048);
+    for key in ["max_tokens", "max_completion_tokens", "n_predict"] {
+        let mut req = body.clone();
+        req[key] = json!(room + 1);
+        let (status, error) = chat(&r, req.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["error"]["type"], "exceed_context_size_error");
+        req[key] = json!(room);
+        assert_eq!(chat(&r, req).await.0, StatusCode::OK);
+    }
+    assert_eq!(r.script.lock().unwrap().prompts.len(), 4);
 }
 
 #[tokio::test]
@@ -2203,4 +2236,38 @@ async fn sleep_timeout_keeps_the_release_barrier_and_admission_closed() {
     );
     drop(queued);
     assert_eq!(post("/resume").await.unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn private_side_streams_short_content_without_merging_the_head() {
+    let answer = "1234567890abcdefghij";
+    let r = scripted(
+        fixture::model(),
+        4096,
+        answer,
+        Duration::from_secs(3),
+        None,
+        true,
+    );
+    for side in [false, true] {
+        let mut body = json!({"messages":user("hi"),"reasoning_effort":"off","stream":true,
+            "metadata":{"session_id":"one","branch_id":"main"}});
+        if side {
+            body["h20_side"] = json!(2048);
+        }
+        let (s, b) = call(&r, "POST", "/v1/chat/completions", Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let parts: Vec<String> = events(&b)
+            .into_iter()
+            .filter(|x| *x != "[DONE]")
+            .filter_map(|x| {
+                let item: Value = serde_json::from_str(&x).unwrap();
+                item["choices"][0]["delta"]["content"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(parts.concat(), answer);
+        assert_eq!(parts.len() > 1, side);
+    }
 }

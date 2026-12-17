@@ -29,6 +29,8 @@ class FinalToken(Fixture):
 
         def emit(delta, reason=None):
             event = {"choices": [{"delta": {"content": delta}, "finish_reason": reason}]}
+            if body.get("h20_side") and hasattr(self.server, "untrusted_review"):
+                event["review"] = self.server.untrusted_review
             if reason:
                 event["usage"] = {"prompt_tokens": len(render(body).encode()), "completion_tokens": 1}
             self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
@@ -39,6 +41,10 @@ class FinalToken(Fixture):
             if len(self.server.sides) == 1:
                 emit("QUARTZ")
                 assert self.server.side.wait(15)
+                if getattr(self.server, "truncate_review", False):
+                    # End the socket in the middle of untrusted metadata.
+                    self.wfile.write(b'data: {"review":{"approved":true,"action":"')
+                    return
                 emit(' {"action":"push","kind":"conflict","check":"verify_kv_format"}')
             else:
                 emit("SECOND")
@@ -56,7 +62,7 @@ class FinalToken(Fixture):
 
 
 def admission(srv, proxy, mode):
-    opts = SimpleNamespace(cli=os.getenv("HARNESS_CLI", "target/release/amd-engine"), timeout=25)
+    opts = SimpleNamespace(cli=os.getenv("HARNESS_CLI", "target/release/crimson"), timeout=25)
     srv.delay = mode
     for event in (srv.admit, srv.waiting, srv.arrived):
         event.clear()
@@ -97,7 +103,7 @@ def admission(srv, proxy, mode):
 
 
 def exercise(srv, proxy):
-    opts = SimpleNamespace(cli=os.getenv("HARNESS_CLI", "target/release/amd-engine"), timeout=25)
+    opts = SimpleNamespace(cli=os.getenv("HARNESS_CLI", "target/release/crimson"), timeout=25)
     with chat(opts, proxy) as (_, send, read, wait):
         send("Answer once.")
         assert wait("text") == "LAST"

@@ -2,9 +2,9 @@
 //! is one the server knows. The values themselves are read in `main`.
 
 pub const USAGE: &str = "\
-amd-engine-server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an OpenAI-compatible endpoint
+crimson server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an OpenAI-compatible endpoint
 
-  amd-engine-server [--model FILE|DIR] [--host 127.0.0.1] [--port 8090] [--ctx 131072] [--seqs 1] [--kv-hot N]
+  crimson server [--model FILE|DIR] [--host 127.0.0.1] [--port 8090] [--ctx 131072] [--seqs 1] [--kv-hot N]
       [--device INDEX|NAME] [--host-expert-layers N] [--list-devices] [--print-config] [--ngram FILE] [--hash-weights]
       [--mmproj FILE [--image-min-tokens 1024] [--image-max-tokens 1024] [--image-strict-max] [--vision-reserve 256]]
       [--preload] [--idle-unload SECONDS] [--kv q8|f16] [--spec 2] [--margins 0.5,1[,m3] | --no-margins] [--call-margins 0.5,1,2 | --no-call-margins]
@@ -53,7 +53,8 @@ Model and endpoint
                        planes, 1 to 1024 GiB. By default only heap headroom limits these buffers.
                        Model pages, token IDs and other process memory are separate.
   --preload            load the model into VRAM at start instead of with the first chat request
-  --offline            numeric loopback only, no external services or tools
+  --offline            refuse to listen on anything but a numeric loopback address. Inference works as
+                       usual. The server never connects to another machine, with or without this
   --diagnostics        emit per-request JSON counters on stderr (no request content)
   --idle-unload SEC    free the card after SEC seconds without a request (0 disables)
   --unload-timeout SEC maximum wait for /unload and /sleep (defaults: unlimited and 60 s)
@@ -74,7 +75,7 @@ Generation (the defaults are the measured configuration)
   --kv-hot N           GPU ring tokens per sequence at --ctx 262144. Multiple of 1024
                        from 4096 to 261120. Larger rings require more VRAM.
   --spec N             draft tokens per round, 0 to 3 (2)
-  --margins A,B[,C]    acceptance margins of the drafts (0.5,1); --no-margins: none
+  --margins A,B[,C]    finite values matching --spec 2 or 3 (default 0.5,1). --no-margins disables the gate
   --call-margins A,B,C inside tool calls: 3 MTP drafts verified by these margins (0.5,1,2 with --suffix
                        auto); --no-call-margins: the --spec / --margins policy there too
   --suffix auto|K      draft from an earlier occurrence of the last K tokens (auto); --no-suffix: never
@@ -82,6 +83,8 @@ Generation (the defaults are the measured configuration)
                        0 for full vocabulary, otherwise at least 4096. Ignored with --spec 0
   --prefill FORMAT     f16, dense or split. Defaults to f16.
   --round-log FILE     append one JSON line per generation round to a regular non-GGUF file
+  --test-token-log FILE  parity tests only: append the token IDs of each answer, which can be turned
+                       back into its text. Needs --round-log
 
   -h, --help           this text
   --version            the version
@@ -98,7 +101,7 @@ The model is opened at start and loaded into VRAM by the first chat request (--p
 ";
 
 /// Options that take a value.
-const VALUES: [&str; 35] = [
+const VALUES: [&str; 36] = [
     "--heap-snapshot",
     "--spill-order",
     "--vram-cap-mib",
@@ -122,6 +125,7 @@ const VALUES: [&str; 35] = [
     "--idle-unload",
     "--unload-timeout",
     "--round-log",
+    "--test-token-log",
     "--suffix",
     "--prefill",
     "--mmproj",

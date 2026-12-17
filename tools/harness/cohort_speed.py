@@ -28,7 +28,7 @@ def safety(since):
         raise RuntimeError("expected automatic clocks outside guard")
     jobs = subprocess.check_output(["ps", "-eo", "comm="]).splitlines()
     if any(
-        n.startswith((b"amd-engine", b"llama-", b"bench-endpoint")) or n == b"server"
+        n.startswith((b"amd-engine", b"crimson", b"llama-", b"bench-endpoint")) or n == b"server"
         for n in jobs
     ):
         raise RuntimeError("another job is running")

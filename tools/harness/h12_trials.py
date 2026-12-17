@@ -96,6 +96,24 @@ def remote(arm, prompt, limits):
     }, code
 
 
+def profile_rows(events):
+    # Local schema counts come from a second template preview, never from
+    # a second generation. Leave uninstrumented historical rows unknown.
+    requests = [data for kind, data, _ in events if kind == "request"]
+    profiles = [data.get("evaluation") for data in requests]
+    if not any(profiles):
+        return {}
+    if not all(profiles):
+        raise ValueError("partial evaluation profile")
+    if len({(p["adapter"], p["model_hash"]) for p in profiles}) != 1:
+        raise ValueError("mixed models in one trial")
+    return {
+        "adapter": profiles[0]["adapter"],
+        "model_hash": profiles[0]["model_hash"],
+        "request_profiles": profiles,
+    }
+
+
 def history(state, arm, exit_code, limits):
     path = next(state.rglob("history.sqlite"))
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
@@ -111,10 +129,12 @@ def history(state, arm, exit_code, limits):
     start = next(t for k, _, t in events if k in ("user", "workflow"))
     seconds = (events[-1][2] - start) / 1000
     replies = [v for k, v, _ in events if k == "reply"]
-    if not replies or replies[0]["timings"]["cache_n"]:
+    if (not replies and not exit_code) or (
+        replies and replies[0]["timings"]["cache_n"]
+    ):
         raise RuntimeError("no measured reply or nonempty initial cache")
     decisions = [v for k, v, _ in events if k == "decision"]
-    if len(decisions) != int(arm == "F") or any(
+    if (not exit_code and len(decisions) != int(arm == "F")) or any(
         d.get("applied") is not False or d.get("proposal") not in {"high", "low", "off"}
         for d in decisions
     ):
@@ -138,6 +158,8 @@ def history(state, arm, exit_code, limits):
     if q.sha(code) != tree["solution.py"]:
         raise ValueError("unverified workspace")
     return {
+        **profile_rows(events),
+        "exit_code": exit_code,
         "stop": stop,
         "seconds": seconds,
         "generated": sum(r["usage"]["completion_tokens"] for r in replies),
@@ -163,6 +185,7 @@ def local(arm, prompt, limits, dest):
         "agent",
         "swarm" if arm == "E" else "run",
         "--json",
+        "--diagnostics",
         "--workspace",
         project,
         "--mode",

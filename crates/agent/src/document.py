@@ -28,9 +28,15 @@ def pdf():
     if not 1 <= pages <= 64:
         raise ValueError("page limit")
     for i in range(1, pages + 1):
-        page = subprocess.check_output(["pdftotext", "-layout", "-f", str(i), "-l", str(i),
-                                        "/input", "-"]).decode().strip()
+        output = subprocess.run(
+            ["pdftotext", "-layout", "-f", str(i), "-l", str(i), "/input", "-"],
+            capture_output=True, check=False,
+        )
         print(f"[page {i}]")
+        if output.returncode or b"Syntax Error" in output.stderr:
+            print("[page extraction failed, content unavailable]")
+            continue
+        page = output.stdout.decode().strip()
         print(page or "[no text, OCR required]")
 
 

@@ -8,8 +8,14 @@ impl Store {
     pub fn save(&mut self, s: &State, kind: &str, data: Value, stable: bool) -> Result<()> {
         ensure!(self._lock.is_some(), "read-only session");
         let start = Instant::now();
-        let tx = self.db.unchecked_transaction()?;
-        self.head = self.append(tx, s, kind, data, stable)?;
+        let saved = self
+            .db
+            .unchecked_transaction()
+            .map_err(Into::into)
+            .and_then(|tx| self.append(tx, s, kind, data, stable));
+        self.head = saved.with_context(|| {
+            format!("cannot save the session in {}", self.directory().display())
+        })?;
         self.timing.store += start.elapsed();
         Ok(())
     }
@@ -22,8 +28,9 @@ impl Store {
         data: Value,
         stable: bool,
     ) -> Result<i64> {
-        let next = self.insert(&tx, self.head, s, kind, data, stable)?;
+        let (next, prefix) = self.insert(&tx, self.head, s, kind, data, stable)?;
         tx.commit()?;
+        self.cursor.replace(prefix);
         Ok(next)
     }
 
@@ -43,10 +50,11 @@ impl Store {
         );
         let start = Instant::now();
         let tx = self.db.unchecked_transaction()?;
-        let archive = self.insert(&tx, self.head, old, "before_compact", Value::Null, true)?;
+        let (archive, _) = self.insert(&tx, self.head, old, "before_compact", Value::Null, true)?;
         let info = describe(archive, next);
-        let head = self.insert(&tx, archive, next, "compact", info, stable)?;
+        let (head, prefix) = self.insert(&tx, archive, next, "compact", info, stable)?;
         tx.commit()?;
+        self.cursor.replace(prefix);
         self.head = head;
         self.timing.store += start.elapsed();
         Ok(())
@@ -60,27 +68,33 @@ impl Store {
         kind: &str,
         mut data: Value,
         stable: bool,
-    ) -> Result<i64> {
+    ) -> Result<(i64, Option<parts::Prefix>)> {
         if stable {
             s.validate_commit()?;
         }
-        let state = parts::write(&self.obj, s)?;
+        let (state, prefix) = parts::write(tx, &self.obj, s, &self.cursor)?;
         // Objects::put publishes through artifact::publish, which syncs
         // both the file and its directory before returning on Linux.
+        if let Some((job, revision)) = live::position() {
+            data["job"] = json!(job);
+            data["plan_revision"] = json!(revision);
+        }
         data["schema_version"] = json!(4);
         data["recipe"] = json!(hash(context::system(s)));
         data["snapshot_id"] = json!(fingerprint(&s.tree));
         data["turn_id"] = json!(s.turn);
         data["session_id"] = json!(self.id);
-        tx.execute("insert into events(branch,parent,kind,data,state,stable,created) values(?,?,?,?,?,?,?)",params![self.branch,parent,kind,data.to_string(),state,stable,stamp() as i64])?;
+        tx.prepare_cached("insert into events(branch,parent,kind,data,state,stable,created) values(?,?,?,?,?,?,?)")?.execute(params![self.branch,parent,kind,data.to_string(),state,stable,stamp() as i64])?;
         let next = tx.last_insert_rowid();
+        portable::append(tx, next, s, &data)?;
         // Publish only over the head we loaded. If another writer advanced
         // it, the new event and report roll back together.
-        let moved = tx.execute(
-            "insert into heads values(?,?) on conflict(branch) do update
+        let moved = tx
+            .prepare_cached(
+                "insert into heads values(?,?) on conflict(branch) do update
              set head=excluded.head where heads.head=?",
-            params![self.branch, next, parent],
-        )?;
+            )?
+            .execute(params![self.branch, next, parent])?;
         ensure!(moved == 1, "stale session, reload the branch");
         let mut report = s.status(&self.branch);
         if kind == "workflow" {
@@ -93,11 +107,9 @@ impl Store {
         if !stable {
             report["last_completed"] = json!(Self::settled_id(tx, parent)?);
         }
-        tx.execute(
-            "insert or replace into reports values(?,?,?)",
-            params![self.branch, next, report.to_string()],
-        )?;
-        Ok(next)
+        tx.prepare_cached("insert or replace into reports values(?,?,?)")?
+            .execute(params![self.branch, next, report.to_string()])?;
+        Ok((next, prefix))
     }
 
     pub fn cancel(&self) -> Result<Value> {

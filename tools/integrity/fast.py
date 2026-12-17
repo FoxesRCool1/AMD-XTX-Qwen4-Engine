@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 BIN = Path(os.environ.get("BIN", "target/release")).resolve()
-CLI = BIN / "amd-engine"
-SERVER = BIN / "amd-engine-server"
+CLI = BIN / "crimson"
+SERVER = BIN / "crimson-server"
 
 
 class Offline(unittest.TestCase):

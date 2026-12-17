@@ -17,6 +17,9 @@
 //! Startup reads the tokenizer and template from the model. The first chat request
 //! loads the weights after a VRAM budget check unless `--preload` was requested.
 
+#[macro_use(eprintln)]
+extern crate stdio;
+
 use server::startup::{die, start_interruptible};
 use std::sync::{
     Arc,
@@ -39,9 +42,9 @@ fn main() {
             .await
             .unwrap_or_else(|e| die(format!("cannot listen on {addr}: {e}")));
         if !listener.local_addr().is_ok_and(|a| a.ip().is_loopback()) {
-            eprintln!("amd-engine-server: warning: non-loopback listener without authentication. Restrict access to trusted clients.");
+            eprintln!("crimson-server: warning: non-loopback listener without authentication. Restrict access to trusted clients.");
         }
-        eprintln!("amd-engine-server: listening on http://{addr}");
+        eprintln!("crimson-server: listening on http://{addr}");
         let serve = axum::serve(listener, router);
         #[cfg(unix)]
         let mut term =

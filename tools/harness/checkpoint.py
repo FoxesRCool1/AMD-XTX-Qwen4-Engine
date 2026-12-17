@@ -13,7 +13,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-CLI = Path("target/release/amd-engine").resolve()
+CLI = Path("target/release/crimson").resolve()
 QUESTION = "What was that number? Reply with only the number. No tools."
 EXPECTED = {
     "seed": "missing",

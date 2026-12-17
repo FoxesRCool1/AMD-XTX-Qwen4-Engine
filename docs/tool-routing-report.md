@@ -201,7 +201,7 @@ TEST=$(cargo test --release --locked -p engine --lib --no-run --message-format=j
 PF_MAX_TOK=1024 HARNESS_CLI="$TEST" bash tools/decision/xtx.sh native runs/tool-routing/NEW-cuts \
     "$TEST" tool_cache_cuts --ignored --nocapture --test-threads=1
 cargo build --release --locked -p server --target-dir target/tr10
-install -D -m 755 target/tr10/release/amd-engine-server runs/tool-routing/bin/server
+install -D -m 755 target/tr10/release/crimson-server runs/tool-routing/bin/server
 tools/tool-routing/card.sh runs/tool-routing/NEW-tr10 tr10
 python3 -B tools/tool-routing/analyze.py runs/tool-routing/NEW-tr10
 ```

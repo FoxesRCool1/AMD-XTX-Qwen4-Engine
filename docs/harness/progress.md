@@ -99,6 +99,13 @@ by the same phase numbers. Use fresh output directories for new attempts.
 | H18 | failed | [Repository search and reads](h18.md). Both search medians stayed below 51 ms. Local resolved 14/20 per arm and Gym matched 19/19. | Local requests per resolution rose from 11.71 to 12.71, median prompt tokens from 2,016 to 2,307. Keep `--repo-tools` opt-in. |
 | H19 | failed | [Turn timing and shared state](h19.md). All nine cells matched traces. Maximum clock gap 0.44327%, write ratio 1.9233. H15 matched 47/47 pairs. | At 4K, time outside the model was 25.18%, 28.95% and 43.68% against 10%. The 100-file median rose by 4.78 ms. |
 
+The [H00 step 11 recheck](h00-06/regressions.md) preserves the historical
+results above. The later H17 Gym run still had 101/504 failed calls without
+the command timeout. A later H19 run measured 64.46% outside the model at
+4K and 20,000 files. The new local XTX comparison measured 65.25% and
+67.29% in reverse order. Both missed the clock and write limits as well.
+H12 remains blocked. Keep H16–H18 opt-in.
+
 ## Last verification
 
 * [H19](h19.md#host-verification) passed 312 workspace tests with

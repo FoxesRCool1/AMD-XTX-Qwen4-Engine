@@ -8,7 +8,7 @@ The Linux terminal is experimental. The existing line interface remains the defa
 cargo build --locked --release -p cli
 demo=$(mktemp -d)
 mkdir "$demo/project"
-AMD_AGENT_HOME="$demo/state" target/release/amd-engine agent chat --tui \
+AMD_AGENT_HOME="$demo/state" target/release/crimson agent chat --tui \
   --workspace "$demo/project" --replay tools/cli/replay.json
 ```
 
@@ -21,7 +21,7 @@ For a repeatable streaming session, use [recording.json](../tools/cli/recording.
 Start with the [server setup guide](setup.md). The following uses an existing loopback worker with no model launch.
 
 ```bash
-target/release/amd-engine agent chat --tui --workspace . --session daily --port 8090
+target/release/crimson agent chat --tui --workspace . --session daily --port 8090
 ```
 
 Choose the workspace and endpoint deliberately. Prompts can include workspace text, selected skill contents, attachments and tool output. A forwarded port sends that data to the other machine. Keep private materials on a private local backend. The test scripts use synthetic projects.
@@ -30,7 +30,7 @@ Choose the workspace and endpoint deliberately. Prompts can include workspace te
 - With `--edit-handles` in isolated-edit mode, `write_file` can replace an existing file only after one complete `read_range` in the current turn. The default range is 100 lines, with at most 200 lines and a 4096-byte numbered preview. With `--repo-tools`, the page limit is 16 KiB including line numbers. Use `apply_patch` for an exact edit when the preview is partial. Redirect `agent diff` to a file to keep original line endings.
 - `--backend native` starts the existing in-process engine and needs compatible local files and a build with `--features cli/native`. Follow the GPU checks before starting it. Use a dedicated slot. Do not start it alongside another loaded worker.
 - Use `--plain` to force line mode. Pipes and `--json` also disable terminal control. `--json` emits one schema 1 result per input. `--events` adds ordered request, public text, usage, tool and terminal result or error rows. Host-only commands can have a null request. Sequence numbers are per process.
-- `--offline` retains the harness restriction to direct status in non-Git workspaces. Use replay for interactive model-free development.
+- `--offline` limits the agent to direct status in non-Git workspaces. Without it the client still connects to 127.0.0.1 only. [Both offline options](setup.md#offline-operation-and-storage). Use replay for interactive model-free development.
 - Session stores default to `~/.local/state/amd-engine`. Set `AMD_AGENT_HOME` to an absolute private directory outside the project. Files, prompts, tool messages and results in that directory can be sensitive. Input drafts are memory-only unless sent to an editor.
 
 ## Find an action
@@ -50,11 +50,13 @@ Choose the workspace and endpoint deliberately. Prompts can include workspace te
 | Up, Down, Ctrl+R, Ctrl+Z | Browse submitted lines, move back to the draft, search history, or undo draft edits. |
 | Page Up, Page Down, End | Read history, keep the current position through resize, return to follow mode. |
 | Ctrl+O, `/copy` | Select a recent result with Enter to expand its captured output, or show the last answer for terminal selection. |
-| Enter during a run | Queue another task. Open `/queue` to edit with Enter, remove with Delete or move with Left and Right. |
-| Alt+Enter | Stop the active turn and put a text correction first. Slash commands stay in the draft until you press Enter. Already completed effects remain in the session. |
+| Enter during a run | Queue up to 32 waiting tasks. Open `/queue` to edit with Enter, remove with Delete or move with Left and Right. With a draft, use Ctrl+P and search for Queue. |
+| Alt+Enter | Put a text correction first and stop the active turn only if the correction fits. Slash commands stay in the draft until you press Enter. Already completed effects remain in the session. |
 | Esc, Ctrl+C | Close the focused menu with Esc. Otherwise Esc stops the run. Ctrl+C interrupts a run even from a panel. An idle draft is retained. |
 
-Copy [the preferences example](../configs/cli/tui.json) into the user-owned `~/.amd-engine/tui.json` if desired. A symlink can point to a user-owned preferences file. The example maps F8 to F5 and Ctrl+K to Ctrl+P. Keys map physical input to the existing shortcut. Esc, Ctrl+C and ordinary text input are reserved. Remaps appear in `/help`. Use `NO_COLOR=1`, `--ascii`, or the high contrast preference. The hide list accepts `path`, `git`, `slots`, `model`, `effort`, `context`, `decode` and `hint`. Git ref checks run at most once per five seconds. Tracked line counts require `--trust-project` because Git filters may execute project code.
+When the queue is full, a refused task stays in the input line. You can still open the queue, search history and stop the active turn. The next task waits until you close the queue. If a confirmation needs room, remove an entry, close the queue with Esc and confirm the preview again. Esc in the preview cancels it.
+
+Copy [the preferences example](../configs/cli/tui.json) into the user-owned `~/.amd-engine/tui.json` if desired. A symlink can point to a user-owned preferences file. The example maps F8 to F5 and Ctrl+K to Ctrl+P. Keys map physical input to the existing shortcut. Esc, Ctrl+C and ordinary text input are reserved. Remaps appear in `/help`. Use `NO_COLOR=1`, `--ascii`, or the high contrast preference. The hide list accepts `path`, `git`, `slots`, `model`, `effort`, `context`, `decode`, `hint` and `probe`. Unknown fields stop startup and leave the file intact. Git ref checks run at most once per five seconds. Tracked line counts require `--trust-project` because Git filters may execute project code.
 
 ## Settings and evidence
 
@@ -69,13 +71,24 @@ Copy [the preferences example](../configs/cli/tui.json) into the user-owned `~/.
 
 Use the returned ID. Context is a next-request cap within worker capacity. It reserves no new device memory. A smaller cap needing reduction returns a preview. A confirmed compaction archives the source and checks the new prompt. Use `/snapshot` before an experiment. `/restore ID` appends a restoration to the current branch. To keep the current head untouched, run `/fork NAME` first and restore on that new branch. `/compact`, `/pin TEXT`, `/unpin TEXT` and `/clear` affect prompt history. Clear preserves files, pins, test records and previous revisions.
 
-The terminal retries a failed HTTP connection while idle. `/engine` shows session values and cached capabilities. `/engine refresh` asks the server again. The baseline server confirms template rendering only. Settings are requests for future calls. Full option readback requires the optional advertised preview contract. Missing or inconsistent advertised readback rejects the change. The generation budget and room in the actual prompt may further limit output. Settings last until session switch or process exit. `/profile` lists editable targets. Auto delegation requires an explicit request. `/model` uses normal local discovery without downloading or replacing the worker. Use `/sleep` and `/wake` only with a private native worker.
+The terminal retries a failed HTTP connection while idle, after 2, 4 and 8 seconds and then every 15, and within 2 seconds of a key. `/engine` shows session values and cached capabilities. `/engine refresh` asks the server again. The baseline server confirms template rendering only. Settings are requests for future calls. Full option readback requires the optional advertised preview contract. Missing or inconsistent advertised readback rejects the change. The generation budget and room in the actual prompt may further limit output. Settings last until session switch or process exit. `/profile` lists editable targets. Auto delegation requires an explicit request. `/model` uses normal local discovery without downloading or replacing the worker. Use `/sleep` and `/wake` only with a private native worker.
+
+The footer shows the last metadata probe. Use `/engine refresh` after a load or failure.
+The probe reads the model listing and health without a generation. “Ready” means the
+terminal accepts input. F7 shows the last completion separately. A dash means no
+measurement is available. The next request can use different options from the last
+completion. `/engine` keeps the last successful preview under `last_preview`, with
+null readback when only the template was accepted. Enter each setting once per change.
 
 Try “Welche Einstellungen sind aktiv?”, “Mach 64k und Effort low.” or “Setz den Kontext runter.” The deterministic commands use a small phrase list. `--control-tools` lets a model inspect or propose changes. Only a separate user confirmation applies its proposal. If a panel is open at the end of a turn, close it to review the proposal. The tool group is absent from role and task-pipe prompts.
 
 Use `/plan TASK` or `/review TASK` for a read-only turn. `/diff` compares the isolated tree with the initial snapshot. `/undo` previews an inverse edit and returns a key tied to the current head. Changed checkout files can block undo. Applying to disk remains a separate explicit CLI command. `/btw Hast du das getestet?` reads evidence during a run. Model-backed side questions queue behind the worker. “Teste nochmal” starts the configured check. A historical check cannot certify the current branch.
 
 Attach a snapshot file with `/attach @file with spaces.txt` or supply an explicit local path with `/attach FILE`. Inspect with `/attachments` and remove with `/detach ID`. Text, PDF, DOCX and supported images use the existing bounded attachment path. PDF and DOCX require the sandbox and parser tools. Images require a projector. No OCR or system clipboard reader is included.
+
+The branch and the changed lines in the status line come from Git. It is asked every 5 seconds while you type and less and less often while nothing changes, at most once a minute. A branch you switch elsewhere can therefore show up late, the next key brings it up within 5 seconds. With `"hide": ["git"]` in the preferences Git is not asked at all.
+
+A closed window, SIGTERM and SIGHUP end the running turn like Esc and then the client. After SIGTERM it prints the entries that were not started. The session can be continued without `/restore`. An extension call that was cut off and a hard kill during a check or tool still leave an unresolved effect.
 
 ## Local extensions
 

@@ -33,7 +33,7 @@ def arguments():
     p.add_argument("--device", type=int, required=True)
     p.add_argument("--card", required=True, help="DRM cardN identified by the operator")
     p.add_argument("--model", type=Path, required=True, help="stock first shard")
-    p.add_argument("--server", type=Path, default=Path("target/release/amd-engine-server"))
+    p.add_argument("--server", type=Path, default=Path("target/release/crimson-server"))
     p.add_argument("--client", type=Path, default=Path("target/release/bench-endpoint"))
     p.add_argument("--load-test", "--test-binary", type=Path, help="Cargo test executable for this phase")
     p.add_argument("--ctx", type=int, choices=[16384, 65536, 98304, 131072, 262144], default=65536)
@@ -160,7 +160,7 @@ def get(url):
 
 
 def driver(text):
-    return next((s for s in text.splitlines() if s.startswith("amd-engine: ") and
+    return next((s for s in text.splitlines() if s.startswith("crimson: ") and
                  "(driver " in s), None)
 
 
@@ -267,7 +267,12 @@ def variant(a, out, env, d, meta):
     if a.phase == "greedy":
         args += ["--round-log", out / "rounds.jsonl"]
         if not a.text_only:
-            env["AMD_ENGINE_TEST_TOKEN_LOG"] = str(out / "tokens.jsonl")
+            # Builds from before 2026-12-16 know only the variable.
+            usage = subprocess.run([args[0], "--help"], capture_output=True, text=True, check=True)
+            if "--test-token-log" in usage.stdout:
+                args += ["--test-token-log", out / "tokens.jsonl"]
+            else:
+                env["AMD_ENGINE_TEST_TOKEN_LOG"] = str(out / "tokens.jsonl")
     with process(args, env, log, d, meta["peaks"]) as proc:
         watchdog = supervise.Watchdog()
         for _ in range(1200):

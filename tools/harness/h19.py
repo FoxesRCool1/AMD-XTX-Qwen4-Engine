@@ -50,6 +50,15 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def packed_bytes(history):
+    from session_state import has_pack
+
+    with closing(sqlite3.connect(history.as_uri() + "?mode=ro", uri=True)) as db:
+        if not has_pack(db):
+            return 0
+        return db.execute("select coalesce(sum(length(body)),0) from state_objects").fetchone()[0]
+
+
 def cell(cli, dest, files, depth, *, host=False, repeats=REPEATS):
     dest = dest.resolve()
     dest.mkdir()
@@ -115,20 +124,22 @@ def cell(cli, dest, files, depth, *, host=False, repeats=REPEATS):
         (history,) = dest.glob("state/**/history.sqlite")
         objects = history.parent / "objects"
         before = set(objects.iterdir())
+        prior = packed_bytes(history)
         for turn, line in enumerate(commands):
             row, wall = ask(line)
             after = set(objects.iterdir())
+            packed = packed_bytes(history)
             record = {
                 "turn": turn,
                 "commit": row["commit"],
                 "wall_ms": wall,
                 "answer": row["data"]["answer"],
-                "object_bytes": sum(
+                "object_bytes": packed - prior + sum(
                     f.stat().st_size for f in after - before if f.is_file()
                 ),
             }
             print(json.dumps(record), file=out, flush=True)
-            before = after
+            before, prior = after, packed
         p.stdin.close()
         if p.wait(timeout=30):
             raise RuntimeError("agent failed")

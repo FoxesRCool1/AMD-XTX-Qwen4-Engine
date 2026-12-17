@@ -1,18 +1,29 @@
-amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
+crimson agent doctor|run|chat|resume|status|diff|cancel|apply|check
+crimson agent models list|inspect|doctor|calibrate [--json]
+  --profile engine|messages (alias for --adapter, choose the local worker with --port)
+  --render adapter|legacy|shadow (legacy and shadow require the engine protocol)
   --workspace DIR --session NAME --backend http|native|replay --port 8090
+  --adapter engine|messages (HTTP only, messages requires text chat, /apply-template and /tokenize)
+  --no-tools (text responses only, refuse tool history)
+  --probe-json (doctor only, two small synthetic generations on the selected worker)
+  --calibrate (doctor only, six synthetic streamed requests on a dedicated local worker)
   --mode read-only|isolated-edit --check python|make|node
   --effort off|low|high|xhigh --seed 11 --seconds 900 --tokens 32768
   --rounds 32 --per-call 8192 --non-stream --json --replay FILE
-  --offline (direct status only in non-Git workspaces) --diagnostics (JSON on stderr)
+  --offline (only models list or saved status outside Git, no server request or other program. Omit for inference
+    via 127.0.0.1. crimson server --offline allows inference on numeric loopback.)
+  --diagnostics (JSON on stderr)
   --spec N (native draft depth, 0 disables MTP)
   --checkpoint (native main branch, local run/chat/resume)
   --attach FILE (repeatable) --reference --tool-overlap
   --stable-tool-results (omit tool timing from new model messages)
   --repo-tools (local paged search, byte-limited reads and artifact ranges)
   --close-turns (reserve the final request and up to 512 tokens for a blocked or budget report)
+    Exit 0 means the command returned a result. Inspect status.ending and current check proof separately.
   --edit-handles (isolated-edit only, write_file needs a complete read of an existing file)
   --direct-intents (answer status, context and settings requests without the model)
-  --tool-routing off|core|all|bm25|blink|hybrid|adaptive|shadow[:MODE] (default off)
+  --tool-routing off|core|all|rules|bm25|blink|hybrid|adaptive|shadow[:MODE] (default off)
+    Uncalibrated Blink, hybrid and adaptive rankings run in shadow with BM25 active.
   --tool-cache k1|k2|k3|mixed --tool-k 5 --tool-budget 2048 --tool-catalog FILE
   --tool-assets DIR (encoder, default AMD_DECISION_ASSETS) --tool-bundle DIR
   --shadow BUNDLE (blink feature) --draft-context --draft-prefill (native)
@@ -23,8 +34,14 @@ amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
   correct WORKFLOW TEXT (stop active swarm and pin a correction)
   /merge NAME [INDEX | INDEX@ID [keep-both]]
   /pin TEXT /unpin TEXT /draft TEXT /submit /swarm [--feature] TASK /swarm2 [--feature] TASK
+  model-switch PORT [engine|messages] [--dry-run|--apply] (also /model-switch in chat)
+    Default preview keeps session data local. --apply authorizes 127.0.0.1:PORT for this session.
+    Reopen without --port. Changing a shared HTTP session never unloads its server.
+  migrate [--dry-run | --apply] (CLI only, verify an existing session, dry run by default)
   gc [--keep N] [--apply] (CLI only, preview by default)
   Chat options include --tui, --plain, --ascii, --events, --trust-project, --control-tools.
+  Sessions stay unencrypted in ~/.local/state/amd-engine or AMD_AGENT_HOME. /clear and gc keep their text.
+  crimson storage shows what they occupy. Deleting the directory of a session deletes it.
   Use --json for one result per input or --events for ordered JSON lines.
   /help /sessions [FILTER] /new [NAME] /rename TITLE /session NAME /clear /snapshot
   /engine [capabilities|refresh|undo] /model /effort LEVEL /profile [NAME]
@@ -47,4 +64,5 @@ amd-engine agent doctor|run|chat|resume|status|diff|cancel|apply|check
   Live chat (opt-in AMD_H20_LIVE=explicit|rules|shadow with --tui or --events)
   /status  /btw QUESTION  /side-cancel  /steer TEXT  /append TEXT  /queue TEXT
   /before STEP TEXT   /withdraw STEP   /stop   /live-plan [JOB] New actions require normal permissions.
+  Live follow-ups cannot use external tools, conditional retries or automatic Git actions.
   /live-resume JOB STEP resumes one unstarted queue entry after a stop. Inspect /live-plan first.

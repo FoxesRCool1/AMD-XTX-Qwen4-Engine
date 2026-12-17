@@ -130,7 +130,7 @@ impl Job<'_> {
             "End the turn without tools. Copy the following report exactly. Append one final line chosen verbatim from {} as the most useful next step.\n\n{facts}",
             json!(NEXT)
         );
-        let mut req = json!({"model":"amd-engine","max_tokens":budget.reserve,
+        let mut req = json!({"model":crate::backend::chat_model(config),"max_tokens":budget.reserve,
             "stream":self.opt.stream,"stream_options":{"include_usage":true},"seed":self.opt.seed,
             "messages":[{"role":"user","content":prompt}]});
         self.opt.configure(&mut req);

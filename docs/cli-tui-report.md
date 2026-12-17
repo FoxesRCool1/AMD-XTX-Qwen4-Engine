@@ -103,7 +103,7 @@ cargo test -p agent -p cli -p server --release --locked --offline --features cli
 git diff --check e0fff6c
 # B
 cargo build --release --locked --offline -p cli --features native,blink
-export HARNESS_CLI="$PWD/target/release/amd-engine"
+export HARNESS_CLI="$PWD/target/release/crimson"
 "$HARNESS_CLI" agent --help
 # C
 python3 -B tools/cli/controls.py

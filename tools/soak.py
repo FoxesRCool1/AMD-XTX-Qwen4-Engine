@@ -312,7 +312,7 @@ def main():
     p.add_argument("--tokens", type=int, default=1024, help="max_tokens of a turn")
     p.add_argument("--max-prompt", type=int, default=200000, help="start the conversation again past this")
     p.add_argument("--images", action="store_true")
-    p.add_argument("--process", default="amd-engine-server", help="server process name for the RSS column")
+    p.add_argument("--process", default="crimson-server", help="server process name for the RSS column")
     p.add_argument("--timeout", type=float, default=900)
     p.add_argument("--seed", type=int, default=1)
     a = p.parse_args()

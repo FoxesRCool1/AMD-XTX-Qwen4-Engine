@@ -1,18 +1,18 @@
 # Tool routing contract
 
 How the agent decides which tools a request shows, and what has to be true before one runs. Everything is off by
-default. [Results](tool-routing-report.md) · [Tasks and bars](../todo/2026-12-15-tool-routing.md)
+default. [Model-specific checks and cost comparison](harness/h00-5/step24.md) · [Results](tool-routing-report.md) · [Tasks and bars](../todo/2026-12-15-tool-routing.md)
 
 ## Use
 
 ```sh
-amd-engine agent chat --workspace "$PROJECT" --direct-intents \
+crimson agent chat --workspace "$PROJECT" --direct-intents \
     --tool-routing bm25 --tool-cache mixed --tool-catalog configs/tool-routing/catalog.json
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `--tool-routing MODE` | `off` (default), `core`, `all`, `bm25`, `blink`, `hybrid`, `adaptive`. `shadow` leaves today's tools in place and records what a candidate would have shown. `shadow:bm25` does the same next to an active mode. |
+| `--tool-routing MODE` | `off` (default), `core`, `all`, `rules`, `bm25`, `blink`, `hybrid`, `adaptive`. The last three run in shadow with BM25 active until evaluated for the main model. `shadow` leaves today's tools in place and records what a candidate would have shown. `shadow:bm25` does the same next to an active mode. |
 | `--tool-cache` | `k1` chooses at every step, `k2` (default) once per task, `k3` never changes the tool block and uses handles, `mixed` starts like `k2` and uses handles from 8,192 prompt tokens on. `--tool-routing all` is K0. |
 | `--tool-k 5 --tool-budget 2048` | Tools and schema tokens beyond the core. A needed tool that does not fit is reported as `conflict`, never shortened. |
 | `--tool-catalog FILE` | A reviewed local catalog with canned results, for development. It starts nothing and opens no connection. |
@@ -55,16 +55,18 @@ right still exists, the arguments match the schema, and for a handle the same fo
 | Undeclared name, arguments that are not an object | The turn ends as before (`--close-turns` turns it into feedback) |
 | Wrong type, range, missing or unknown field | Tool result with `error` and `executed: false`. Nothing is converted or guessed |
 | Contract changed or right withdrawn | Same, and the tool is gone from the next request |
-| The same call ID again in one turn | The stored result with `duplicate: true`. Other arguments under that ID are refused |
+| Two calls share one provider ID in a response | Reject the whole response before dispatch, including when both arguments match |
+| A later request reuses a provider ID | Recheck the new call independently. The [internal ID](harness/h00-5/step22.md) includes the generation and call index |
+| MCP timeout or lost acknowledgement during tool execution | Keep the intent pending and stop the turn. Reconcile the outcome before restoring |
 | Writer killed during a call | The call stays `pending`. The next turn refuses to start until it is resolved |
 | Third search in one step, or the same search again | Refused. The model is told to name the missing capability, with handles also which ones it can call |
 | Unknown, expired or missing handle | Refused, with the handles that work now in `usable_handles` |
 | `/new` or `/session` inside a chat | Selection, handles, found tools and MCP tools of the old session are dropped |
 | Matching tool without permission | Listed under `not_permitted` with the reason |
 | Encoder missing, slow or damaged | BM25, with the reason in `fallback` |
-| Damaged trained bundle | The `previous` version if valid, otherwise the hybrid |
+| Damaged trained bundle | The observer tries a verified `previous` head, then hybrid with Blink or BM25 without it. The active deterministic selection stays in place. |
 
-Schema keywords the local check does not know are listed by `catalog explain` as `unchecked_keywords`. Text from a
+Schema keywords the local check does not know are listed by `catalog explain` as `unchecked_keywords`. A tool with unsupported rules fails schema validation before execution. Text from a
 server is cut to 240 characters, its examples are ignored, and its claims about its own effects are not used.
 
 ## Prompt rules
@@ -91,7 +93,7 @@ Saved in the session like all others. Unknown values are null.
 
 | Kind | Fields |
 | --- | --- |
-| `tool_route`, before each request | `v, session, branch, turn, step, catalog_rev, policy_rev, variant, mode, cache, used, reason, fallback, conflict, unclear, selected, visible, selected_count, visible_count, tool_schema_tokens, tokens_estimated, router_us, embeddings`. In shadow mode also `candidate` with `variant, used, fallback, selected, tokens, unclear, router_us` |
+| `tool_route`, before each request | `v, session, branch, turn, step, catalog_rev, policy_rev, variant, mode, cache, used, reason, fallback, conflict, unclear, selected, visible, selected_count, visible_count, tool_schema_tokens, tokens_estimated, router_us, embeddings`. In shadow mode also the model-specific `quality` key and `candidate` with `applied, variant, used, fallback, selected, tokens, unclear, router_us` |
 | `tool_search` | `turn, query_terms, expansion, found, used, fallback, schema_tokens, cache, embeddings, router_us` |
 | `tool_gate` | `id, name, output` of a call that did not run |
 

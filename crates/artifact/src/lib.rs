@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const KEY: &std::ffi::CStr = c"user.amd_engine.v1";
 
 #[cfg(target_os = "linux")]
-fn tag(f: &File, kind: &str) -> io::Result<String> {
+fn identity(f: &File) -> io::Result<(u64, u64)> {
     let m = f.metadata()?;
     // SAFETY: geteuid has no preconditions.
     if !m.is_file()
@@ -23,12 +23,43 @@ fn tag(f: &File, kind: &str) -> io::Result<String> {
     {
         return Err(ErrorKind::PermissionDenied.into());
     }
-    Ok(format!("{}:{}:{kind}", m.dev(), m.ino()))
+    Ok((m.dev(), m.ino()))
+}
+
+// Most ext4 inodes have room for this value without a second block.
+// Retain the full device, inode and 256-bit object id. Only canonical
+// lowercase hashes have a binary representation. Text tags stay readable.
+#[cfg(target_os = "linux")]
+fn tag((device, inode): (u64, u64), kind: &str) -> Vec<u8> {
+    if let Some(key) = kind.strip_prefix("object:")
+        && key.len() == 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        let mut bytes = Vec::with_capacity(49);
+        bytes.push(0);
+        bytes.extend_from_slice(&device.to_le_bytes());
+        bytes.extend_from_slice(&inode.to_le_bytes());
+        for pair in key.as_bytes().chunks_exact(2) {
+            let digit = |b: u8| {
+                if b.is_ascii_digit() {
+                    b - b'0'
+                } else {
+                    b - b'a' + 10
+                }
+            };
+            bytes.push((digit(pair[0]) << 4) | digit(pair[1]));
+        }
+        bytes
+    } else {
+        format!("{device}:{inode}:{kind}").into_bytes()
+    }
 }
 
 #[cfg(target_os = "linux")]
 fn mark(f: &File, kind: &str) -> io::Result<()> {
-    let value = tag(f, kind)?;
+    let value = tag(identity(f)?, kind);
     // SAFETY: the live descriptor, terminated key and byte buffer span this call.
     if unsafe {
         libc::fsetxattr(
@@ -47,7 +78,7 @@ fn mark(f: &File, kind: &str) -> io::Result<()> {
 
 #[cfg(target_os = "linux")]
 pub fn owned(f: &File, kind: &str) -> bool {
-    let Ok(expected) = tag(f, kind) else {
+    let Ok(id) = identity(f) else {
         return false;
     };
     let mut value = [0u8; 192];
@@ -60,7 +91,15 @@ pub fn owned(f: &File, kind: &str) -> bool {
             value.len(),
         )
     };
-    n == expected.len() as isize && value[..n as usize] == *expected.as_bytes()
+    if n <= 0 {
+        return false;
+    }
+    let actual = &value[..n as usize];
+    if actual[0] == 0 {
+        actual == tag(id, kind)
+    } else {
+        actual == format!("{}:{}:{kind}", id.0, id.1).as_bytes()
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -85,6 +124,73 @@ pub fn exclusive(f: &File) -> bool {
         }
         libc::fcntl(fd, libc::F_SETOWN, 0) == 0
     }
+}
+
+/// Whether another program has this file open for writing. Also `false` where leases are unsupported.
+#[cfg(target_os = "linux")]
+pub fn being_written(f: &File) -> bool {
+    try_being_written(f).unwrap_or(false)
+}
+
+/// Distinguish a writer from a failed lease probe. Replacement requires a verified negative.
+#[cfg(target_os = "linux")]
+pub fn try_being_written(f: &File) -> io::Result<bool> {
+    let fd = f.as_raw_fd();
+    // SAFETY: integer arguments and a live descriptor. An opener that meets the short lease makes the
+    // kernel send SIGIO, which would end the process. Nothing here uses that signal.
+    unsafe {
+        libc::signal(libc::SIGIO, libc::SIG_IGN);
+        if libc::fcntl(fd, libc::F_SETLEASE, libc::F_RDLCK) != 0 {
+            let error = io::Error::last_os_error();
+            return if error.kind() == ErrorKind::WouldBlock {
+                Ok(true)
+            } else {
+                Err(error)
+            };
+        }
+        if libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(false)
+}
+
+/// Extended attributes, access lists included. Only those the system reserves for itself may be missing.
+#[cfg(target_os = "linux")]
+pub fn copy_attributes(from: &File, to: &File) -> io::Result<()> {
+    // The limits of the kernel for a list and for a value.
+    let mut names = vec![0u8; 1 << 16];
+    let mut value = vec![0u8; 1 << 16];
+    // SAFETY: live descriptors, terminated names and writable buffers of the given length.
+    let n = unsafe { libc::flistxattr(from.as_raw_fd(), names.as_mut_ptr().cast(), names.len()) };
+    if n < 0 {
+        let e = io::Error::last_os_error();
+        let none = e.raw_os_error() == Some(libc::EOPNOTSUPP);
+        return if none { Ok(()) } else { Err(e) };
+    }
+    for name in names[..n as usize].split_inclusive(|&b| b == 0) {
+        let key = std::ffi::CStr::from_bytes_with_nul(name).map_err(io::Error::other)?;
+        let failed = unsafe {
+            let len = libc::fgetxattr(
+                from.as_raw_fd(),
+                key.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+            );
+            len < 0
+                || libc::fsetxattr(
+                    to.as_raw_fd(),
+                    key.as_ptr(),
+                    value.as_ptr().cast(),
+                    len as usize,
+                    0,
+                ) != 0
+        };
+        if failed && !name.starts_with(b"security.") && !name.starts_with(b"trusted.") {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -211,4 +317,21 @@ pub fn publish(
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compact_tag_binds_identity_and_all_digest_bytes() {
+    let kind = format!("object:{}", "0f".repeat(32));
+    let bytes = tag((12, 34), &kind);
+    assert_eq!(bytes.len(), 49);
+    assert_eq!(&bytes[17..], &[15; 32]);
+    assert_ne!(bytes, tag((12, 35), &kind));
+    assert_ne!(bytes, tag((13, 34), &kind));
+    assert_ne!(bytes, tag((12, 34), &kind.replace('f', "F")));
+    assert_ne!(
+        bytes,
+        tag((12, 34), &format!("object:{}0e", "0f".repeat(31)))
+    );
+    assert_eq!(tag((12, 34), "partial:x"), b"12:34:partial:x");
 }

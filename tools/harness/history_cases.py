@@ -62,16 +62,25 @@ class HistoryCases:
         self.assertEqual(self.call("recall")["messages"][1]["content"], "A" * 800)
         self.assertEqual(self.call("recall")["pins"], ["use Vulkan"])
 
+    def unpack(self, db):
+        db.executescript("drop table journal; drop table journal_plans;")
+        # A simulated older database must really have loose projections.
+        objects = next(self.root.rglob("objects"))
+        for key, data in db.execute("select key,body from state_objects"):
+            (objects / key).write_bytes(data)
+        db.execute("drop table state_objects")
+
     def test_no_tests_and_v1_migration(self):
         self.assertFalse(self.call("check", "--check", "python")["valid"])
         self.assertFalse(self.call("status")["current"])
         with self.db() as db:
+            self.unpack(db)
             db.executescript(
                 "drop table reports; drop table retired; drop table round_timings; pragma user_version=1;"
             )
         self.call("pin", "keep current files")
         with self.db() as db:
-            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 7)
             self.assertEqual(db.execute("select count(*) from reports").fetchone()[0], 1)
         self.assertEqual(self.call("recall")["pins"], ["keep current files"])
         self.assertFalse(self.call("status")["current"])
@@ -109,6 +118,7 @@ class HistoryCases:
     def test_v2_read_and_upgrade(self):
         self.call("pin", "frozen")
         with self.db() as db:
+            self.unpack(db)
             db.executescript("drop table retired; drop table round_timings; pragma user_version=2;")
         self.assertEqual(self.call("tree")[-1]["kind"], "/pin")
         self.assertEqual(self.call("recall")["pins"], ["frozen"])
@@ -118,7 +128,7 @@ class HistoryCases:
             self.assertIsNone(db.execute("select 1 from sqlite_schema where name='round_timings'").fetchone())
         self.call("fork", "new")
         with self.db() as db:
-            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("pragma user_version").fetchone()[0], 7)
             self.assertEqual(db.execute("select count(*) from round_timings").fetchone()[0], 0)
         self.assertEqual(self.call("tree")[-1]["heads"], ["main", "new"])
 
@@ -183,12 +193,22 @@ class HistoryCases:
             self.assertEqual(db.execute("select count(*) from retired").fetchone()[0], 0)
         self.call("pin", "discard this")
         head = self.call("tree")[-1]
-        next(self.root.rglob(head["state"])).write_text("broken")
+        with self.db() as db:
+            db.execute("update state_objects set body=? where key=?", (b"broken", head["state"]))
+            db.commit()
         self.rejected("recall")
         self.assertEqual(self.call("tree")[-1], head)
         self.assertEqual(self.call("recall", str(good))["pins"], ["no network"])
         self.call("restore", str(good))
         self.assertEqual(self.call("recall")["pins"], ["no network"])
+
+    def test_empty_workspace_cannot_replace_lost_packed_history(self):
+        self.call("pin", "do not lose")
+        self.call("gc", "--keep", "1", "--apply")
+        history = next(self.root.rglob("history.sqlite"))
+        history.unlink()
+        self.assertIn(b"missing", self.rejected("pin", "replacement"))
+        self.assertFalse(history.exists())
 
     def test_collection_interlocks_and_shared_blobs(self):
         file = self.project / "a.py"

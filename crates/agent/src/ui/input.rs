@@ -45,122 +45,6 @@ impl Ui {
         self.filter.clear();
         self.dirty = true;
     }
-    pub(super) fn submit(&mut self, line: String, correct: bool) {
-        if line.trim().is_empty() {
-            return;
-        }
-        if self.queue.len() >= 32 {
-            self.notice = "Queue full, edit /queue".into();
-            return;
-        }
-        if let Some((_, key)) = ACTIONS
-            .iter()
-            .find(|(_, key)| line == *key || (key.ends_with(' ') && line.starts_with(*key)))
-        {
-            self.recent.retain(|s| s != key);
-            self.recent.push_front((*key).into());
-            self.recent.truncate(5);
-        }
-        if let Some(role) = line.strip_prefix("/role ")
-            && self.roles.get(role).is_some()
-        {
-            self.show_dashboard(dashboard::View::Role(role.to_owned()));
-            return;
-        }
-        if self.submit_live(&line, correct) || self.busy(&line) {
-            return;
-        }
-        if line == "/copy" {
-            self.open(
-                "Copy · select answer in terminal",
-                render::wrap(&clean(&self.answer), self.w.saturating_sub(2).max(1))
-                    .into_iter()
-                    .map(|line| (line, String::new()))
-                    .collect(),
-            );
-            return;
-        }
-        if line == "/engine" {
-            self.engine();
-            return;
-        }
-        if line == "/history" {
-            self.open(
-                "History",
-                self.history
-                    .iter()
-                    .rev()
-                    .map(|s| (s.clone(), s.clone()))
-                    .collect(),
-            );
-            return;
-        }
-        if line == "/tools" {
-            self.open(
-                "Tool results",
-                self.tools
-                    .iter()
-                    .rev()
-                    .map(|s| {
-                        let (name, body) = s.split_once('\n').unwrap_or((s, ""));
-                        (
-                            format!("{name} · {} bytes · Enter to expand", body.len()),
-                            s.clone(),
-                        )
-                    })
-                    .collect(),
-            );
-            return;
-        }
-        if line == "/queue" {
-            self.open(
-                "Queue · Del remove · Left/Right move",
-                self.queue.iter().map(|s| (s.clone(), s.clone())).collect(),
-            );
-            return;
-        }
-        if (self.running || !self.queue.is_empty())
-            && matches!(
-                line.split_whitespace().next(),
-                Some("/session" | "/new" | "/switch" | "/fork" | "/restore")
-            )
-        {
-            self.notice =
-                "Finish queued work before switching history. Ctrl+R recalls this command".into();
-            return;
-        }
-        if self.running && correct && !chat::command_line(&line) {
-            self.queue.push_front(format!("/run Correction: {line}"));
-            self.stop = true;
-            self.notice = "Correction first after stop".into();
-        } else {
-            if self.running {
-                self.notice = "Queued after active turn".into();
-            }
-            self.queue.push_back(line);
-        }
-    }
-    fn send(&mut self, correct: bool) {
-        if self.panel.starts_with("Queue") || self.queue.len() >= 32 {
-            self.notice = "Queue full".into();
-            return;
-        }
-        if correct && chat::command_line(&self.draft) {
-            self.notice = "Use Enter for commands. Draft kept.".into();
-            return;
-        }
-        self.browsing = None;
-        let line = std::mem::take(&mut self.draft);
-        self.pos = 0;
-        self.undo.clear();
-        if self.history.len() >= 256 {
-            self.history.pop_front();
-        }
-        if !line.is_empty() && !private_command(&line) && self.live_input.is_none() {
-            self.history.push_back(line.clone());
-        }
-        self.submit(line, correct);
-    }
     fn dialog(&mut self, mut k: KeyEvent) {
         if let Some(tab) = self.engine_tab
             && matches!(k.code, K::Left | K::Right)
@@ -187,7 +71,12 @@ impl Ui {
         }
         let j = self.selected;
         match k.code {
-            K::Esc => self.close_panel(),
+            K::Esc => {
+                if self.panel == "Review change" {
+                    self.pending_review = None;
+                }
+                self.close_panel();
+            }
             K::Down | K::Tab => self.selected = (j + 1) % n.max(1),
             K::Up | K::BackTab => self.selected = if j == 0 { n.saturating_sub(1) } else { j - 1 },
             K::PageDown => self.selected = (j + 10).min(n.saturating_sub(1)),
@@ -215,14 +104,25 @@ impl Ui {
                 } else {
                     self.queue.swap(j, to);
                 }
-                self.open(
-                    "Queue · Del remove · Left/Right move",
-                    self.queue.iter().map(|s| (s.clone(), s.clone())).collect(),
-                );
+                self.open_queue();
                 self.selected = to.min(self.queue.len().saturating_sub(1));
             }
             K::Enter => {
                 if let Some((_, action)) = self.matches().get(j).copied().cloned() {
+                    if self.panel == "Review change" {
+                        if action.is_empty() {
+                            if j != 0 || !self.filter.is_empty() {
+                                return;
+                            }
+                        } else if !self.enqueue(&action, Placement::Review) {
+                            // Return to the same preview after editing. Confirm again explicitly.
+                            self.open_queue();
+                            return;
+                        }
+                        self.pending_review = None;
+                        self.close_panel();
+                        return;
+                    }
                     if action.is_empty() {
                         return;
                     }
@@ -243,8 +143,6 @@ impl Ui {
                         }
                         self.save();
                         self.replace(action);
-                    } else if panel == "Review change" {
-                        self.queue.push_front(action);
                     } else if action == "/correct-now" {
                         self.send(true);
                     } else if panel.starts_with("Engine ·") && action.ends_with('=') {
@@ -262,7 +160,7 @@ impl Ui {
                     } else if let Some(s) = action.strip_prefix('@') {
                         self.insert(s);
                     } else {
-                        self.submit(action, false);
+                        self.submit(&action, false);
                     }
                 }
             }
@@ -296,8 +194,12 @@ impl Ui {
                 K::Char('5') => self.engine(),
                 K::Char('j') => self.insert("\n"),
                 K::Char('p') => self.palette(),
-                K::Char('o') => self.submit("/tools".into(), false),
-                K::Char('r') => self.submit("/history".into(), false),
+                K::Char('o') => {
+                    self.submit("/tools", false);
+                }
+                K::Char('r') => {
+                    self.submit("/history", false);
+                }
                 K::Char('u') => {
                     self.save();
                     self.replace(String::new());
@@ -318,17 +220,20 @@ impl Ui {
             match k.code {
                 K::Up | K::Down => self.browse(k.code == K::Up),
                 K::F(5) => self.engine(),
-                K::F(7) => self.submit("/status".into(), false),
-                K::F(n @ (2 | 3 | 4 | 6)) => self.submit(
-                    match n {
-                        2 => "/sessions",
-                        3 => "/context",
-                        4 => "/swarm",
-                        _ => "/skills",
-                    }
-                    .into(),
-                    false,
-                ),
+                K::F(7) => {
+                    self.submit("/status", false);
+                }
+                K::F(n @ (2 | 3 | 4 | 6)) => {
+                    self.submit(
+                        match n {
+                            2 => "/sessions",
+                            3 => "/context",
+                            4 => "/swarm",
+                            _ => "/skills",
+                        },
+                        false,
+                    );
+                }
                 K::Esc if self.running => self.stop = true,
                 K::PageUp => self.log.scroll(-8, self.w.saturating_sub(1).max(1)),
                 K::PageDown => self.log.scroll(8, self.w.saturating_sub(1).max(1)),

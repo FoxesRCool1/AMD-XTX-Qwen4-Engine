@@ -73,7 +73,7 @@ fn check_server(server: &Value) -> Result<bool, String> {
             .as_str()
             .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
     }) {
-        return Err("need server n-gram metadata and SHA-256 for alternate weights. Start amd-engine-server with --hash-weights".into());
+        return Err("need server n-gram metadata and SHA-256 for alternate weights. Start crimson server with --hash-weights".into());
     }
     Ok(true)
 }

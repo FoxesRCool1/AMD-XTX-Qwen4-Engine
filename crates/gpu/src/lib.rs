@@ -14,17 +14,15 @@
 //!   upload and [`Gpu::new`] fails with [`Error::DeviceLost`]. Transfers are checked against their buffers
 //!   when they are recorded.
 
-use ash::vk;
-use std::ffi::CStr;
-use std::fmt;
-use std::marker::PhantomData;
+#[cfg(not(test))]
+#[macro_use(eprintln)]
+extern crate stdio;
 
-/// SPIR-V of every shader in `kernels/`, one `pub const NAME: &[u8]` each.
-pub mod kernels {
-    include!(concat!(env!("OUT_DIR"), "/kernels.rs"));
-}
+use ash::vk;
+use std::{ffi::CStr, fmt, marker::PhantomData};
 
 mod error;
+pub mod kernels;
 mod matrix;
 mod memory;
 pub use matrix::window_prefill;
@@ -106,6 +104,7 @@ pub struct Gpu {
     /// Nanoseconds per timestamp tick.
     pub ts_period_ns: f64,
     pub name: String,
+    pub driver_version: u32,
     priority: bool,
     admission: Admission,
     /// `/sys/bus/pci/devices/<address>` of this card (from `VK_EXT_pci_bus_info`): the kernel's VRAM
@@ -180,7 +179,7 @@ impl Gpu {
         unsafe {
             let entry = ash::Entry::load().map_err(|e| Error::Loader(e.to_string()))?;
             let app = vk::ApplicationInfo::default()
-                .application_name(c"amd-engine")
+                .application_name(c"crimson")
                 .api_version(vk::API_VERSION_1_3);
             let instance = entry
                 .create_instance(
@@ -198,7 +197,7 @@ impl Gpu {
                 .to_string_lossy()
                 .into_owned();
             eprintln!(
-                "amd-engine: {name}, {} {} (driver {:#x}), glslang {}",
+                "crimson: {name}, {} {} (driver {:#x}), glslang {}",
                 CStr::from_ptr(driver.driver_name.as_ptr()).to_string_lossy(),
                 CStr::from_ptr(driver.driver_info.as_ptr()).to_string_lossy(),
                 props.driver_version,
@@ -363,6 +362,7 @@ impl Gpu {
                 memory_types,
                 ts_period_ns: props.limits.timestamp_period as f64,
                 name,
+                driver_version: props.driver_version,
                 priority,
                 admission: Admission::new(driver.driver_id),
                 sysfs,

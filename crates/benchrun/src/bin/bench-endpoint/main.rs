@@ -35,7 +35,7 @@ bench-endpoint: the benchmark requests of bench/PROTOCOL.md against an OpenAI en
       [--out bench/results/endpoint-STAMP.jsonl] [--expect-prompt-tokens 1307,19505,407]
       [--two-turn [--n1 8192] [--tool-result FILE] [--followup TEXT]]
 
---url      the server (amd-engine-server listens on port 8090 by default)
+--url      the server (crimson server listens on port 8090 by default)
 --model    the model name sent in each request
 --ngram FILE  local copy of the server's replacement table. Overrides AMD_ENGINE_NGRAM.
 --prompts  names of files in bench/workloads/ (NAME.json or NAME.txt), or paths with a /;

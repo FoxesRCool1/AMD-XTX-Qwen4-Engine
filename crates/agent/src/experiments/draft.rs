@@ -36,12 +36,16 @@ impl Lines {
             return Ok(Some(line));
         }
         let line = if let Some(rx) = &mut self.rx {
-            let Some(line) = rx.recv().await else {
-                return Ok(None);
-            };
-            line?
+            tokio::select! {
+                line = rx.recv() => match line {
+                    Some(line) => line?,
+                    None => return Ok(None),
+                },
+                _ = signals::stop() => return Ok(None),
+            }
         } else {
             let mut line = String::new();
+            let _waiting = signals::Waiting::new();
             if io::stdin().read_line(&mut line)? == 0 {
                 return Ok(None);
             }
@@ -61,7 +65,7 @@ impl Lines {
         loop {
             tokio::select! {
                 biased;
-                _=tokio::signal::ctrl_c()=>return Ok(None),
+                _=signals::stop()=>return Ok(None),
                 next=self.next()=>{
                     let Some(line) = next? else { return Ok(None); };
                     if line.is_empty() { continue; }
@@ -71,7 +75,7 @@ impl Lines {
                     // Ordered submission of this same draft. No other edits
                     // can replace a submitted turn while it finishes warming.
                     return tokio::select! {
-                        _=tokio::signal::ctrl_c()=>Ok(None),
+                        _=signals::stop()=>Ok(None),
                         result=&mut work=>result.map(Some),
                     };
                 },
@@ -95,6 +99,8 @@ impl Lines {
 }
 
 pub struct Draft {
+    pub source: i64,
+    pub binding: Option<String>,
     pub prepared: Option<Vec<Value>>,
     pub text: String,
     pub ids: Vec<u32>,
@@ -103,8 +109,12 @@ pub struct Draft {
 impl Experiments {
     // A mismatch must never reuse the warmed prefix. Continue the
     // submitted turn once, with the freshly rendered IDs in a cold session.
-    pub fn discard_mismatch(&self, req: &mut Value, ids: &[u32]) -> bool {
-        if self.expected.as_deref().is_some_and(|warm| warm != ids) {
+    pub fn discard_mismatch(&self, req: &mut Value, ids: &[u32], config: &Value) -> bool {
+        if self
+            .expected
+            .as_ref()
+            .is_some_and(|(binding, warm)| config["fingerprint"] != *binding || warm != ids)
+        {
             req["cache_prompt"] = json!(false);
             return true;
         }
@@ -130,6 +140,8 @@ impl Job<'_> {
             "draft prefill requires native"
         );
         let mut draft = Draft {
+            source: self.db.head,
+            binding: None,
             text: text.into(),
             prepared: None,
             ids: Vec::new(),
@@ -138,12 +150,12 @@ impl Job<'_> {
         if !self.opt.reference && history::direct(text).is_some() {
             return Ok(draft);
         }
-        let mut system = context::system_for(self.s, self.opt.policy.handles());
+        let mut system = context::system_for(self.opt.policy.handles());
         if let Some(skill) = &self.opt.policy.skill {
             system.push_str(skill);
         }
         let mut messages = vec![json!({"role":"system","content":system})];
-        messages.extend(self.s.messages.clone());
+        messages.extend(self.s.messages.to_vec());
         messages.push(json!({"role":"user","content":text}));
         if !exp.draft_prefill {
             draft.prepared = Some(messages);
@@ -152,21 +164,28 @@ impl Job<'_> {
         if exp.draft_context {
             draft.prepared = Some(messages.clone());
         }
-        let mut req = json!({"model":"amd-engine","messages":messages,"tools":self.opt.policy.shown(self.s),
+        let config = self.opt.settings.limit(self.backend.config().await?)?;
+        if config["text_only"] == true {
+            return Ok(draft);
+        }
+        let mut req = json!({"model":crate::backend::chat_model(&config),"messages":messages,"tools":self.opt.policy.shown(self.s),
             "tool_choice":"auto","max_tokens":1,"temperature":0,"seed":self.opt.seed,
             "amd_decision":{"mode":"disabled"}});
         self.opt.configure(&mut req);
         let mut projected = self.s.clone();
-        projected.anchor_pins();
+        projected.anchor_for(text);
         projected
             .book
             .render(req["messages"].as_array_mut().unwrap())?;
         let mut ids = self.backend.tokens(&req).await?;
-        let config = self.opt.settings.limit(self.backend.config().await?)?;
-        let reserve = self.opt.per_call.min(self.opt.tokens) as usize
-            + if self.opt.reference { 0 } else { 1536 };
-        let usable = (config["seq_ctx"].as_u64().context("missing seq_ctx")? as usize)
-            .saturating_sub(reserve);
+        let usable = self
+            .backend
+            .plan(
+                &config,
+                self.opt.per_call.min(self.opt.tokens),
+                self.opt.reference,
+            )?
+            .usable;
         // Compaction can write archives. Defer that entire operation until
         // submit, and never warm a prefix we already know will change.
         if usable == 0
@@ -187,6 +206,10 @@ impl Job<'_> {
                 ids = with_quote;
             }
         }
+        if !self.backend.draft_benefit(&config, ids.len())? {
+            return Ok(draft);
+        }
+        draft.binding = config["fingerprint"].as_str().map(str::to_owned);
         // One private sample, never interpreted as an answer or tool call.
         self.backend.warm(&req).await?;
         draft.ids = ids;
@@ -202,14 +225,20 @@ mod tests {
     #[test]
     fn only_a_full_token_match_allows_warm_reuse() {
         let mut req = json!({"seed":11});
+        let config = json!({"fingerprint":"original"});
         let mut exp = Experiments::default();
-        assert!(!exp.discard_mismatch(&mut req, &[4, 5]));
-        exp.expected = Some(vec![4, 5]);
-        assert!(!exp.discard_mismatch(&mut req, &[4, 5]));
+        assert!(!exp.discard_mismatch(&mut req, &[4, 5], &config));
+        exp.expected = Some(("original".into(), vec![4, 5]));
+        assert!(exp.discard_mismatch(
+            &mut req.clone(),
+            &[4, 5],
+            &json!({"fingerprint":"replacement"})
+        ));
+        assert!(!exp.discard_mismatch(&mut req, &[4, 5], &config));
         assert_eq!(req, json!({"seed":11}));
         for changed in [vec![4, 6], vec![4], vec![4, 5, 6]] {
             let mut cold = req.clone();
-            assert!(exp.discard_mismatch(&mut cold, &changed));
+            assert!(exp.discard_mismatch(&mut cold, &changed, &config));
             assert_eq!(cold, json!({"seed":11,"cache_prompt":false}));
         }
     }
@@ -259,6 +288,8 @@ mod tests {
             .prepare(async {
                 tokio::task::yield_now().await;
                 Ok(Draft {
+                    source: 0,
+                    binding: None,
                     text: "accepted".into(),
                     ids: vec![1, 2],
                     prepared: None,

@@ -254,6 +254,7 @@ mod tests {
         let mut table = std::collections::BTreeMap::new();
         let mut timings = vec![];
         let mut n = 0;
+        let mut correct = 0;
         for g in data["test"].as_array().unwrap() {
             for template in g[1].as_array().unwrap() {
                 for val in g[2].as_array().unwrap() {
@@ -264,6 +265,7 @@ mod tests {
                     let start = Instant::now();
                     let actual = route(&line, Mode::Rules, false)[0].0;
                     timings.push(start.elapsed().as_nanos());
+                    correct += usize::from(json!(actual) == g[0]);
                     assert!(g[0] != "side" || matches!(actual, Intent::Side | Intent::Clarify));
                     *table
                         .entry(format!("{} -> {}", g[0], json!(actual)))
@@ -272,7 +274,15 @@ mod tests {
                 }
             }
         }
-        assert!(n >= 300);
+        assert_eq!(n, 310);
+        let contexts = data["context"].as_array().unwrap().len() * 2;
+        assert_eq!(contexts, 60);
+        assert!(100 * correct >= 97 * n, "H20 routing {correct}/{n}");
+        println!(
+            "{}",
+            json!({"suite":"h20-rules","correct":correct,"total":n,
+            "threshold_percent":97,"context_cases":contexts,"synthetic":true})
+        );
         timings.sort();
         println!(
             "synthetic {n} rules p95_ns={} {table:?}",

@@ -2,7 +2,7 @@
 //! the benchmark prompts. The model crate also checks for renamed pairs in the model directories.
 //!
 //! Model: `AMD_ENGINE_MODEL` if set (and nothing else then), otherwise the first that exists of
-//! `./models/`, the build checkout's `models/`, `$XDG_DATA_HOME/amd-engine/`
+//! `./models/`, the build checkout's `models/` (source builds only), `$XDG_DATA_HOME/amd-engine/`
 //! (`~/.local/share/amd-engine/`) and `~/Downloads/`.
 //! Projector: `AMD_MMPROJ` if set, otherwise beside the model, then the same directories.
 //! DFlash2 drafter (optional): `AMD_DFLASH` if set, otherwise beside the model or in the same directories,
@@ -10,7 +10,7 @@
 //! Reference build of llama.cpp (parity tests only): `AMD_ENGINE_LLAMA_REF`, otherwise
 //! `~/llama.cpp-qwen4/build-ref`.
 //! Prompts: `AMD_ENGINE_WORKLOADS` if set, then `./bench/workloads/`, then `bench/workloads/` of the
-//! checkout this crate was built from.
+//! checkout this crate was built from (source builds only).
 
 use std::path::{Path, PathBuf};
 
@@ -25,17 +25,24 @@ fn env_path(key: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Portable XTX bundles must never search or disclose the builder's checkout.
+/// Cargo tracks changes to option_env! when switching between build modes.
+pub fn build_checkout() -> Option<&'static Path> {
+    if option_env!("AMD_ENGINE_PORTABLE").is_some() {
+        return None;
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2)
+}
+
 /// Dedicated model directories, in search order. Downloads is a fallback for known filenames only.
 pub fn model_dirs() -> Vec<PathBuf> {
     let home = env_path("HOME");
     let mut dirs = vec![PathBuf::from("models")];
     // Cargo runs each test in its crate directory. Keep an explicit cwd-local
     // model first, then try the same checkout fallback as the benchmark prompts.
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap();
-    if std::env::current_dir().as_deref().ok() != Some(checkout) {
+    if let Some(checkout) = build_checkout()
+        && std::env::current_dir().as_deref().ok() != Some(checkout)
+    {
         dirs.push(checkout.join("models"));
     }
     if let Some(share) =
@@ -168,7 +175,9 @@ pub fn reference_build() -> PathBuf {
 pub fn workload_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = env_path("AMD_ENGINE_WORKLOADS").into_iter().collect();
     dirs.push(PathBuf::from("bench/workloads"));
-    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/workloads"));
+    if let Some(checkout) = build_checkout() {
+        dirs.push(checkout.join("bench/workloads"));
+    }
     dirs
 }
 
@@ -213,22 +222,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checkout_models_are_visible_from_a_crate() {
-        let dirs = data_dirs();
-        assert_eq!(dirs[0], Path::new("models"));
+    fn checkout_fallback_is_only_for_source_builds() {
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
+            .ancestors()
+            .nth(2)
             .unwrap();
-        assert!(
-            dirs.iter()
-                .any(|dir| std::path::absolute(dir).unwrap() == checkout.join("models"))
+        let dirs = model_dirs();
+        assert_eq!(dirs[0], Path::new("models"));
+        let source = option_env!("AMD_ENGINE_PORTABLE").is_none();
+        assert_eq!(dirs.contains(&checkout.join("models")), source);
+        assert_eq!(
+            workload_dirs().contains(&checkout.join("bench/workloads")),
+            source
         );
     }
 
     #[test]
     fn tracked_prompts_are_found() {
+        if option_env!("AMD_ENGINE_PORTABLE").is_some() {
+            assert_eq!(
+                workload_dirs().last().unwrap(),
+                Path::new("bench/workloads")
+            );
+            return;
+        }
         for name in ["copy", "reason", "long", "long80k", "novel", "doc"] {
             assert!(prompt_path(name).is_file(), "{name}");
         }

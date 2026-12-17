@@ -18,7 +18,7 @@ env = dict(
     AMD_DECISION_ASSETS="runs/decision/assets",
 )
 args = [
-    os.getenv("HARNESS_CLI", "target/release/amd-engine"),
+    os.getenv("HARNESS_CLI", "target/release/crimson"),
     "agent",
     "chat",
     "--json",

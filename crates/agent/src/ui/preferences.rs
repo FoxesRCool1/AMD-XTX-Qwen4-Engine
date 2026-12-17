@@ -79,6 +79,23 @@ impl Preferences {
         file.take(32768).read_to_end(&mut bytes)?;
         ensure!(bytes.len() < 32768, "preferences must be under 32 KiB");
         let mut settings: Self = serde_json::from_slice(&bytes)?;
+        for key in &settings.hide {
+            ensure!(
+                matches!(
+                    key.as_str(),
+                    "path"
+                        | "git"
+                        | "slots"
+                        | "model"
+                        | "effort"
+                        | "context"
+                        | "decode"
+                        | "hint"
+                        | "probe"
+                ),
+                "unknown status field {key:?}"
+            );
+        }
         for (physical, mapped) in &settings.keys {
             let key = parse(physical)?;
             let target = parse(mapped)?;

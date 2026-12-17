@@ -88,7 +88,6 @@ impl Vit {
         r.barrier();
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn ln(
         &self,
         r: &mut Recorder<'_>,

@@ -22,6 +22,18 @@ class Matrix(unittest.TestCase):
             for i, s in enumerate(("one", "two", "one", "two"))
         ]
 
+    def test_profile_accounting(self):
+        profile = {"adapter": "engine", "model_hash": "one", "schema_delta": 32}
+        read = matrix.trials.profile_rows
+        one = ("request", {"evaluation": profile}, 1)
+        old = ("request", {}, 2)
+        assert read([old]) == {}
+        self.assertEqual(read([one, one])["request_profiles"], [profile] * 2)
+        with self.assertRaises(ValueError):
+            read([one, old])
+        with self.assertRaises(ValueError):
+            read([one, ("request", {"evaluation": dict(profile, model_hash="two")}, 2)])
+
     def test_schedule(self):
         for mode, arms in matrix.ARMS.items():
             jobs = list(matrix.jobs(mode, self.cases))

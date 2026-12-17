@@ -17,6 +17,7 @@ const LOAD: Duration = Duration::from_secs(5);
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Off,
+    Rules,
     Bm25,
     Blink,
     Hybrid,
@@ -25,6 +26,7 @@ pub enum Mode {
 impl Mode {
     pub fn parse(s: &str) -> Result<Self> {
         Ok(match s {
+            "rules" => Self::Rules,
             "off" => Self::Off,
             "bm25" => Self::Bm25,
             "blink" => Self::Blink,
@@ -35,6 +37,7 @@ impl Mode {
     }
     pub fn arm(self) -> &'static str {
         match self {
+            Self::Rules => "rules",
             Self::Off => "R0",
             Self::Bm25 => "C",
             Self::Blink => "D",
@@ -42,8 +45,8 @@ impl Mode {
             Self::Adaptive => "F",
         }
     }
-    fn encoder(self) -> bool {
-        !matches!(self, Self::Off | Self::Bm25)
+    pub fn encoder(self) -> bool {
+        !matches!(self, Self::Off | Self::Rules | Self::Bm25)
     }
 }
 
@@ -70,7 +73,8 @@ pub struct Ranker {
     snapshot: Option<(String, Index)>,
     vectors: vector::Vectors,
     vectors_for: String,
-    worker: Option<vector::Worker>,
+    blink: bool,
+    pub(crate) worker: Option<vector::Worker>,
     head: Option<Head>,
     head_note: Option<String>,
     /// Wait for one embedding. The first use also waits for the weights.
@@ -81,10 +85,17 @@ pub struct Ranker {
 impl Ranker {
     /// Nothing is loaded before the first request that needs it.
     pub fn encoder(&mut self, assets: Option<PathBuf>) -> Result<()> {
+        // Invalidate before opening the replacement, even if its thread fails.
+        self.worker = None;
+        self.blink = assets.is_some();
+        self.vectors = vector::Vectors::default();
+        self.vectors_for.clear();
+        self.last = None;
         self.worker = Some(vector::Worker::start(assets)?);
         Ok(())
     }
     pub fn bundle(&mut self, dir: &std::path::Path) {
+        self.head = None;
         match Head::load(dir) {
             Ok((h, note)) => (self.head, self.head_note) = (Some(h), note),
             Err(e) => self.head_note = Some(format!("{e:#}")),
@@ -120,6 +131,9 @@ impl Ranker {
     }
 
     pub fn rank(&mut self, snap: &Snapshot, access: &Access, query: &str, mode: Mode) -> Ranking {
+        if mode == Mode::Rules {
+            return rules(snap, access, query);
+        }
         if self.snapshot.as_ref().is_none_or(|(h, _)| *h != snap.hash) {
             self.snapshot = Some((snap.hash.clone(), Index::new(&snap.entries)));
         }
@@ -188,6 +202,9 @@ impl Ranker {
     ) -> Result<(), String> {
         let missing = || self.head_note.clone().unwrap_or("no trained bundle".into());
         let head = self.head.as_ref().ok_or_else(missing)?;
+        if !self.blink {
+            return Err("bundle requires the pinned Blink encoder".into());
+        }
         let q = features::Query::new(query, tools);
         for r in tools.iter_mut().take(HEAD) {
             let e: &Arc<Entry> = snap.get(&r.id).ok_or("stale index")?;
@@ -203,7 +220,7 @@ fn sort(tools: &mut [Ranked], mode: Mode) {
     let key = |r: &Ranked| match mode {
         Mode::Bm25 | Mode::Off => r.bm25.map_or(f64::MIN, |x| x.1),
         Mode::Blink => r.cosine.map_or(f64::MIN, |x| x.1),
-        Mode::Hybrid => r.fused,
+        Mode::Hybrid | Mode::Rules => r.fused,
         // Probabilities lie above every fused score, so unscored tools stay behind.
         Mode::Adaptive => r.probability.map_or(r.fused, |p| 1. + f64::from(p)),
     };
@@ -213,4 +230,43 @@ fn sort(tools: &mut [Ranked], mode: Mode) {
             .then_with(|| key(b).total_cmp(&key(a)))
             .then_with(|| a.id.cmp(&b.id))
     });
+}
+
+// Deterministic baseline without corpus frequencies, vectors or fitted thresholds.
+// Match a complete identifier or synonym. Prefer the longest matching phrase.
+fn rules(snap: &Snapshot, access: &Access, query: &str) -> Ranking {
+    let words: std::collections::BTreeSet<_> = text::tokens(query).into_iter().collect();
+    let mut tools = vec![];
+    for (id, e) in &snap.entries {
+        if !access.allowed(e) {
+            continue;
+        }
+        let exact = text::mentions(query, &e.alias());
+        if e.manual && !exact {
+            continue;
+        }
+        let count = std::iter::once(&e.name)
+            .chain(&e.synonyms)
+            .map(|term| text::tokens(term))
+            .filter(|tokens| tokens.iter().all(|word| words.contains(word)))
+            .map(|tokens| tokens.len())
+            .max()
+            .unwrap_or_default();
+        if exact || count > 0 {
+            tools.push(Ranked {
+                id: id.clone(),
+                bm25: None,
+                cosine: None,
+                probability: None,
+                exact,
+                fused: count as f64,
+            });
+        }
+    }
+    sort(&mut tools, Mode::Rules);
+    Ranking {
+        tools,
+        used: Mode::Rules,
+        fallback: None,
+    }
 }

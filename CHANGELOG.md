@@ -3,7 +3,28 @@
 Measurements and the history of every subsystem are in `TODO.md` and `TODO-history.md`; this file lists
 what changes for someone who uses the engine.
 
-## Unreleased
+## 0.2.0 (2026-12-17)
+
+- The project is now Crimson. Use `crimson agent`, `crimson info` and
+  `crimson server`. Install the matching `crimson-server` beside `crimson`.
+  Existing model IDs, session directories and environment variables still work.
+
+- The experimental coding agent now stores new sessions in format 7.
+  Preview an upgrade with `crimson agent migrate` before using `--apply`.
+  Older clients require a [pre-upgrade backup](docs/harness/README.md#going-back-to-an-older-client).
+- Inspect local model profiles and preview a change with `agent model-switch PORT`.
+  Applying the change requires explicit approval. The tested 27B profile supports
+  text only. Session history survives the return to the 35B worker.
+- Reduced snapshot verification and session storage overhead. Preparing a fresh
+  Python interpreter early requires both `AMD_AGENT_PREPARE_PYTHON=1` and
+  `--check python`. Performance targets for large projects remain open.
+- [Restricted agent defaults](docs/harness/h00-5/release-defaults.md) keep edits,
+  checks and live input opt-in. Side replies cannot authorize actions. Live
+  follow-ups reject recognized unsupported requests and recheck saved instructions
+  on resume. Automatic repair and Git publication remain unavailable.
+- `agent doctor` now identifies Git demo builds. Server `--print-config` reports
+  listener policy, optional build features and the source of Side, Swarm and
+  decision settings. Package builds reject unexpected Cargo features.
 
 - Added `POST /unload`, pending counts and per-sequence context reporting with contributions
   from [Lele7663 in PR #12](https://github.com/Maggus407/AMD-Engine/pull/12).
@@ -66,7 +87,7 @@ what changes for someone who uses the engine.
   still polls GPU fences. [Testing on a second XTX](bench/PROTOCOL.md#testing-on-a-second-xtx)
   covers the portable test bundle and cloud baseline comparisons.
 
-- `amd-engine --model FILE quant-check` compares a candidate GGUF against the current
+- `crimson --model FILE quant-check` compares a candidate GGUF against the current
   UD-IQ4_XS layout without a GPU. The loader now checks each tensor's role, shape and shard.
   `tools/compare-xtx.py` compares matched XTX benchmark runs offline.
 
@@ -166,9 +187,9 @@ The first version meant to be installed by others (section U of `TODO.md`, after
 - The model is found in `./models/`, `~/.local/share/amd-engine/` or `~/Downloads/`, or named with
   `--model FILE` / `AMD_ENGINE_MODEL`. No path of the development machine is left in the server, the
   tools or the tests.
-- `amd-engine-server --help` and `--version`; an unknown option is refused instead of ignored.
+- `crimson server --help` and `--version`; an unknown option is refused instead of ignored.
 - `--device INDEX|NAME` and `--list-devices`; missing Vulkan extensions are named in the error.
-- A model file of another quantisation is refused when it is opened; `amd-engine info` and `/v1/models`
+- A model file of another quantisation is refused when it is opened; `crimson info` and `/v1/models`
   say which revision of the MTP block a file carries.
 - `--ctx 16384` and `--ctx 32768` (not measured yet).
 - `cargo test --workspace` passes without the model files.

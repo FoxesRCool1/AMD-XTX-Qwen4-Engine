@@ -147,6 +147,9 @@ impl Ui {
                 ""
             }
         ));
+        if let Some(note) = output::incomplete(proof) {
+            rows.text(note);
+        }
         let source = if m["source"] == "replay" || c["estimated"] == true {
             "REPLAY · fixture"
         } else if m.is_null() {
@@ -200,6 +203,10 @@ impl Ui {
             "Requested effort {} · preview {}",
             self.values.as_ref().map_or("-", |v| &v.effort),
             display(&self.readback["effort"])
+        ));
+        rows.text(format!(
+            "Last probe · {} · inference untested by probe",
+            display(&c["availability"]["state"])
         ));
         rows.action("Inspect context", "/context");
         rows.action("Inspect roles", "/swarm");

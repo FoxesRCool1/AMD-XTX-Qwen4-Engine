@@ -22,7 +22,7 @@ MMPROJ=$D/Qwen4-35B-A3B-mmproj-BF16.gguf
 out=$PWD/bench/results/V11-gtt-$(date +%Y%m%d-%H%M%S)
 mkdir "$out"
 start=$(date +%s)
-server=target/release/amd-engine-server
+server=target/release/crimson-server
 sha256sum "$server" > "$out/binaries.sha256"
 port=${V11_PORT:-18090}
 url=http://127.0.0.1:$port

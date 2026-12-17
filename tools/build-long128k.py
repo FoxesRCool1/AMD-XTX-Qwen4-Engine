@@ -9,7 +9,7 @@ ones and writes bench/workloads/long<TARGET / 1000>k.txt; the first 127,9xx toke
 Same shape as bench/workloads/long80k.txt (an instruction, then llama.cpp C++ source in one code block),
 but the KV cache / memory / batch / context files of ~/llama.cpp at a pinned commit, read with
 `git show` (the working tree is never touched). The text is cut at a line boundary so that the prompt,
-rendered as one user message by the engine's template (`amd-engine render`, CPU only), has
+rendered as one user message by the engine's template (`crimson render`, CPU only), has
 TARGET_TOKENS tokens: 131072 - 128000 leaves 3,072 for the 512 generated tokens and the template.
 """
 import json
@@ -38,7 +38,7 @@ INTRO = (
     "Quote short code snippets where useful.\n\n```cpp\n"
 )
 REPO = pathlib.Path(__file__).resolve().parent.parent
-CLI = REPO / "target/release/amd-engine"
+CLI = REPO / "target/release/crimson"
 OUT = REPO / "bench/workloads/long128k.txt"
 
 

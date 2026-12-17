@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic AMD-Engine cache replay. Use from repo root with a fresh dedicated server.
+"""Synthetic Crimson cache replay. Use from repo root with a fresh dedicated server.
 No GPU/network on --self-test. JSONL on stdout. No prompts or answers in our rows.
 """
 import argparse
@@ -150,7 +150,7 @@ def main():
         parser.error("use --self-test or --live with valid lengths and port")
     repo_client = Path.cwd() / "tools" / "multiagent" / "client.py"
     if not repo_client.is_file():
-        parser.error("run from AMD-Engine root, verify tools/multiagent/client.py")
+        parser.error("run from Crimson root, verify tools/multiagent/client.py")
     sys.path.insert(0, str(repo_client.parent))
     from client import Client
     return run(Client(args.port), args)

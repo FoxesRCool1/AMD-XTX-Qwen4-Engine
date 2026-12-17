@@ -31,6 +31,9 @@ impl<'w> Run<'w> {
             && let Some(f) = shop.round_log.as_mut()
         {
             write_rounds(f, &req.prompt, self.seed, &g);
+            if let Some(path) = &shop.opt.token_log {
+                crate::rounds::write_tokens(path, req.prompt.len(), self.seed, &g.tokens);
+            }
         }
         #[cfg(feature = "transfer-profile")]
         shop.g.report_transfers("request");

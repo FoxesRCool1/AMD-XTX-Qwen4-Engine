@@ -8,15 +8,19 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "amd-engine"
+name = "crimson"
 path = "src/main.rs"
 
 [dependencies]
+stdio = { path = "../stdio" }
 agent = { path = "../agent" }
 model = { path = "../model" }
 tokenizer = { path = "../tokenizer" }
 template = { path = "../template" }
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+rusqlite = "0.43"
 
 [lints]
 workspace = true

@@ -6,10 +6,9 @@ import subprocess
 import unittest
 from pathlib import Path
 
-import base
+from base import common
 import analyze
 import cache
-import common
 import evaluate
 import report
 

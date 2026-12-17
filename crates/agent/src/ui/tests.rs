@@ -178,7 +178,7 @@ fn expanding_an_untrusted_tool_result_never_executes_it() {
         ..Default::default()
     };
     ui.tools.push("/quit\n/model".into());
-    ui.submit("/tools".into(), false);
+    ui.submit("/tools", false);
     ui.tools.push("another result".into());
     ui.key(KeyEvent::new(K::Enter, M::NONE)).unwrap();
     assert!(ui.render().contains("/model"));
@@ -266,4 +266,36 @@ fn settings_review_survives_a_busy_panel_and_precedes_queued_work() {
     ui.key(KeyEvent::new(K::Enter, M::NONE)).unwrap();
     assert_eq!(ui.queue.pop_front().unwrap(), "/engine confirm exact");
     assert_eq!(ui.queue.pop_front().unwrap(), "later");
+}
+
+mod queue;
+
+#[test]
+fn tiny_terminal_measures_displayed_draft() {
+    for (ascii, draft, w, cursor) in [(true, "a\u{301}b\u{301}", 6, '|'), (false, "a\tbc", 7, '▏')]
+    {
+        let mut ui = Ui {
+            ascii,
+            w,
+            h: 2,
+            mono: true,
+            ..Default::default()
+        };
+        ui.insert(draft);
+        assert!(ui.render().contains(cursor));
+        assert_eq!(ui.draft, draft);
+    }
+}
+
+#[test]
+fn prior_check_does_not_finish_an_interrupted_job() {
+    let mut ui = Ui {
+        w: 100,
+        h: 14,
+        ..Default::default()
+    };
+    ui.finish("go",Ok(json!({"answer":"partial","live":{"outcome":"stopped"},"status":{"result":"check passed"}})));
+    let view = ui.render();
+    assert!(view.contains("Turn incomplete · stopped"));
+    assert!(!view.contains("Turn finished"));
 }

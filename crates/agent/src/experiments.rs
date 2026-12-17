@@ -9,7 +9,7 @@ pub struct Experiments {
     pub draft_context: bool,
     pub draft_prefill: bool,
     pub prepared: Option<Vec<Value>>,
-    pub expected: Option<Vec<u32>>,
+    pub expected: Option<(String, Vec<u32>)>,
     #[cfg(feature = "blink")]
     pub shadow: Option<std::sync::Arc<shadow::Shadow>>,
 }
@@ -49,9 +49,13 @@ pub fn overlap(
     s: &State,
     calls: &[wire::Call],
     args: &[Value],
+    generation: &str,
 ) -> Result<Vec<Value>> {
     if calls.len() != 2
         || calls.iter().any(|c| c.name != "read_range")
+        || args
+            .iter()
+            .any(|a| !a["path"].as_str().is_some_and(|p| s.tree.contains_key(p)))
         || args[0]["path"] == args[1]["path"]
         || args
             .iter()
@@ -61,6 +65,7 @@ pub fn overlap(
         return Ok(vec![]);
     }
     ensure!(!db.cancel.exists(), "cancelled");
+    db.save(s,"reads_intent",json!({"generation":generation,"inputs":args.iter().map(|a|hash(a.to_string())).collect::<Vec<_>>()}),false)?;
     let obj = &db.obj;
     // A failed read is the model's to see, as on the sequential path.
     let read = |a: &Value| {

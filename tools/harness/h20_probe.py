@@ -24,6 +24,31 @@ def call(port, path, body=None):
     return conn.getresponse()
 
 
+def tokens(port, body):
+    prompt = json.load(call(port, "/apply-template", body))["prompt"]
+    return json.load(call(port, "/tokenize", {"content": prompt, "parse_special": True}))["tokens"]
+
+
+def measure_prefix(port, row, old, new, side):
+    n = row["size"]
+    prior, current = tokens(port, old), tokens(port, new)
+    if len(prior) != n or len(current) != side["input"]:
+        raise RuntimeError("tokenizer_mismatch")
+    same = next((i for i, (x, y) in enumerate(zip(prior, current)) if x != y),
+                min(n, len(current)))
+    cached = side["cached"]
+    stats = side.get("h20") or {}
+    row.update(U=min(same, cached), first_diff=same, cached=cached,
+               prefill=len(current)-cached, new_tokens=len(current)-same,
+               old_replayed=max(0, same-cached) if same >= n-32 else None,
+               backend_detail=stats, copied_bytes=stats.get("copied_bytes"),
+               main_progress=(stats["main_end"]-stats["main_start"]
+                              if "main_end" in stats and "main_start" in stats else None),
+               queue_ms=side.get("queue_ms"), prompt_ms=side.get("prompt_ms"),
+               prefix_hash=digest(prior))
+    return stats
+
+
 class Probe(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -109,7 +134,7 @@ def probe(opts, proxy, directory, n):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", default="target/release/amd-engine")
+    parser.add_argument("--cli", default="target/release/crimson")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--sizes", nargs="+", type=int, default=[4096, 32768, 131072])
     options = parser.parse_args()

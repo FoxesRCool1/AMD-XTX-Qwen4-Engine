@@ -27,10 +27,15 @@ impl Router {
         if !self.owns(&c.name) {
             return Ok(());
         }
-        schema::check(&e.parameters, a)?;
+        tools::schema::validate(&e.parameters, a)?;
         let (inner, args) = self.target(&snap, scope, c, a)?;
         self.denied(&inner)?;
-        schema::check(&inner.parameters, &args)
+        // An external operation may also be reached through invoke_tool.
+        ensure!(
+            inner.native() || !live::automatic_step(),
+            "external tools are unavailable in automatic live follow-ups"
+        );
+        tools::schema::validate(&inner.parameters, &args)
             .with_context(|| format!("invalid arguments for {}", inner.alias()))?;
         if !inner.native() {
             mcp::safe_text(&args.to_string())?;
@@ -100,7 +105,7 @@ mod tests {
         let mut r = shared.lock().unwrap();
         let s = State {
             turn: 1,
-            messages: vec![json!({"role":"user","content":"find issues in the tracker"})],
+            messages: vec![json!({"role":"user","content":"find issues in the tracker"})].into(),
             ..Default::default()
         };
         r.refresh(&policy, &s, &json!({}), 0)?;

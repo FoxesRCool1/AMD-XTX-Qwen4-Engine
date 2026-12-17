@@ -3,7 +3,7 @@ use reduce::Candidate;
 
 fn request(s: &State) -> Value {
     let mut messages = vec![json!({"role":"system","content":system(s)})];
-    messages.extend(s.messages.clone());
+    messages.extend(s.messages.to_vec());
     json!({"messages":messages,"tools":[],"max_tokens":32})
 }
 fn call(id: &str, name: &str) -> Value {
@@ -45,7 +45,7 @@ fn active_pair_keeps_ids_outcome_and_middle_diagnostic() {
                 json!({"passed":false,"exit":1,"tail":long,"artifact":"original"}),
             ),
             result("b", "search", json!({"preview":"data","version":"v"})),
-        ],
+        ].into(),
         ..State::default()
     };
     for pass in reduce::PASSES {
@@ -81,9 +81,9 @@ fn five_cycles_preserve_media_corrections_and_open_groups() {
         s.messages.push(json!({"role":"assistant","content":"","tool_calls":[call("a","read_range"),call("b","search")]}));
         s.messages
             .push(result("a", "read_range", json!({"error":"file missing"})));
-        let snapshot = s.messages.clone();
+        let snapshot = s.messages.to_vec();
         assert!(s.validate_commit().is_err());
-        assert_eq!(s.messages, snapshot);
+        assert_eq!(&*s.messages, snapshot);
         s.messages
             .push(result("b", "search", json!({"preview":"nothing"})));
         s.messages
@@ -118,7 +118,7 @@ fn five_cycles_preserve_media_corrections_and_open_groups() {
             c.messages.iter().filter(|m| m["role"] == "user").count(),
             i + 2
         );
-        s.messages = c.messages;
+        s.messages = c.messages.into();
     }
 }
 
@@ -133,7 +133,8 @@ fn tight_input_preserves_completed_failure_and_recent_answer_when_possible() {
             json!({"role":"user","content":"Next"}),
             json!({"role":"assistant","content":"Latest response"}),
             json!({"role":"user","content":"Continue"}),
-        ],
+        ]
+        .into(),
         ..State::default()
     };
     for pass in [reduce::Pass::KeepLatest, reduce::Pass::Minimum] {
@@ -176,4 +177,26 @@ fn h20_pin_changes_leave_system_prefix_intact() {
     let before = system(&state);
     state.pins.push("Keep Q8".into());
     assert_eq!(before, system(&state));
+}
+
+#[test]
+fn ma08_identical_previews_keep_both_call_receipts() -> Result<()> {
+    let payload = json!({"artifact":hash("a".repeat(600)), "preview":"a".repeat(600)});
+    let s = State {
+        messages: vec![
+            json!({"role":"user","content":"read both"}),
+            json!({"role":"assistant","content":"","tool_calls":[call("a","read_range"),call("b","read_range")]}),
+            result("a","read_range",payload.clone()),
+            result("b","read_range",payload.clone())
+        ].into(),
+        ..Default::default()
+    };
+    let c = Candidate::build(&s, &request(&s), reduce::Pass::Trim, false)?.unwrap();
+    session::validate_messages(&c.messages)?;
+    assert_eq!(s.messages[2], c.messages[2]);
+    assert_eq!(c.origins[0]["original_index"], 3);
+    let shortened: Value = serde_json::from_str(c.messages[3]["content"].as_str().unwrap())?;
+    assert_eq!(shortened["artifact"], payload["artifact"]);
+    assert_eq!(shortened["truncated"], true);
+    Ok(())
 }

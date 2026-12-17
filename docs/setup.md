@@ -49,10 +49,18 @@ Save it as `models/Qwen4-35B-A3B-mmproj-BF16.gguf` and pass that path to `--mmpr
 The server and CLI use `--model` first, then `AMD_ENGINE_MODEL`. Either can point to
 the first shard or a directory. An explicit path limits the search to that location.
 
-With neither set, the engine looks in `./models/`, the build checkout's `models/` directory,
+With neither set, the engine looks in `./models/`, the build checkout's `models/` directory (source builds only),
 then `$XDG_DATA_HOME/amd-engine/`
 (usually `~/.local/share/amd-engine/`). In `~/Downloads/` it checks only the original
 filename listed above. To scan another folder, use `--model /path/to/folder`.
+
+The portable bundles from `tools/pack-xtx.sh` omit all build-checkout fallbacks.
+Use `AMD_ENGINE_WORKLOADS` or `./bench/workloads/` for named prompts. For
+the sample prompts extracted beside the executables, set
+`AMD_ENGINE_WORKLOADS="$PWD"` in that directory. The default benchmark output
+is relative to the working directory. Git commit and dirty status in the
+benchmark environment are unknown there. Record the bundle checksum and
+`crimson --version` with the run.
 
 Keep both shards together with the same prefix and the endings `-00001-of-00002.gguf`
 and `-00002-of-00002.gguf`. The loader checks the architecture, dimensions and tensor
@@ -62,20 +70,20 @@ but incomplete or incompatible, the engine reports the problem instead of silent
 switching to another directory. Projectors and DFlash drafts alone do not select a model.
 
 Only the Qwen4-35B-A3B Unsloth `UD-IQ4_XS` layout is supported. Run
-`amd-engine-server --print-config` to see the file and [resolved settings](server.md#automatic-defaults)
+`crimson server --print-config` to see the file and [resolved settings](server.md#automatic-defaults)
 without opening the GPU.
 
 The first shard includes the draft (MTP) block updated on 2026-12-07. A download from before (`513d029c…`) runs too, with fewer accepted drafts and
-so a lower decode speed. `amd-engine info` identifies the revision.
+so a lower decode speed. `crimson info` identifies the revision.
 
 ### Offline operation and storage
 
 With the files already present, run the following in the release directory.
 
 ```sh
-./amd-engine --offline --model "$AMD_ENGINE_MODEL" doctor --json
-./amd-engine-server --offline --model "$AMD_ENGINE_MODEL" --print-config
-./amd-engine-server --offline --host 127.0.0.1 --port "$PORT" --seqs 1 --spec 0
+./crimson --offline --model "$AMD_ENGINE_MODEL" doctor --json
+./crimson server --offline --model "$AMD_ENGINE_MODEL" --print-config
+./crimson server --offline --host 127.0.0.1 --port "$PORT" --seqs 1 --spec 0
 ```
 
 The CLI and server print the selected path and source locally. Native agent
@@ -88,22 +96,44 @@ complete original pair. GPU packing, shortlists and prefix caches live in
 memory. The driver may maintain its own shader cache. Set
 `MESA_SHADER_CACHE_DISABLE=true` to disable Mesa disk caching.
 
-The server accepts numeric loopback addresses in offline mode. It handles
-inference and returns tool calls to clients, which control their own execution
-and network policy. It has no provider, telemetry sender or update fetch.
-The flag is an application policy, with no OS isolation guarantee for
-drivers or clients. The [agent](harness/README.md#local-control) limits
-offline operation to direct status in non-Git workspaces.
+Neither program connects to another machine, with or without an option. They have no
+provider, telemetry sender, update or download. `--offline` is stricter and means
+two different things:
+
+| Option | What it does | Inference |
+| --- | --- | --- |
+| `crimson server --offline` | Refuses to listen on anything but a numeric loopback address such as `127.0.0.1` or `::1`. `localhost` is refused because it needs a lookup | works |
+| `crimson agent … --offline` | Answers [status questions](harness/README.md#local-control) from a saved session outside Git. No server request and no other program | refused |
+| `crimson --offline doctor` and other model commands | Nothing changes, they use no network anyway | none |
+
+For local work without the Internet start the server with `--offline` and leave the option
+out for the agent. Clients of the server control their own tools and network. The flag is an
+application policy, with no OS isolation guarantee for drivers or clients.
+
+What happens without a command of yours:
+
+| When | What |
+| --- | --- |
+| A session starts | The agent copies every accepted source file of the project into the session store, also files the model never reads |
+| The terminal is open | It reads the Git branch every five seconds and, without a server, tries 127.0.0.1 every two seconds. With `--trust-project` it counts changed lines, which can run Git filters of the project |
+| The model was used | It stays in VRAM until `/unload`, `/sleep`, `--idle-unload` or the end of the server |
+| The GPU is opened | Mesa may write its shader cache below `~/.cache` |
+
+Nothing else starts by itself: no service, timer, autostart entry or update.
+[How this was checked](harness/h00-06/side-effects.md).
 
 ```sh
-./amd-engine storage
-./amd-engine cache list --json
-./amd-engine cache clean --dry-run --json
-./amd-engine cache clean --apply
+./crimson storage
+./crimson cache list --json
+./crimson cache clean --dry-run --json
+./crimson cache clean --apply
 ```
 
 On Linux these read the same inventory under `AMD_AGENT_HOME`
 (default `~/.local/state/amd-engine`) and the selected local model.
+`categories` sums files, bytes, disk blocks, protected and reclaimable blocks for history,
+objects, attachments, caches, copies from before an upgrade and weights. Many small files
+occupy far more blocks than bytes.
 `doctor` additionally validates the layout. Check
 `model_error` and `warnings` even on successful JSON
 output. Schema 1 reports each filesystem identity once, with owner UID,
@@ -130,9 +160,9 @@ Q8_0 and Q5_1 **tables** remain unsupported. The `--kv` option controls a separa
 Check the selection without using a GPU.
 
 ```sh
-amd-engine --ngram /path/to/table.gguf quant-check
-amd-engine --ngram /path/to/table.gguf info
-amd-engine-server --ngram /path/to/table.gguf --print-config
+crimson --ngram /path/to/table.gguf quant-check
+crimson --ngram /path/to/table.gguf info
+crimson server --ngram /path/to/table.gguf --print-config
 ```
 
 The flag takes precedence over `AMD_ENGINE_NGRAM`. An invalid winning path
@@ -240,8 +270,8 @@ Paste this into a coding agent (Claude Code, Qwen Code, …) started in an empty
 machine with the card:
 
 ```text
-Set up the AMD-Engine inference engine from
-https://github.com/Maggus407/AMD-Engine on this machine and get one chat completion out
+Set up the Crimson inference engine from
+https://github.com/Maggus407/Crimson on this machine and get one chat completion out
 of it. Work step by step and stop at the first step that fails; explain what failed instead of
 working around it.
 
@@ -268,7 +298,7 @@ Steps:
    put them or whether to download them; do not download 32 GB without asking. Check their SHA-256
    against docs/setup.md. Set AMD_ENGINE_MODEL to the first shard unless it is in one of the places
    the engine looks in.
-4. Run `target/release/amd-engine info` (no GPU) and show me the output.
+4. Run `target/release/crimson info` (no GPU) and show me the output.
 5. The scripts in tools/ assume the card is card1. If it is a different cardN here, tell me, and
    use the right path in every command you run.
 6. Ask me to pin the clocks:
@@ -276,7 +306,7 @@ Steps:
 7. After my go-ahead, check the upload:
    `cargo test --release -p engine --test load -- --ignored --nocapture`
    It must end with "mismatches []".
-8. Start `target/release/amd-engine-server --port 8090 --ctx 131072` in the background, wait for
+8. Start `target/release/crimson server --port 8090 --ctx 131072` in the background, wait for
    it to listen, send one chat completion with curl, and show me the answer and the `timings`
    block (tokens per second). Check `journalctl -k` for amdgpu messages afterwards.
 9. Ask me to restore the previous clock setting. Report versions, load time, decode speed and

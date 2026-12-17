@@ -200,9 +200,11 @@ pub struct Journal {
     pub(super) db: Connection,
     pub job: i64,
     pub(super) plan: RefCell<Plan>,
+    pub(super) switch: handoff::Switch,
     pub snapshot: RefCell<Option<side::Snapshot>>,
     pub pins: RefCell<session::State>,
     pub floor: usize,
+    pub has_check: bool,
     pub active: std::cell::Cell<usize>,
     pub branch: String,
     pub session: String,
@@ -210,13 +212,25 @@ pub struct Journal {
     pub demo: Option<demo::Demo>,
 }
 
+fn persist(db: &Connection, job: i64, plan: &Plan) -> Result<()> {
+    let raw = serde_json::to_string(plan)?;
+    db.execute(
+        "INSERT INTO live_plan VALUES(?,?,?)",
+        params![job, i64::try_from(plan.revision)?, raw],
+    )?;
+    if session::schema::version(db)? >= 7 {
+        session::portable::record_plan(db, job, plan.revision, &raw)?;
+    }
+    Ok(())
+}
+
 impl Journal {
-    pub fn open(db: &Store, line: &str, state: &session::State) -> Result<Self> {
+    pub fn open(db: &Store, line: &str, state: &session::State, has_check: bool) -> Result<Self> {
         let conn = Connection::open(db.obj.0.parent().unwrap().join("history.sqlite"))?;
         conn.execute_batch("CREATE TABLE IF NOT EXISTS live_jobs(id INTEGER PRIMARY KEY, branch TEXT, head INTEGER);
              CREATE TABLE IF NOT EXISTS live_plan(job INTEGER, revision INTEGER, body TEXT NOT NULL, PRIMARY KEY(job,revision));")?;
         if let Some(args) = line.strip_prefix("/live-resume ") {
-            return Self::resume(db, state, conn, args);
+            return Self::resume(db, state, conn, args, has_check);
         }
         let tx = conn.unchecked_transaction()?;
         tx.execute(
@@ -229,18 +243,17 @@ impl Journal {
         #[cfg(feature = "h20-demo")]
         let demo = demo::Demo::open(line, &mut plan)?;
         plan.reserve(0)?;
-        tx.execute(
-            "INSERT INTO live_plan VALUES(?,0,?)",
-            params![id, serde_json::to_string(&plan)?],
-        )?;
+        persist(&tx, id, &plan)?;
         tx.commit()?;
         Ok(Self {
             db: conn,
             job: id,
             plan: RefCell::new(plan),
+            switch: Default::default(),
             snapshot: Default::default(),
             active: Default::default(),
             floor: 0,
+            has_check,
             branch: db.branch.clone(),
             session: db.id.clone(),
             pins: RefCell::new(state.pin_copy()),
@@ -256,14 +269,9 @@ impl Journal {
         candidate.propagate();
         candidate.revision += 1;
         // An identical revision is rejected by the primary key before publication.
-        self.db.execute(
-            "INSERT INTO live_plan VALUES(?,?,?)",
-            params![
-                self.job,
-                candidate.revision as i64,
-                serde_json::to_string(&candidate)?
-            ],
-        )?;
+        let tx = self.db.unchecked_transaction()?;
+        persist(&tx, self.job, &candidate)?;
+        tx.commit()?;
         self.plan.replace(candidate);
         Ok(output)
     }
@@ -299,10 +307,10 @@ impl Journal {
     }
 
     pub fn stop(&self) -> Result<()> {
-        self.write(|p| {
-            p.stopped = true;
-            Ok(())
-        })
+        // Revocation takes effect even if the journal is full or locked.
+        // A later settlement will persist the stop together with its outcome.
+        self.plan.borrow_mut().stopped = true;
+        self.write(|_| Ok(()))
     }
     pub fn stopped(&self) -> bool {
         self.plan.borrow().stopped
@@ -366,23 +374,6 @@ impl Journal {
             self.stop()?;
         }
         Ok(choice)
-    }
-
-    pub fn latest(db: &Store, job: Option<i64>) -> Result<Value> {
-        let conn = Connection::open(db.obj.0.parent().unwrap().join("history.sqlite"))?;
-        let (id, body): (i64, String) = conn
-            .query_row(
-                "SELECT job,body FROM live_plan JOIN live_jobs ON live_jobs.id=live_plan.job
-             WHERE branch=? AND (? IS NULL OR job=?) ORDER BY job DESC,revision DESC LIMIT 1",
-                params![db.branch, job, job],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .context("no live plan on this branch")?;
-        let plan: Plan = serde_json::from_str(&body)?;
-        let report = json!({"job":id,"plan":plan,"recovery":"Inspect started actions before retry. No automatic replay."});
-        #[cfg(feature = "h20-demo")]
-        let report = demo::observe(report, &plan);
-        Ok(report)
     }
 }
 

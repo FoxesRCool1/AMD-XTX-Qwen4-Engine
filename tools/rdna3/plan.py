@@ -23,7 +23,7 @@ def fixture(shared):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--server", type=Path, default=Path("target/release/amd-engine-server"))
+    parser.add_argument("--server", type=Path, default=Path("target/release/crimson-server"))
     parser.add_argument("--model", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--mmproj", type=Path, help="exercise the installed vision projector")

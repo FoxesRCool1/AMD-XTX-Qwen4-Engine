@@ -11,7 +11,7 @@ Remove private prompts, paths and credentials from logs.
 
 ## Environment
 
-- Server version and commit from `amd-engine-server --version`
+- Server version and commit from `crimson server --version`
 - GPU model, Linux distribution and kernel
 - Vulkan driver and Mesa version from the server load log
 - Shader compiler version from the load log or `glslangValidator --version` on the build host

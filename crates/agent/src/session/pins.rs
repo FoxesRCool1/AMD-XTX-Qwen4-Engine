@@ -1,5 +1,6 @@
 //! User ordinals survive compaction. Frames are committed with the transcript,
 //! never inferred by parsing user text or assistant output.
+mod focus;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -178,9 +179,18 @@ impl Pins {
                 // Preserve previously committed v1 prefixes byte for byte.
                 // Only trusted, stored frames select placement.
                 let raw = text.as_str().context("missing user text")?;
-                let trailing =
-                    frame.starts_with("[User pins v2]") || frame.starts_with("[User pins v3]");
-                *text = if trailing && !raw.is_empty() {
+                let trailing = frame.starts_with("[User reminder v1]")
+                    || frame.starts_with("[User pins v2]")
+                    || frame.starts_with("[User pins v3]");
+                *text = if let Some(rule) = frame.strip_prefix("[User lookup v1]\n") {
+                    json!(format!(
+                        "{raw}\n\nPlease follow this instruction exactly:\n{rule}"
+                    ))
+                } else if let Some(rules) = frame.strip_prefix("[User focus v1]\n") {
+                    json!(format!(
+                        "New task: Apply the following instructions. The last matching rule wins.\n{rules}\n\nInput: {raw}\n\nGive the exact answer."
+                    ))
+                } else if trailing && !raw.is_empty() {
                     json!(format!("{raw}\n\n{frame}"))
                 } else {
                     json!(format!("{frame}{raw}"))
@@ -267,13 +277,43 @@ impl State {
     }
 }
 
+impl State {
+    pub(super) fn validate_pins(&self, id: i64) -> Result<()> {
+        let b = &self.book;
+        let mut ids = std::collections::BTreeSet::new();
+        ensure!(
+            b.emitted <= b.revision && b.events.values().all(|n| (1..=b.revision).contains(n)),
+            "invalid pin revision"
+        );
+        for entry in &b.entries {
+            ensure!(
+                ids.insert(&entry.id)
+                    && (1..=b.revision).contains(&entry.revision)
+                    && (0..=id).contains(&entry.source),
+                "invalid pin entry"
+            );
+        }
+        let active = b.entries.iter().filter(|e| e.active);
+        ensure!(
+            active.clone().map(|e| &e.text).eq(self.pins.iter()),
+            "pin status mismatch"
+        );
+        let sources = active
+            .filter(|e| e.source > 0)
+            .map(|e| (e.text.clone(), e.source))
+            .collect::<BTreeMap<_, _>>();
+        ensure!(sources == self.pin_sources, "pin source mismatch");
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn ask(state: &mut State) -> Vec<Value> {
         state.anchor_pins();
         state.messages.push(json!({"role":"user","content":"test"}));
-        let mut out = state.messages.clone();
+        let mut out = state.messages.to_vec();
         state.book.render(&mut out).unwrap();
         out
     }
@@ -312,14 +352,14 @@ mod tests {
         assert_eq!(s.pins, ["only Vulkan"]);
         let previous = ask(&mut s);
         s.book = s.book.compacted(s.messages.len());
-        let mut compact = s.messages.clone();
+        let mut compact = s.messages.to_vec();
         s.book.render(&mut compact).unwrap();
         assert_eq!(compact[1]["content"], "test");
         assert!(compact.last().unwrap().to_string().contains("only Vulkan"));
         assert!(!json!(compact).to_string().contains("im_end"));
         assert_ne!(previous, compact);
         s.update_pin("two", None, 6, "e").unwrap();
-        let mut s: State = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let mut s: State = crate::session::parts::roundtrip(&s);
         let last = ask(&mut s);
         let text = last.last().unwrap()["content"].as_str().unwrap();
         assert!(text.contains("\"active\":[]") && text.contains("\"revoked\":[\"two\"]"));

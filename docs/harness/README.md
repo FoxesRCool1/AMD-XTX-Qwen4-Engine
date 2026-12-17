@@ -1,9 +1,13 @@
-# Coding with AMD-Engine
+# Coding with Crimson
 
-The experimental `amd-engine agent` command runs an isolated editing session.
-The default client talks to one dedicated AMD-Engine process on IPv4 loopback.
+The experimental `crimson agent` command runs an isolated editing session.
+The default client talks to one dedicated Crimson process on IPv4 loopback.
 Read the [development record](progress.md) for what has actually been tested
 and the [benchmark report](results.md) and [measurements](measurements.json) for the frozen inputs and results.
+
+The [restricted release defaults](h00-5/release-defaults.md) keep ordinary sessions read-only.
+Checks require explicit permission. Python preparation, live input and Side processing are opt-in.
+Automatic Git actions and conditional repairs remain unavailable.
 
 ## Install
 
@@ -17,13 +21,51 @@ The ordinary build requires no Blink weights, network service or account.
 
 ```sh
 cargo build --locked --release -p server -p cli
-target/release/amd-engine agent --help
-target/release/amd-engine agent doctor
+target/release/crimson agent --help
+target/release/crimson agent doctor
 ```
 
-Doctor prints build features and server metadata. A null engine means the
-query did not find a compatible server. An installed sandbox still needs a
-working namespace policy. Run the process tests below to check it.
+Doctor prints build features, a filtered local worker report and any connection
+problem. A null engine means the worker is unavailable. Use the stricter
+`models inspect` for scripts that need a failing exit status. An installed
+sandbox still needs a working namespace policy.
+
+## Choose a local model profile
+
+```sh
+engine=target/release/crimson
+"$engine" agent models list --offline
+"$engine" agent models inspect --profile engine --port 8090 --json
+"$engine" agent models doctor --profile messages --port 8091
+"$engine" agent models calibrate --profile engine --port 8090
+"$engine" agent run --session text --profile messages --port 8091 "Explain memoization."
+```
+
+The list shows built-in protocols without scanning the machine. Each port
+selects one trusted worker on 127.0.0.1. Start it separately. The HTTP flag
+`--profile` is an alias for `--adapter`. Omit both to select by registered
+digest or compatible metadata. A saved [model switch](#change-the-model-for-one-session)
+takes precedence. Conflicting choices fail. In chat, `/profile` continues to
+preview session settings.
+
+Inspection and doctor return JSON. They use worker metadata, health and, for
+messages, public template and tokenizer probes. Only explicit calibration
+runs six synthetic streamed generations. It can load weights. Run it on a
+dedicated worker. The separate `models doctor --probe-json` performs two
+synthetic requests. See [step 26](h00-5/step26.md) for what the report measures.
+[Adapter guide and supported profiles](h00-5/README.md) ·
+[Release decisions and open gates](h00-5/step30.md).
+
+Use `messages` for compatible text chat without a verified tool channel.
+A missing template, collapsed system role, incompatible tool history or
+unsupported edit stops the request. Inspect the saved task with `agent recall`.
+Select a compatible worker before resuming. No remote fallback is attempted.
+
+For engine requests, `--render shadow` compares the original and adapter
+payloads before sending one request. A mismatch stops the request.
+`--render legacy` selects the original structured payload. Both keep
+current validation, permissions, session format and model binding.
+Omit the flag for the default adapter path.
 
 ## Start a session
 
@@ -34,14 +76,14 @@ GPU. For development in this checkout, follow AGENTS.md and the local safety
 protocol before running any GPU commands.
 
 ```sh
-target/release/amd-engine-server --host 127.0.0.1 --port 8090 --ctx 32768 --kv q8 --seqs 1
+target/release/crimson-server --host 127.0.0.1 --port 8090 --ctx 32768 --kv q8 --seqs 1
 ```
 
 In another terminal set DEMO_REPO to the project directory. Keep the session
 directory outside it. Pick a fresh session name to capture a newer original.
 
 ```sh
-engine=target/release/amd-engine
+engine=target/release/crimson
 "$engine" agent doctor --port 8090
 "$engine" agent chat --workspace "$DEMO_REPO" --session fix --mode isolated-edit --check python
 ```
@@ -88,16 +130,30 @@ permissions again when resuming. Read access is the default.
 Use `run 'your instruction'` for a single turn. Review the diff and evidence
 before transferring a file. Only a separate, explicit command writes to the
 original project. The command below **replaces calc.py** if its original
-version still matches. Avoid concurrent editors during this operation.
+version still matches.
 
 ```sh
 "$engine" agent apply --workspace "$DEMO_REPO" --session fix calc.py
 ```
 
-Apply checks the baseline hash and performs a same-directory rename for an
-existing file or creates a new file without overwriting an existing one.
-This is one file at a time. The baseline stays frozen. Start a new session
-after applying. The harness never commits, pushes or resets Git.
+Apply writes one file at a time and never replaces another version of it. The new file
+trades places with the current one in a single step. If an editor saved, deleted or
+replaced the file in the meantime, or has it open for writing, its version goes back and
+the command reports a conflict. Owner, mode, access list and extended attributes stay.
+A hard-linked file is refused.
+
+After a process crash the project holds the complete old or the complete new file. `agent status`
+shows the open step. Run `agent restore last`, then repeat the apply. A hidden
+`.amd-agent-…` file beside the target holds a complete version and is removed by that
+apply, unless it contains the work of another program. Then the command names it.
+Apply refuses replacement if it cannot lock the directory, check for writers with
+a file lease or exchange the files atomically. Use a local filesystem with those
+features or review the diff and transfer the changes manually. If a named draft
+ending in `.part` already exists, inspect it and move it aside before retrying.
+[Checkpoint 2 tests](h00-06/checkpoint2.md) cover these refusals.
+
+The baseline stays frozen. Start a new session after applying. The harness never commits,
+pushes or resets Git. [How this was checked](h00-06/user-work.md).
 
 ## Controls and evidence
 
@@ -114,7 +170,7 @@ after applying. The harness never commits, pushes or resets Git.
 | `--json`, `--non-stream` | One schema 1 object with session, branch, commit and data per completed command. Single-command errors exit nonzero. Chat reports an error for the affected line and continues. The default consumes incremental SSE and prints the completed result. |
 | `--replay FILE` | Local array of non-streaming OpenAI responses with finish reason and usage. Byte counts estimate prompt size in this mode. |
 | `--reference` | Skip automatic status routing, reduction and shadow decisions. For the actual H04 comparison use the frozen H04 binary. |
-| `/btw QUESTION` | Known status questions use the state report. Other questions use the last settled history without tools. From a separate process they wait for the session lease. |
+| `/btw QUESTION` | Known status questions use the state report. At idle, other questions use settled history without tools. During live generation, a [Side question](h00-5/step23.md#live-interaction-and-limits) uses a private fork or waits for Main. Another process waits for the session lease. |
 | `/tree`, `/fork NAME`, `/switch NAME`, `/restore ID` | Fork a completed revision, switch branches or restore a revision into the active branch. Use `/restore last` after an interrupted turn. Names use ASCII letters, digits, underscore or hyphen. The role- prefix is reserved. |
 | `/pin TEXT`, `/unpin TEXT`, `/recall [ID]` | Keep a condition active, remove it or inspect messages, pins, tests and attachment references at the current or a completed revision. |
 | `/compact`, `/context`, `/recall compact [SOURCE]` | Reduce the active history, inspect the token budget or read the exact messages before a rewrite. Omit SOURCE for the latest rewrite or use a source ID from `/context` → `origins`. Recall verifies the archive hash and leaves history unchanged. |
@@ -122,11 +178,12 @@ after applying. The harness never commits, pushes or resets Git.
 | `/diff ID`, `/pick ID@TARGET` | Preview incoming code since the fork and check it in isolation. Requires `--mode isolated-edit --check KIND` for pick. Only a passing candidate changes the isolated tree. |
 
 The check record includes the command, branch, snapshot, status, duration,
-bounded log hash and tail. A current passing command is evidence only for
+bounded log hash and tail. Of more than 512 KiB on one stream the middle is
+left out, and `left_out` gives the number of bytes. A current passing command is evidence only for
 that command in the isolated snapshot. Inspect any failures, skipped tests
 and output. The model's prose is unverified. A side question about the live
-user checkout requires a fresh snapshot. Ctrl+C or cancel stops a running
-turn. If status lists an unresolved tool, inspect any external effects and
+user checkout requires a fresh snapshot. Ctrl+C, SIGTERM, SIGHUP
+or cancel stops a running turn and settles a running check. If status lists an unresolved tool, inspect any external effects and
 restore a completed ID from tree before retrying. No implicit tool retries.
 
 ### Paged search and reads
@@ -180,6 +237,25 @@ its opportunities to correct an invalid or repeated call. A value of
 save a completed revision. Review the diff, then use `resume` with the
 same options to continue. Ordinary replies omit this field.
 
+Treat exit 0 as a result to inspect. A standalone `agent check --json` also exits
+0 for a reported test failure. Require both `data.valid` and `data.passed`.
+For a run whose acceptance requires a current passing check, first require the
+command itself to exit 0, then apply this filter to its JSON output.
+
+```sh
+jq -e '.data.status | .ending == null and .pending == null and
+       .current == true and .result == "check passed"' run.json
+```
+
+For `agent status --json` use `.data` in place of `.data.status`. A saved
+`ending` of `unfinished` can indicate work still in progress or a hard kill.
+A handled cancellation records `cancelled`, a broken stream records `interrupted`.
+An earlier check can remain current through either event. A check certifies
+the tested snapshot, independently of the turn outcome. In Git a changed branch
+or commit, including an empty commit, invalidates the proof. Recheck after
+upgrading from a build that recorded only the symbolic HEAD or if HEAD could
+not be resolved.
+
 The agent rejects an entire invalid group before executing any of it.
 It sends feedback for up to two such groups per turn. If the same tool
 fails twice with the same evidence, it warns the model once and refuses
@@ -201,6 +277,19 @@ Pass this option again on resume. It leaves role workflows unchanged.
 Cancellation, broken transport during normal work and unacknowledged
 external effects still interrupt the turn. Inspect pending effects before
 restoring an earlier revision.
+
+### Tool responses and interruptions
+
+The [streaming and tool contract](h00-5/step22.md) accepts calls only on
+the configured tool channel. A response with two calls that share an ID
+is rejected as a group. A later request can use the same provider ID.
+Use `call_id` in the session journal to pair a particular call with its result.
+
+After an MCP timeout, a dropped connection or a missing task-pipe receipt,
+inspect `/status` and check the target directly. A pending intent can mean
+that the operation already happened. Once the outcome is known, use
+`/restore last` to return to a complete revision. This leaves any external
+changes in place.
 
 ### Read-based editing
 
@@ -260,13 +349,48 @@ It preserves target-only edits and checks the combined snapshot. Review
 `accepted` and the check record. Only the separate CLI `apply` command
 can write a project file.
 
+### Change the model for one session
+
+Start the target on a trusted local port first. On an existing session, inspect
+the destination, capability changes, input budget and cold prefill estimate.
+The first command sends only discovery and public protocol probes. The second
+authorizes sending this session's conversation, tool schemas, results, pins and
+supported attachments to that local endpoint for rendering and future turns.
+
+```sh
+crimson agent model-switch 8091 --session demo --dry-run
+crimson agent model-switch 8091 --session demo --apply
+crimson agent chat --session demo
+```
+
+In chat use `/model-switch 8091` for the preview and `/model-switch 8091 --apply`
+to commit. Add `messages` after the port for a compatible text server that
+doesn't advertise its protocol. Use `/model` to see the destination and epoch.
+`/switch NAME` still changes history branches. All branches use the same
+model selection, even after a restore.
+
+Only numeric loopback ports are accepted. A changed identity requires another
+explicit switch. Reopen without a backend override. If the context will not
+fit, run `/compact` on the old model or reduce `--per-call` and preview again.
+An unresolved tool effect stays blocked. Inspect `/status` before recovery.
+The agent never unloads a shared HTTP worker. On a constrained card use a
+private native source or manage the server's allocation separately.
+
+With `AMD_H20_LIVE=explicit` in the TUI or `chat --events`, submit the apply
+command during a job to switch at the next safe boundary. Preview while idle.
+STOP cancels the transition and keeps the job locked. Check `/live-plan`
+for outstanding inputs. A private worker interrupted after release can stay
+asleep. Resume it explicitly with `/wake` before starting more work.
+See [step 25](h00-5/step25.md) for recovery, scope and tests.
+
 ### Local control
 
-Use `amd-engine agent status --offline --diagnostics --workspace "$PROJECT"`
+Use `crimson agent status --offline --diagnostics --workspace "$PROJECT"`
 on an existing non-Git workspace. Direct evidence questions such as
 “Did you test it?” also work. Offline mode refuses general agent tasks,
-remote providers, child processes and Git workspaces. Use the offline
-server for local inference. Direct status bypasses backend setup, even
+remote providers, child processes and Git workspaces, and names the reason.
+The server option of the same name [means something else](../setup.md#offline-operation-and-storage).
+Leave the agent's out for local inference. Direct status bypasses backend setup, even
 with the native backend selected. It checks the current branch, saved revision,
 artifact, Git HEAD and live workspace against the corresponding base or
 isolated tree. A missing proof or changed workspace yields unverified.
@@ -278,7 +402,7 @@ from the reply, whether this request compacted history, and any controller
 fallback. Its agent count describes the individual completion. Unknown
 counters are null. Keep ordinary output private.
 
-`amd-engine cache clean` previews only. Add `--apply` to remove inactive,
+`crimson cache clean` previews only. Add `--apply` to remove inactive,
 verified read memos and recognized interrupted writes. This command never
 expires history. Linux checks pinned directories, writer and reader locks,
 owner, filesystem identity, private permissions, link count, a user xattr,
@@ -316,16 +440,94 @@ again after any intervening changes. No background job runs.
 
 The collector counts references across branches and verifies retained
 objects before recording expirations. It then removes unreferenced, marked and inactive objects.
-Legacy unmarked files stay in place.
+Legacy unmarked files stay in place. Since format 6, `unused_bytes` includes
+`reusable_bytes` for packed payloads. SQLite may reuse that space internally.
+The size of the database on disk may stay the same.
 After interruption, repeat the preview to find any remaining unused objects.
 Expired rows remain in `tree` with `retained: false`. SQLite keeps the event
 log, including instructions and tool metadata. Collection cannot erase a
-session's history for privacy purposes. **The first write upgrades earlier
-databases to version 4.** Older clients refuse that version. Back up the
-entire closed session before upgrading if you need to use older binaries.
-Existing inline revisions stay readable. New revisions can share file
-maps, messages and evidence by hash. Use `agent recall` or the
+session's history for privacy purposes. `/clear` deletes nothing either. To remove
+the text, end the session and delete its directory. A new session and `/clear` print
+the path, `crimson storage` lists what each kind of file occupies.
+
+**The first write upgrades an older session to history format 7.** Older clients refuse
+that format. Before the upgrade the agent keeps the database as it was in
+`history-vN.sqlite` beside it and prints the path. Reading commands never upgrade.
+Existing inline revisions and loose objects stay readable. New state roots,
+message links and shared fields go into the same SQLite transaction as the event.
+Workspace objects, evidence, archives and attachment files remain separate.
+The hashes still identify the original bytes. Use `agent recall` or the
 [verified history reader](../../tools/harness/session_state.py) to resolve them.
+
+To check a closed session without running a model, use the same project path
+and session name as before. The first command is read-only. The second keeps a
+checked backup and upgrades only if necessary.
+
+```sh
+crimson agent migrate --workspace DIR --session NAME --dry-run
+crimson agent migrate --workspace DIR --session NAME --apply
+```
+
+Format 7 adds a [typed event and task journal](h00-5/step21.md) alongside
+the existing objects. A repeat verifies the current format. Inspect any
+`open_effects` before continuing. A tool with an unknown outcome is never
+retried by migration. In case of missing source text, damaged references or
+a newer format keep the original and use the matching client or a known
+good backup. The complete session still contains unencrypted private data.
+
+#### Going back to an older client
+
+Format 7 starts at step 21. A saved model switch requires step 25 or
+later to enforce the binding. Rendering with `--render legacy` leaves the
+database at format 7. A new format 7 session without an earlier copy
+cannot be downgraded. Use a matching client.
+
+For the format 6 fallback `h00-b-rc2`, stop all clients and check that no
+tool or Apply operation needs reconciliation. Decide whether to return to
+the state **before** migration. B cannot see subsequent turns. Rollback
+does not undo file changes or other external effects. Verify the workspace
+before continuing, especially if it changed after the copy was made.
+
+Use absolute paths. Set `SESSION` to the closed session directory, `COPY`
+to the exact backup **filename** reported by the upgrade (there may be
+multiple copies), and `RECOVERY_ROOT` to a private directory on the same
+filesystem outside the session store. Allow space for a second complete
+session. Keep the original with its objects and SQLite side files together.
+
+```sh
+set -eu
+umask 077
+: "${SESSION:?}" "${COPY:?}" "${RECOVERY_ROOT:?}"
+test -s "$SESSION/$COPY"
+test -s "$SESSION/history.sqlite"
+safe=$(mktemp -d "$RECOVERY_ROOT/rollback.XXXXXXXX")
+printf 'Original session in %s/original\n' "$safe"
+mv -T -- "$SESSION" "$safe/original"
+cp -a -- "$safe/original" "$SESSION"
+mkdir "$safe/unused"
+for name in history.sqlite history.sqlite-wal history.sqlite-shm history.sqlite-journal; do
+    if test -e "$SESSION/$name"; then mv -- "$SESSION/$name" "$safe/unused/"; fi
+done
+cp -p -- "$SESSION/$COPY" "$SESSION/history.sqlite"
+```
+
+From the **same workspace** and agent home, use the old executable for
+`agent recall --session NAME --json`, `agent tree --session NAME --json`
+and `agent diff --session NAME --json`. Compare the last turn, active pins,
+attachments, test evidence and edit before writing. On any failure stop.
+To reopen the newer line, close B, move its whole directory to a fresh
+location and move `$safe/original` back to `$SESSION`. Reopen with the
+new client. Keep both lines separate. Collection traces protected
+`history-vN.sqlite` copies. A renamed database alone is outside that
+protection. The [rollback test](h00-5/step30.md#rollback) exercises both
+B clients with a synthetic session.
+
+#### Damaged sessions
+
+If `history.sqlite` is missing, empty or damaged while other data of the session exists,
+every command stops and changes nothing. The message names the file. Put a copy of it
+back, or move the directory away to start again. Single damaged revisions can be left
+with `restore ID`. [How this was checked](h00-06/session-store.md).
 
 ### Live interaction
 
@@ -337,6 +539,13 @@ receipt ordering, live tool and decode demonstrations, resource recovery
 and the remaining acceptance failures.
 
 ### Round timings
+
+The [format 7 follow-up](h00-5/h19-followup.md) measures the default client
+and an optional way to start Python during the first model request. With
+`--check python`, set `AMD_AGENT_PREPARE_PYTHON=1` to try it. This starts
+a disposable Bubblewrap process even on eligible turns that never call
+`run_check`. It waits for dispatch before discovering tests. The default
+keeps ordinary CPython startup and avoids this extra work on text turns.
 
 The [H19 measurements](h19.md) use the same local timing records available
 in a normal agent session. With the session closed, run this query against
@@ -383,7 +592,7 @@ responses and skipped timeout retries. These still consume model rounds.
 
 Use `--stable-tool-results` on each agent invocation to keep check
 timings out of new model messages. For example, run
-`amd-engine agent run --check python --stable-tool-results "Check the tests"`.
+`crimson agent run --check python --stable-tool-results "Check the tests"`.
 The switch defaults off. It leaves existing history intact, so start a
 fresh session for comparisons.
 
@@ -476,7 +685,7 @@ for replay, multiple images or ambiguous image pads. See the
 
 ```sh
 cargo build --locked --release -p cli --features native
-target/release/amd-engine agent chat --workspace "$DEMO_REPO" --backend native --ctx 32768 --kv q8 --seqs 1
+target/release/crimson agent chat --workspace "$DEMO_REPO" --backend native --ctx 32768 --kv q8 --seqs 1
 ```
 
 Stop the dedicated HTTP instance first. Native uses the same server router
@@ -491,7 +700,7 @@ options on restart. For example, run this twice with a follow-up question
 on the second invocation.
 
 ```sh
-target/release/amd-engine agent chat --workspace "$DEMO_REPO" --session demo \
+target/release/crimson agent chat --workspace "$DEMO_REPO" --session demo \
   --backend native --ctx 131072 --kv q8 --seqs 1 --checkpoint
 ```
 
@@ -532,7 +741,7 @@ disposable Python project with an addition bug and the HTTP server running,
 use the same workspace and session for every command.
 
 ```sh
-cli=target/release/amd-engine
+cli=target/release/crimson
 "$cli" agent swarm --workspace "$DEMO_REPO" --mode isolated-edit --check python \
   'Fix integer addition in calc.py and add a unittest in a new test_calc.py'
 "$cli" agent diff --workspace "$DEMO_REPO"
@@ -564,8 +773,8 @@ tree and pins the new instruction. Review active pins and start a fresh
 workflow when ready. An old ID cannot change a newer workflow.
 
 ```sh
-target/release/amd-engine agent status --workspace "$DEMO_REPO" --json
-target/release/amd-engine agent correct --workspace "$DEMO_REPO" "$WORKFLOW" \
+target/release/crimson agent status --workspace "$DEMO_REPO" --json
+target/release/crimson agent correct --workspace "$DEMO_REPO" "$WORKFLOW" \
   'Keep the existing public signature'
 ```
 
@@ -603,8 +812,9 @@ keeping the single agent as default.
   and prompts that need compaction. No tool runs before submission.
   Use `/draft NEW TEXT` to replace a draft. Send `/submit` alone to accept
   it. A new nonempty line during warm-up cancels the old request unless
-  that line submits it. A mismatch in any prompt token at submission
-  requests a cold session. Terminal history and process inspection are
+  that line submits it. A changed session head invalidates the draft. A changed
+  worker fingerprint or prompt token requests a cold session. Measured
+  prefill savings must cover one decode before another warm-up. Terminal history and process inspection are
   outside the harness.
 * `--tool-overlap` can run two confirmed, uncached local `read_range`
   calls on different paths together. Results keep their original order.

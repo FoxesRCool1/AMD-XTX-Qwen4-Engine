@@ -42,12 +42,14 @@ impl Store {
             self.save(
                 s,
                 "apply_error",
-                json!({"path":arg,"error":e.to_string()}),
+                json!({"path":arg,"error":format!("{e:#}")}),
                 false,
-            )?;
+            )
+            .with_context(|| format!("{e:#}. The session could not record this"))?;
             return Err(e);
         }
-        self.save(s, "applied", json!({"path":arg}), true)?;
+        self.save(s, "applied", json!({"path":arg}), true)
+            .with_context(|| format!("{arg} was written, but the session could not record it"))?;
         Ok(json!({"applied":arg}))
     }
 }

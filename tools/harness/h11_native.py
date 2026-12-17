@@ -36,7 +36,7 @@ def run(arm, root):
     (project / "a.py").write_text("a = 3")
     (project / "b.py").write_text("b = 4")
     state = root / "state"
-    cli = Path(os.getenv("HARNESS_CLI", "target/release/amd-engine"))
+    cli = Path(os.getenv("HARNESS_CLI", "target/release/crimson"))
     with cli.open("rb") as file:
         binary = hashlib.file_digest(file, "sha256").hexdigest()
     cmd = [

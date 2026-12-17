@@ -181,6 +181,30 @@ fn read_only(calls: &[Value]) -> bool {
         })
 }
 
+// Exact repetition within a group of reads can share one preview. Keep
+// each call ID, artifact and position. Never deduplicate user text by value.
+fn repeated_preview(
+    message: &mut Value,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<()> {
+    let text = message["content"].as_str().context("missing result")?;
+    if text.len() < 144 {
+        return Ok(());
+    }
+    let mut out: Value = serde_json::from_str(text)?;
+    if let (Some(key), Some(preview)) = (out["artifact"].as_str(), out["preview"].as_str())
+        && preview.len() > 144
+        && key.len() == 64
+        && key.bytes().all(|b| b.is_ascii_hexdigit())
+        && !seen.insert(hash(serde_json::to_vec(&(key, preview))?))
+    {
+        out["preview"] = json!("[repeated preview, see previous identical artifact]");
+        out["truncated"] = json!(true);
+        message["content"] = json!(out.to_string());
+    }
+    Ok(())
+}
+
 impl Candidate {
     /// Each attempt starts from the original history. Indices in the expanded
     /// request differ by exactly one (the system prompt), including for media.
@@ -237,7 +261,8 @@ impl Candidate {
                 if pass != Pass::Trim && (latest != Some(i) || minimum || force) {
                     answer["content"] = json!(extract(text, minimum));
                 }
-                omit_tools = read_only(calls) || (minimum && !calls.is_empty());
+                omit_tools =
+                    (pass != Pass::Trim && read_only(calls)) || (minimum && !calls.is_empty());
                 if omit_tools {
                     answer
                         .as_object_mut()
@@ -251,10 +276,14 @@ impl Candidate {
             {
                 group.push(answer);
                 if !omit_tools {
+                    let mut previews = std::collections::BTreeSet::new();
                     for tool in &history[i + 1..end] {
                         let mut view = tool.clone();
                         if active || !fresh_only {
-                            shorten_tool(&mut view, limit)?;
+                            repeated_preview(&mut view, &mut previews)?;
+                            let optional =
+                                matches!(view["name"].as_str(), Some("search" | "document_search"));
+                            shorten_tool(&mut view, if optional { limit.min(384) } else { limit })?;
                         }
                         group.push(view);
                     }

@@ -127,6 +127,7 @@ impl Inventory {
                     ("objects", id) if docs.contains(id) => "attachment",
                     ("read-cache", _) => "cache",
                     ("", "cancel" | "history.sqlite-wal" | "history.sqlite-shm") => "transient",
+                    ("", copy) if session::schema::is_copy(copy) => "backup",
                     _ => "session",
                 };
                 let part = name.starts_with(".amd-part-");
@@ -246,6 +247,48 @@ pub(crate) fn interrupted(path: &Path) -> bool {
     })
 }
 
+/// What a person asks about, unlike `kind`, which names the rule that protects a file.
+fn category(item: &Value) -> &'static str {
+    let path = Path::new(item["path"].as_str().unwrap_or_default());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match item["kind"].as_str().unwrap_or_default() {
+        "external_weights" | "required_table" => "weights",
+        "attachment" => "attachments",
+        "cache" => "read_cache",
+        "backup" => "copies",
+        "persistent_snapshot" => "native_snapshot",
+        _ if name.starts_with("history.sqlite") => "history",
+        "session" if path.parent().is_some_and(|p| p.ends_with("objects")) => "objects",
+        _ => "other",
+    }
+}
+
+/// Files, bytes, disk blocks, and how many of those blocks stay or can go. What was just removed is gone.
+fn categories(items: &[Value]) -> Value {
+    let mut out = std::collections::BTreeMap::<&str, [u64; 4]>::new();
+    for item in items {
+        let n = |key: &str| item[key].as_u64().unwrap_or_default();
+        if n("removed_bytes") > 0 {
+            continue;
+        }
+        let row = out.entry(category(item)).or_default();
+        for (sum, value) in
+            row.iter_mut()
+                .zip([1, n("bytes"), n("allocated_bytes"), n("reclaimable_bytes")])
+        {
+            *sum += value;
+        }
+    }
+    out.into_iter()
+        .map(|(name, [files, bytes, allocated, reclaimable])| {
+            let row = json!({"files":files,"bytes":bytes,"allocated_bytes":allocated,
+                "reclaimable_bytes":reclaimable,"protected_bytes":allocated-reclaimable});
+            (name.to_owned(), row)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 pub fn inventory(external: Vec<(PathBuf, &'static str)>, apply: bool) -> Result<Value> {
     let mut inv = Inventory {
         seen: Default::default(),
@@ -269,9 +312,18 @@ pub fn inventory(external: Vec<(PathBuf, &'static str)>, apply: bool) -> Result<
     inv.items
         .sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     let sum = |k: &str| inv.items.iter().filter_map(|v| v[k].as_u64()).sum::<u64>();
+    let categories = categories(&inv.items);
+    let session = |k: &str| {
+        let rows = categories.as_object().into_iter().flatten();
+        rows.filter(|(name, _)| *name != "weights")
+            .filter_map(|(_, row)| row[k].as_u64())
+            .sum::<u64>()
+    };
     Ok(
         json!({"schema":1,"applied":apply,"file_bytes":sum("bytes"),"ram_bytes":null,"vram_bytes":null,
         "reclaimable_bytes":sum("reclaimable_bytes"),"removed_bytes":sum("removed_bytes"),
+        "sessions_in":home,"session_allocated_bytes":session("allocated_bytes"),
+        "session_protected_bytes":session("protected_bytes"),"categories":categories,
         "items":inv.items,"warnings":inv.warnings}),
     )
 }

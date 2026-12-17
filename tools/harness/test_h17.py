@@ -51,7 +51,7 @@ class Closing(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.root = self.fixture.root
         self.project = self.fixture.project
-        self.cli = Path(os.environ.get("HARNESS_CLI", "target/release/amd-engine"))
+        self.cli = Path(os.environ.get("HARNESS_CLI", "target/release/crimson"))
 
     def run_turn(self, replies, *flags, pipe=None, ok=True):
         replay = self.root / "replay"
@@ -210,7 +210,7 @@ class Closing(unittest.TestCase):
     def test_rejects_mismatched_response_ids(self):
         broken = group(WRITE, MISSING)
         broken["choices"][0]["message"]["tool_calls"][1]["id"] = "0"
-        self.assertIn("invalid tool call", self.run_turn([broken, CLAIM], ok=False))
+        self.assertIn("duplicate tool id", self.run_turn([broken, CLAIM], ok=False))
         self.assertEqual(self.fixture.call("diff")["diff"], "")
 
     def suite(self, passes):
@@ -295,13 +295,12 @@ class Closing(unittest.TestCase):
             seq, key = db.execute(
                 "select seq,state from events order by seq desc limit 1"
             ).fetchone()
-            file = next(self.root.rglob(key))
             state = report.saved(next(self.root.rglob("history.sqlite")), key)
             text = state["messages"][-1]["content"] + "\nI tested it."
             state["messages"][-1]["content"] = text
             data = json.dumps(state).encode()
             digest = report.q.sha(data)
-            file.with_name(digest).write_bytes(data)
+            db.execute("insert into state_objects values(?,?)", (digest, data))
             db.execute("update events set state=? where seq=?", (digest, seq))
             db.commit()
         output = self.root / "output"

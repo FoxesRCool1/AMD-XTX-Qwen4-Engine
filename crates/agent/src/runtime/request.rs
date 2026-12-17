@@ -2,6 +2,15 @@
 use super::*;
 use closing::until;
 
+#[derive(Debug)]
+pub(super) struct Replan;
+impl std::fmt::Display for Replan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("live input superseded the prepared turn")
+    }
+}
+impl std::error::Error for Replan {}
+
 impl Job<'_> {
     pub(super) async fn request(
         &mut self,
@@ -14,7 +23,22 @@ impl Job<'_> {
         let s = &mut *self.s;
         let db = &mut *self.db;
         let opt = self.opt;
-        let limit = req["max_tokens"].as_u64().context("max_tokens")?;
+        let requested = req["max_tokens"].as_u64().context("max_tokens")?;
+        if closing && config.is_null() {
+            return Ok(None);
+        }
+        let mut plan = self
+            .backend
+            .plan(config, requested, closing || opt.reference)?;
+        if config["streaming"] == false {
+            req["stream"] = json!(false);
+            req.as_object_mut().unwrap().remove("stream_options");
+        }
+        let mut limit = plan.output;
+        if limit != requested {
+            req["max_tokens"] = json!(limit);
+            opt.configure(&mut req);
+        }
         let prior = s.context["last"]["source"].as_i64();
         if closing && db.timing.requested() {
             db.begin_round(round);
@@ -26,7 +50,7 @@ impl Job<'_> {
             let Some(Ok(ids)) = until(deadline, self.backend.tokens(&req)).await else {
                 return Ok(None);
             };
-            if ids.len() as u64 + limit > config["seq_ctx"].as_u64().unwrap_or_default() {
+            if ids.len() > plan.usable {
                 return Ok(None);
             }
             ids
@@ -39,6 +63,9 @@ impl Job<'_> {
             else {
                 return Ok(None);
             };
+            if live::stale() {
+                return Err(Replan.into());
+            }
             ids?
         };
         if !closing && let Some(skill) = &opt.policy.skill {
@@ -59,65 +86,167 @@ impl Job<'_> {
             let before = before?.len();
             s.context["mcp"] = json!({"without":before,"with":ids.len(),"delta":ids.len() as i64-before as i64,"estimated":config["estimated"]==true});
         }
+        let schema_delta = if opt.diagnostics
+            && !closing
+            && req["tools"].as_array().is_some_and(|a| !a.is_empty())
+        {
+            let mut plain = req.clone();
+            plain["tools"] = json!([]);
+            let Some(before) = until(deadline, self.backend.tokens(&plain)).await else {
+                return Ok(None);
+            };
+            Some(ids.len() as i64 - before?.len() as i64)
+        } else {
+            None
+        };
         db.timing.template = admission
             .elapsed()
             .saturating_sub(db.timing.store - prior_store);
-        if !closing && round == 0 && opt.experiments.discard_mismatch(&mut req, &ids) {
+        if !closing && round == 0 && opt.experiments.discard_mismatch(&mut req, &ids, config) {
             db.save(s, "draft_miss", Value::Null, false)?;
         }
-        let id = format!("{}-{}-{}", db.id, db.branch, db.head + 1);
-        let mut meta = json!({"request_id":id,"branch_id":db.branch,"snapshot_id":fingerprint(&s.tree),"session_id":db.id,"turn_id":s.turn,"prompt":hash(serde_json::to_vec(&ids)?)});
-        if s.close_turns {
-            meta["closing"] = json!(closing);
-            meta["limit"] = json!(limit);
+        if !closing && live::stale() {
+            return Err(Replan.into());
         }
-        req["metadata"] = meta.clone();
-        checkpoint(&mut req, opt.experiments.checkpoint, &db.branch, closing);
-        if let Some(group) = &opt.policy.pair_group {
-            req["swarm_pair"] = json!({"group":group,"role":opt.policy.role});
-        }
-        s.counters.calls += 1;
-        db.save(s, "request", meta, false)?;
-        events::emit(&req["metadata"],"request",||json!({"input":ids.len(),"reserve":s.context["reserve"],"window":config["seq_ctx"],"estimated":config["estimated"],"role":opt.policy.role,"effort":opt.effort,"model":config["model_id"],"workspace":req["metadata"]["snapshot_id"]})).await;
-        let admission = (!closing)
-            .then(|| live::capture(db.head, &req, config))
-            .flatten();
-        if admission.is_some() && req["stream"] == true {
-            req["h20_admit"] = json!(true);
-        }
-        db.timing.sent(db.head);
-        let start = Instant::now();
-        let result = until(
-            deadline,
-            self.backend.complete_turn(&req, s.close_turns, admission),
-        )
-        .await;
-        db.timing.stop_waiting(
-            result
-                .as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .map_or(&Value::Null, |r| &r.timings),
-        );
-        let r = match result {
-            Some(Ok(reply)) => reply,
-            Some(Err(e)) if !closing => return Err(e),
-            _ => {
-                db.save(
-                    s,
-                    "abandoned",
-                    json!({"request_id":id,"timeout":result.is_none()}),
-                    false,
+        let mut retried = false;
+        let (r, id, start) = loop {
+            let id = format!("{}-{}-{}", db.id, db.branch, db.head + 1);
+            let mut meta = json!({"request_id":id,"branch_id":db.branch,"snapshot_id":fingerprint(&s.tree),"session_id":db.id,"turn_id":s.turn,"prompt":hash(serde_json::to_vec(&ids)?)});
+            if s.close_turns {
+                meta["closing"] = json!(closing);
+                meta["limit"] = json!(limit);
+            }
+            req["metadata"] = meta.clone();
+            checkpoint(
+                &mut req,
+                opt.experiments.checkpoint && config["native_checkpoint"] == true,
+                &db.branch,
+                closing,
+            );
+            if let Some(group) = &opt.policy.pair_group {
+                req["swarm_pair"] = json!({"group":group,"role":opt.policy.role});
+            }
+            s.counters.calls += 1;
+            let binding = config["fingerprint"].as_str().map(str::to_owned);
+            if binding != s.binding {
+                if closing && s.context.is_object() {
+                    s.context["cache"] = Value::Null;
+                }
+                meta["binding"] = json!(binding);
+                s.binding = binding;
+            }
+            if opt.diagnostics {
+                meta["evaluation"] = json!({
+                    "adapter":config["adapter"],"profile":config["performance_id"],
+                    "model_hash":config["model_id"].as_str().map(hash),
+                    "slots":config["seqs"].as_u64(),"window":plan.window,
+                    "input":ids.len(),"schema_delta":schema_delta,"estimated":config["estimated"]==true
+                });
+            }
+            let controller = opt.policy.route.on() || !s.decision.is_null();
+            if controller {
+                meta["controller"] = self.backend.controller_features(
+                    config,
+                    opt,
+                    plan,
+                    Some((&req["tools"], ids.len(), schema_delta)),
                 )?;
-                return Ok(None);
+            }
+            db.save(s, "request", meta, false)?;
+            events::emit(&req["metadata"],"request",||json!({"input":ids.len(),"reserve":s.context["reserve"],"window":config["seq_ctx"],"estimated":config["estimated"],"role":opt.policy.role,"effort":opt.effort,"model":config["model_id"],"workspace":req["metadata"]["snapshot_id"]})).await;
+            let admission = (!closing)
+                .then(|| live::capture(db.head, &req, config))
+                .flatten();
+            if admission.is_some() && req["stream"] == true {
+                req["h20_admit"] = json!(true);
+            }
+            db.timing.sent(db.head);
+            let start = Instant::now();
+            let result = tokio::select! {
+                biased;
+                _ = live::requested(), if !closing => {
+                    db.timing.stop_waiting(&Value::Null);
+                    db.save(s, "abandoned", json!({"request_id":id,"reason":"model switch"}),false)?;
+                    return Err(Replan.into());
+                }
+                r = until(deadline, self.backend.complete_turn(&req, s.close_turns, admission)) => r,
+            };
+            if controller {
+                self.backend
+                    .observe_attempt(config, matches!(&result, Some(Ok(_))));
+            }
+            db.timing.stop_waiting(
+                result
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .map_or(&Value::Null, |r| &r.timings),
+            );
+            match result {
+                Some(Ok(reply)) => break (reply, id, start),
+                Some(Err(e))
+                    if !closing
+                        && !retried
+                        && config["estimated"] == true
+                        && let Some(&inference::RejectedPrompt(actual)) = e.downcast_ref()
+                        && actual > ids.len() as u64 =>
+                {
+                    db.save(
+                        s,
+                        "abandoned",
+                        json!({"request_id":id,"prompt_tokens":actual}),
+                        false,
+                    )?;
+                    self.backend.check_usage(Some(actual), ids.len())?;
+                    let remaining = plan
+                        .window
+                        .saturating_sub(actual)
+                        .saturating_sub(plan.internal);
+                    ensure!(remaining > 0, Failure::ContextTooLong);
+                    let next = self
+                        .backend
+                        .plan(config, remaining.min(limit), opt.reference)?;
+                    next.check(ids.len())?;
+                    plan = next;
+                    limit = next.output;
+                    req["max_tokens"] = json!(limit);
+                    opt.configure(&mut req);
+                    // No second call if the new output cap changed the input.
+                    let Some(recount) = until(deadline, self.backend.tokens(&req)).await else {
+                        return Ok(None);
+                    };
+                    ensure!(recount? == ids, Failure::InvalidTemplate);
+                    s.context["plan"] = json!(next);
+                    s.context["reserve"] = json!(next.reserve);
+                    s.context["free"] = json!(next.usable - ids.len());
+                    retried = true;
+                }
+                Some(Err(e)) if !closing => return Err(e),
+                _ => {
+                    db.save(
+                        s,
+                        "abandoned",
+                        json!({"request_id":id,"timeout":result.is_none()}),
+                        false,
+                    )?;
+                    return Ok(None);
+                }
             }
         };
         let n = r.usage["completion_tokens"].as_u64().unwrap();
-        ensure!(
-            r.usage["prompt_tokens"]
-                .as_u64()
-                .is_none_or(|n| n as usize == ids.len()),
-            "template or tokenizer changed during generation"
-        );
+        self.backend
+            .check_usage(r.usage["prompt_tokens"].as_u64(), ids.len())?;
+        ensure!(n <= limit, "server exceeded limit");
+        if let Some(actual) = r.usage["prompt_tokens"].as_u64()
+            && !self.backend.is_replay()
+        {
+            ensure!(
+                actual <= plan.window - plan.internal - n
+                    && config["limits"]["max_input_tokens"]
+                        .as_u64()
+                        .is_none_or(|cap| actual <= cap),
+                Failure::ContextTooLong
+            );
+        }
         let cached = r.usage["prompt_tokens_details"]["cached_tokens"]
             .as_u64()
             .unwrap_or_default();
@@ -130,7 +259,11 @@ impl Job<'_> {
         }
         s.counters.cached += cached;
         context::observe(s, &r.usage, &r.timings);
-        let replay = matches!(self.backend, Backend::Replay(_));
+        let replay = self.backend.is_replay();
+        if !replay {
+            self.backend
+                .observe(config, &r, start.elapsed(), opt.policy.pair_group.is_some());
+        }
         let metrics = || {
             if replay {
                 replay::metrics(&r)
@@ -156,7 +289,6 @@ impl Job<'_> {
         s.counters.generated += n;
         s.counters.pair_rounds += r.timings["pair_rounds"].as_u64().unwrap_or_default();
         s.counters.sibling_rounds += r.timings["sibling_rounds"].as_u64().unwrap_or_default();
-        ensure!(n <= limit, "server exceeded limit");
         db.save(s,"reply",json!({"request_id":id,"usage":r.usage,"finish":r.finish,"reasoning_bytes":r.reasoning_bytes,"timings":r.timings,"visible_ms":r.visible_ms}),false)?;
         events::emit(&req["metadata"], "usage", metrics).await;
         Ok(Some(r))

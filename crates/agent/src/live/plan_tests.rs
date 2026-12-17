@@ -34,24 +34,68 @@ fn repeated_insert_cannot_rewire_another_target() {
     assert_eq!(json!(p), before);
 }
 
-#[test]
-fn invalid_changes_leave_the_journal_and_reservations_intact() {
-    let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE live_plan(job,revision,body,PRIMARY KEY(job,revision))")
-        .unwrap();
-    let j = Journal {
+fn journal(db: Connection) -> Journal {
+    Journal {
         db,
         job: 1,
         plan: Default::default(),
+        switch: Default::default(),
         snapshot: Default::default(),
         pins: Default::default(),
         floor: 0,
+        has_check: true,
         active: Default::default(),
         branch: "main".into(),
         session: "test".into(),
         #[cfg(feature = "h20-demo")]
         demo: None,
-    };
+    }
+}
+
+#[test]
+fn receipt_replay_after_reopen_reserves_once() {
+    let dir = std::env::temp_dir().join(format!("receipt-{}-{}", std::process::id(), stamp()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("history.sqlite");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE live_plan(job,revision,body,PRIMARY KEY(job,revision))")
+        .unwrap();
+    let j = journal(db);
+    j.enqueue(0, Intent::Queue, "main").unwrap();
+    j.write(|p| p.reserve(0)).unwrap();
+    let step = j.enqueue(17, Intent::Append, "check").unwrap();
+    drop(j);
+
+    // Reconnect at the durable receipt, before a result or any dispatch of step 1.
+    let j = journal(Connection::open(&path).unwrap());
+    let saved: String =
+        j.db.query_row(
+            "SELECT body FROM live_plan WHERE job=1 ORDER BY revision DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    j.plan.replace(serde_json::from_str(&saved).unwrap());
+    assert_eq!(j.enqueue(17, Intent::Append, "check").unwrap(), step);
+    assert!(j.enqueue(17, Intent::Append, "publish").is_err());
+    assert!(j.enqueue(17, Intent::Queue, "check").is_err());
+    assert!(j.next().unwrap().is_none());
+    j.complete(Phase::Completed, 91).unwrap();
+    assert_eq!(j.next().unwrap(), Some((step, "check".into())));
+    j.complete(Phase::Completed, 92).unwrap();
+    assert!(j.next().unwrap().is_none());
+    assert_eq!(j.plan.borrow().steps.len(), 2);
+    drop(j);
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn invalid_changes_leave_the_journal_and_reservations_intact() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE live_plan(job,revision,body,PRIMARY KEY(job,revision))")
+        .unwrap();
+    let j = journal(db);
     j.enqueue(0, Intent::Queue, "main").unwrap();
     j.enqueue(1, Intent::Append, "dependent").unwrap();
     let original = json!(*j.plan.borrow());
@@ -158,24 +202,15 @@ fn inserted_failure_blocks_descendants_but_preserves_queue() {
 
 #[tokio::test]
 async fn delayed_decisions_stay_on_the_job_and_cannot_overtake_a_withdrawal() {
-    use super::super::{Driver, delivery::Routed};
+    use super::super::Driver;
     use tokio::sync::oneshot;
     for action in ["append", "withdraw", "stop"] {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE live_plan(job,revision,body,PRIMARY KEY(job,revision))")
             .unwrap();
         let j = Rc::new(Journal {
-            db,
             job: 89,
-            plan: Default::default(),
-            snapshot: Default::default(),
-            pins: Default::default(),
-            floor: 0,
-            active: Default::default(),
-            branch: "main".into(),
-            session: "test".into(),
-            #[cfg(feature = "h20-demo")]
-            demo: None,
+            ..journal(db)
         });
         j.enqueue(0, Intent::Queue, "main").unwrap();
         j.write(|p| p.reserve(0)).unwrap();
@@ -188,7 +223,7 @@ async fn delayed_decisions_stay_on_the_job_and_cannot_overtake_a_withdrawal() {
         let mut driver = Driver {
             j: j.clone(),
             cancel: dir.join("cancel"),
-            backend: Backend::Http(0),
+            backend: Backend::http(0),
             mode: Mode::Rules,
             number: 0,
             start: Instant::now(),
@@ -213,7 +248,7 @@ async fn delayed_decisions_stay_on_the_job_and_cannot_overtake_a_withdrawal() {
         };
         let (issued, mut decisions) = mpsc::unbounded_channel();
         let run = driver.drive(&mut input, main, |message| {
-            let (send, receive) = oneshot::channel::<Routed>();
+            let (send, receive) = oneshot::channel::<()>();
             issued.send((message, send)).unwrap();
             Box::pin(async { receive.await.unwrap() })
         });
@@ -225,8 +260,8 @@ async fn delayed_decisions_stay_on_the_job_and_cannot_overtake_a_withdrawal() {
             if action == "withdraw" {
                 tx.send(Ok("/withdraw 1".into())).await.unwrap();
                 let (second, resolved) = decisions.recv().await.unwrap();
-                assert_eq!((first.number, second.number), (1, 2));
-                assert!(resolved.send(second).is_ok());
+                assert_eq!((first, second), (1, 2));
+                assert!(resolved.send(()).is_ok());
             }
             // The producer has ended and a newer decision may be ready.
             finish.send(()).unwrap();
@@ -236,9 +271,9 @@ async fn delayed_decisions_stay_on_the_job_and_cannot_overtake_a_withdrawal() {
             if action == "stop" {
                 tx.send(Ok("/stop".into())).await.unwrap();
                 release.closed().await;
-                assert!(release.send(first).is_err());
+                assert!(release.send(()).is_err());
             } else {
-                assert!(release.send(first).is_ok());
+                assert!(release.send(()).is_ok());
             }
         };
         let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {

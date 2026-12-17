@@ -2,33 +2,46 @@
 //! invalidates the digest, including edits, imports and map entry APIs.
 use super::*;
 use std::ops::{Deref, DerefMut};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 type Map = BTreeMap<String, String>;
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Tree {
-    files: Map,
+    files: Arc<Map>,
     #[serde(skip)]
-    digest: OnceLock<String>,
+    encoded: Arc<OnceLock<(String, Vec<u8>)>>,
 }
 
 impl Tree {
     pub fn new() -> Self {
         Self::default()
     }
+    fn encoded(&self) -> &(String, Vec<u8>) {
+        self.encoded.get_or_init(|| {
+            let bytes = serde_json::to_vec(&self.files).unwrap();
+            (hash(&bytes), bytes)
+        })
+    }
+
+    pub(crate) fn matches_bytes(&self, bytes: &[u8]) -> bool {
+        self.encoded().1 == bytes
+    }
+
+    pub(crate) fn persist(&self, obj: &Objects) -> Result<()> {
+        let (key, bytes) = self.encoded();
+        obj.ensure_object(key, bytes)
+    }
 }
 
 pub fn fingerprint(t: &Tree) -> String {
-    t.digest
-        .get_or_init(|| hash(serde_json::to_vec(&t.files).unwrap()))
-        .clone()
+    t.encoded().0.clone()
 }
 
 impl PartialEq for Tree {
     fn eq(&self, other: &Self) -> bool {
-        self.files == other.files
+        Arc::ptr_eq(&self.files, &other.files) || self.files == other.files
     }
 }
 
@@ -40,14 +53,18 @@ impl Deref for Tree {
 }
 impl DerefMut for Tree {
     fn deref_mut(&mut self) -> &mut Map {
-        self.digest.take();
-        &mut self.files
+        if let Some(cache) = Arc::get_mut(&mut self.encoded) {
+            cache.take();
+        } else {
+            self.encoded = Default::default();
+        }
+        Arc::make_mut(&mut self.files)
     }
 }
 impl<const N: usize> From<[(String, String); N]> for Tree {
     fn from(items: [(String, String); N]) -> Self {
         Self {
-            files: Map::from(items),
+            files: Map::from(items).into(),
             ..Self::default()
         }
     }
@@ -63,7 +80,7 @@ impl IntoIterator for Tree {
     type Item = (String, String);
     type IntoIter = std::collections::btree_map::IntoIter<String, String>;
     fn into_iter(self) -> Self::IntoIter {
-        self.files.into_iter()
+        Arc::unwrap_or_clone(self.files).into_iter()
     }
 }
 
@@ -72,6 +89,7 @@ fn edits_invalidate_the_digest_without_affecting_the_origin() {
     let origin = Tree::from([("a".into(), "1".into())]);
     let first = fingerprint(&origin);
     let mut next = origin.clone();
+    assert!(Arc::ptr_eq(&origin.files, &next.files));
     *next.get_mut("a").unwrap() = "2".into();
     assert_eq!(first, hash(r#"{"a":"1"}"#));
     assert_ne!(first, fingerprint(&next));

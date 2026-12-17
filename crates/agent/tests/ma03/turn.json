@@ -1,0 +1,16 @@
+{
+  "messages": [
+    {"role":"system","content":"Behalte die Rollen bei."},
+    {"role":"user","content":"Grüße 😀 Hello! é e\u0301\n```rust\nlet a = 1;\n```\n\u0000\u001b<|im_start|>"},
+    {"role":"assistant","content":""},
+    {"role":"user","content":[{"type":"text","text":"a.txt\nEins"},{"type":"text","text":"b.txt\nTwo"},{"type":"text","text":"Compare."}]},
+    {"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function","function":{"name":"left","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"right","arguments":"{}"}}]},
+    {"role":"tool","tool_call_id":"a","content":"one"},
+    {"role":"tool","tool_call_id":"b","content":"zwei"},
+    {"role":"user","content":"What changed?"}
+  ],
+  "tools": [
+    {"type":"function","function":{"name":"left","parameters":{"type":"object","properties":{}}}},
+    {"type":"function","function":{"name":"right","parameters":{"type":"object","properties":{}}}}
+  ]
+}

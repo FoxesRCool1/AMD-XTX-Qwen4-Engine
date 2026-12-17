@@ -10,7 +10,7 @@ from pathlib import Path
 
 def main():
     core = min(os.sched_getaffinity(0))
-    binary = Path("target/release/amd-engine").resolve(strict=True)
+    binary = Path("target/release/crimson").resolve(strict=True)
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         root = base / "project"

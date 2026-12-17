@@ -2,7 +2,7 @@ use model::gguf::{locate, shard_paths};
 use std::process::Command;
 
 fn cli() -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_amd-engine"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_crimson"));
     c.env_remove("AMD_ENGINE_NGRAM");
     c
 }

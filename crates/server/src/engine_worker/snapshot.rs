@@ -182,3 +182,6 @@ pub(super) fn save(
     report["save_ms"] = json!(start.elapsed().as_secs_f64() * 1000.);
     Ok(())
 }
+
+#[cfg(test)]
+mod ma12;

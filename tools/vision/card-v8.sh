@@ -42,8 +42,8 @@ out=bench/results/V8-$(date +%Y%m%d-%H%M%S)
 mkdir "$out"
 echo "Writing results to $out (desktop VRAM $vram_mib MiB, level $level_before before)"
 start=$(date +%s)
-cargo build --offline --release -p server -p benchrun --bin amd-engine-server --bin bench-endpoint
-server=target/release/amd-engine-server
+cargo build --offline --release -p server -p benchrun --bin crimson-server --bin bench-endpoint
+server=target/release/crimson-server
 runner=target/release/bench-endpoint
 sha256sum "$server" "$runner" > "$out/binaries.sha256"
 cat "${AMD_ENGINE_MODEL%-00001-of-00002.gguf}-00002-of-00002.gguf" >/dev/null

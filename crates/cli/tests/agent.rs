@@ -15,7 +15,7 @@ impl Rig {
         Self(dir)
     }
     fn request(&self, cmd: &[&str], ok: bool) -> Value {
-        let p = Command::new(env!("CARGO_BIN_EXE_amd-engine"))
+        let p = Command::new(env!("CARGO_BIN_EXE_crimson"))
             .args(["agent"])
             .args(cmd)
             .args(["--json", "--workspace"])
@@ -246,17 +246,19 @@ fn retain_corrections_and_reject_bad_objects() {
         .unwrap()
         .unwrap()
         .path();
-    let store = home.join("default/objects");
-    let state = fs::read_dir(store)
-        .unwrap()
-        .filter_map(Result::ok)
-        .find(|f| {
-            fs::read_to_string(f.path())
-                .unwrap()
-                .contains("\"pins\":[\"keep CPU\"]")
-        })
+    // Format 6 packs projections in SQLite. Change only the selected branch's
+    // payload, leaving valid JSON under the original key to exercise the digest.
+    let db = rusqlite::Connection::open(home.join("default/history.sqlite")).unwrap();
+    let changed = db
+        .execute(
+            "update state_objects set body=cast(replace(cast(body as text), 'keep CPU', 'keep GPU') as blob)
+             where key=(select state from events join heads on seq=head where heads.branch='main')
+             and instr(body, 'keep CPU') > 0",
+            [],
+        )
         .unwrap();
-    fs::write(state.path(), "broken").unwrap();
+    assert_eq!(changed, 1);
+    drop(db);
     r.request(&["recall"], false);
 }
 
@@ -399,7 +401,7 @@ fn a_failed_run_or_chat_line_leaves_the_session_usable() {
     // a fork still needs a completed commit
     r.request(&["fork", "third"], false);
 
-    let mut chat = Command::new(env!("CARGO_BIN_EXE_amd-engine"))
+    let mut chat = Command::new(env!("CARGO_BIN_EXE_crimson"))
         .args(["agent", "chat", "--json", "--replay", replay, "--workspace"])
         .arg(r.0.join("work"))
         .env("AMD_AGENT_HOME", r.0.join("home"))

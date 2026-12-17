@@ -190,7 +190,7 @@ pub(crate) unsafe fn choose(instance: &ash::Instance) -> Result<vk::PhysicalDevi
     let pick = resolve(&infos, selector().as_deref())?;
     if !infos[pick].rdna3 {
         eprintln!(
-            "amd-engine: opening {}: not an RDNA3 card on RADV, unverified",
+            "crimson: opening {}: not an RDNA3 card on RADV, unverified",
             infos[pick].name
         );
     }

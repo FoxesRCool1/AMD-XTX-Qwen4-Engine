@@ -25,7 +25,7 @@ if options.feature:
     source = source.replace("a - b", "a + b")
 (root / "calc.py").write_text(source)
 args = [
-    os.getenv("HARNESS_CLI", "target/release/amd-engine"),
+    os.getenv("HARNESS_CLI", "target/release/crimson"),
     "agent",
     mode,
     "--workspace",

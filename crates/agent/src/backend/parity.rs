@@ -1,7 +1,11 @@
 //! Exercise the real HTTP connection and in-process bodies with identical
 //! scripted events. No worker or model needed.
 use super::*;
-use axum::{Json, Router, body::Bytes, routing::post};
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    routing::post,
+};
 use hyper::body::{Body as HttpBody, Frame};
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
@@ -34,7 +38,11 @@ impl HttpBody for Waiting {
 #[tokio::test]
 async fn transports_preserve_tool_groups_and_cancel_a_stalled_stream() {
     let (tx, mut rx) = unbounded_channel();
-    let router = Router::new().route(
+    let models = axum::routing::get(|| async {
+        let meta = json!({"chat_protocol":"amd-engine-chat-v1","engine":{"seq_ctx":32768}});
+        Json(json!({"data":[{"meta":meta}]}))
+    });
+    let router = Router::new().route("/v1/models", models).route(
         "/v1/chat/completions",
         post(move |Json(req): Json<Value>| {
             let tx = tx.clone();
@@ -58,8 +66,9 @@ async fn transports_preserve_tool_groups_and_cancel_a_stalled_stream() {
     let port = socket.local_addr().unwrap().port();
     let http = router.clone();
     let server = tokio::spawn(async move { axum::serve(socket, http).await.unwrap() });
-    for mut backend in [Backend::Native(router), Backend::Http(port)] {
-        let mut req = json!({"stream":false,"messages":[
+    for mut backend in [Backend::native(router), Backend::http(port)] {
+        backend.config().await.unwrap();
+        let mut req = json!({"stream":false,"tools":[{"type":"function","function":{"name":"list_files","parameters":{"type":"object"}}}],"messages":[
             {"role":"assistant","tool_calls":[{"id":"previous","function":{"name":"git_diff","arguments":"{}"}}]},
             {"role":"tool","tool_call_id":"previous","content":"empty"}
         ]});

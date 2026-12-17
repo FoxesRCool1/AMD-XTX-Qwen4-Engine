@@ -67,8 +67,11 @@ class Mcp(base.Case):
         self.assertNotIn("mcp__house__gone", names(server.requests[-1]))
         wish["args"] = {"floor": 0, "wait": True}
         line('/mcp allow house read_meter {"floor":0,"wait":true}')
-        line(ask)
-        self.assertIn("timeout, outcome unknown", result()["error"])
+        self.assertIn("timeout, outcome unknown", line(ask, fails=True))
+        before = len(server.requests)
+        self.assertIn("unresolved effect", line(ask, fails=True))
+        self.assertEqual(len(server.requests), before)
+        self.assertEqual(len(self.events("tool_start")), len(self.events("tool_end")) + 1)
         line("/new second")
         line("hello")
         self.assertFalse([n for n in names(server.requests[-1]) if n.startswith("mcp__")])

@@ -15,11 +15,13 @@ from pathlib import Path
 import common
 import fake
 
+# Compare cache strategies on the deterministic active ranking. The historical
+# hybrid series remains separate until the model has a measured quality profile.
 STRATEGIES = {"K0": ["--tool-routing", "all"],
-              "K1": ["--tool-routing", "hybrid", "--tool-cache", "k1"],
-              "K2": ["--tool-routing", "hybrid", "--tool-cache", "k2"],
-              "K3": ["--tool-routing", "hybrid", "--tool-cache", "k3"],
-              "K2+K3": ["--tool-routing", "hybrid", "--tool-cache", "mixed"]}
+              "K1": ["--tool-routing", "bm25", "--tool-cache", "k1"],
+              "K2": ["--tool-routing", "bm25", "--tool-cache", "k2"],
+              "K3": ["--tool-routing", "bm25", "--tool-cache", "k3"],
+              "K2+K3": ["--tool-routing", "bm25", "--tool-cache", "mixed"]}
 # Six turns that change subject and come back (A, B, C, A, plain, D).
 PLAN = {"reported about the export": ("tickets__find_tickets", {"query": "export"}, "search issues in the tracker"),
         "customers have no order": ("database__run_query", {"sql": "select count(*) from customers"}, "run a read-only SQL query"),
@@ -136,7 +138,8 @@ def cpu(strategies, contexts, out):
                               "common_prefix": None if previous is None else common_prefix(previous, ids),
                               "fresh": modelled(previous, ids, heads)})
                 previous = ids
-            report["rows"].append({"strategy": strategy, "context": context, "requests": len(bodies),
+            report["rows"].append({"strategy": strategy, "routing": STRATEGIES[strategy][1],
+                                   "context": context, "requests": len(bodies),
                                    "tool_turns_solved": solved, "start_tokens": steps[0]["tokens"],
                                    "fresh_first": steps[0]["fresh"],
                                    "fresh_after": sum(s["fresh"] for s in steps[1:]),

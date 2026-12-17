@@ -27,6 +27,7 @@ impl Recovery {
 
     pub fn invalid(
         &mut self,
+        s: &State,
         policy: &Policy,
         calls: &[Call],
         mut batch: Vec<Value>,
@@ -36,13 +37,13 @@ impl Recovery {
             return None;
         }
         for (i, c) in calls.iter().enumerate() {
-            let error = match policy.validate(c) {
+            let error = match policy.validate(s, c) {
                 Ok(_) => "Skipped because another call in this group was invalid.".to_string(),
                 Err(e) => e.to_string(),
             };
             let call = &mut batch[0]["tool_calls"][i];
             // Keep the next rendered history valid even for broken JSON.
-            if !serde_json::from_str::<Value>(&c.arguments).is_ok_and(|v| v.is_object()) {
+            if !wire::parse(c.arguments.as_bytes()).is_ok_and(|v| v.is_object()) {
                 call["function"]["arguments"] = json!("{}");
             }
             let result = json!({"role":"tool","tool_call_id":call["id"],"name":c.name,

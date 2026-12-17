@@ -324,6 +324,14 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
                 return Err(ApiError::bad(format!("\"{key}\" must be at least 1")));
             }
             if n > 0.0 {
+                // Side leases must cover the entire explicit decode reserve.
+                if req.get("h20_side").is_some() && n as usize > room {
+                    return Err(ApiError {
+                        status: StatusCode::BAD_REQUEST,
+                        kind: "exceed_context_size_error",
+                        msg: format!("side requested {n} output tokens, only {room} fit"),
+                    });
+                }
                 max_tokens = room.min(n as usize);
             }
             break;

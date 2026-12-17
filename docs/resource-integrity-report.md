@@ -56,7 +56,7 @@ cargo build --release --locked -p cli -p server
 python3 -B tools/integrity/fast.py
 python3 -B -m unittest discover -s tools/harness -v
 cargo build --release --locked -p cli --features native,blink
-export HARNESS_CLI="$PWD/target/release/amd-engine"
+export HARNESS_CLI="$PWD/target/release/crimson"
 export AMD_ENGINE_MODEL="$FIRST_SHARD"
 export AMD_ENGINE_LLAMA_REF="$CPU_REFERENCE_BUILD"
 cargo test --release --locked -p gguf -p model -p tokenizer -- --test-threads=1 --nocapture
