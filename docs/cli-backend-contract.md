@@ -7,12 +7,23 @@ The opt-in Rust terminal, line chat and JSON modes use the same [Chat dispatcher
 | Consumer | Source | Data and ownership |
 | --- | --- | --- |
 | F5, model and profile views | `Backend::config`, GET `/v1/models` | `data[0].id` and `data[0].meta.engine`. The client requires numeric `seq_ctx` and displays optional `seqs`, `profile`, KV, MTP, checkpoint, host cache and decision metadata when present. A failed refresh clears cached capabilities. |
-| F3 and admission | POST `/apply-template`, POST `/tokenize` | Render the actual request. Use `prompt`, optional `image_tokens` and the tokenizer's `tokens` with `parse_special=true`. The Harness runs `context::fit` and `Job::compact`. Category costs are estimates. Skill cost is included in system cost. MCP delta compares prompts with and without its schemas. |
+| F3 and admission | POST `/apply-template`, POST `/tokenize` | Count the actual request using [native Qwen4 tokenization](server.md#native-qwen4-tokenization) when available. The Harness runs `context::fit` and `Job::compact`. Category costs are estimates. Skill cost is included in system cost. MCP delta compares prompts with and without its schemas. |
 | Chat, F4 and F7 | POST `/v1/chat/completions` | The existing wire decoder accepts JSON or SSE. Only public text reaches the transcript. Tool arguments and effects stay under Harness validation. Usage comes from the decoded reply. |
 | F2, history and proof | `Store`, `State`, `Store::status` | Open the index projection for a status question during work. Revalidate positive evidence against the current branch, revision, artifact and workspace. Display stale proof as historical. F7 labels the proof as a snapshot at open. |
 | Swarm | `Job::swarm` and its returned report | The CLI forwards a reviewed task, consumes role events and reads the final workflow, width and check. It times the whole operation on a live backend. The Harness chooses width, roles, checks and integration. |
 | Cancellation | Harness cancellation file and recovery | Esc closes a panel first. Ctrl+C requests cancellation during a job. A correction requests stop and queues the new instruction. Previously committed effects remain subject to normal recovery. |
 | Private native worker | POST `/sleep` or `/resume`, GET `/health` | Only an explicit user command on the private native adapter can use these controls. Sleep saves a revision first. Wake checks readiness and does not promise a loaded model. HTTP and replay refuse these commands. |
+
+The default engine adapter requests `chat_template_kwargs.native_qwen4` from workers
+that advertise it. An explicit `false` keeps compatibility mode. Legacy and shadow
+rendering preserve the original request. A change to the capability invalidates
+the binding. Older workers and the messages adapter keep whole-string counting.
+
+The Harness sends structured messages to `/tokenize` for native counts without
+prefix reuse and for requests with images. For text prefix reuse it checks the
+preview bytes, all segment ends and permissions. An exact prefix can be followed
+by separately tokenized new segments. The server receives the structured chat
+for generation in either case. The Harness still checks reported prompt usage.
 
 ## Provisional CLI adapters
 

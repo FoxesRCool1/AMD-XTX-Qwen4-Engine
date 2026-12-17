@@ -178,7 +178,7 @@ async fn m04_server_owns_rendering_and_tool_roles_are_preserved() {
     req["model"] = json!(chat_model(&b.config().await.unwrap()));
     assert_eq!(b.tokens(&req).await.unwrap(), [101, 200, 201]);
     assert_eq!(b.complete(&req).await.unwrap().text, "yes");
-    for key in ["prompt", "input_ids", "chat_template"] {
+    for key in ["prompt", "input_ids", "chat_template", "segments"] {
         let mut bad = req.clone();
         bad[key] = json!("already rendered");
         assert!(b.preview(&bad).await.is_err());
@@ -193,6 +193,34 @@ async fn m04_server_owns_rendering_and_tool_roles_are_preserved() {
             "/v1/chat/completions"
         ]
     );
+}
+
+#[tokio::test]
+async fn native_tokenization_requires_advertisement_and_preserves_explicit_options() -> Result<()> {
+    let mut entry = model();
+    let mut req = turn();
+    req["chat_template_kwargs"] = json!({"enable_thinking":false});
+    let mut b = Backend::native(
+        axum::Router::new()
+            .fallback(|| async { json!({"prompt":"incomplete preview"}).to_string() }),
+    );
+    entry["meta"]["engine"]["capabilities"] = json!({"schema":1,"native_qwen4":true});
+    b.adapter.inspect(&b.transport, entry.clone()).await?;
+    assert_eq!(
+        b.prepare(&req)?.body["chat_template_kwargs"],
+        json!({"enable_thinking":false,"native_qwen4":true})
+    );
+    assert!(b.preview(&req).await.is_err());
+    for mode in [Render::Legacy, Render::Shadow] {
+        b.set_rendering(mode);
+        assert_eq!(*b.prepare(&req)?.body, req);
+    }
+    b.set_rendering(Render::Adapter);
+    req["chat_template_kwargs"]["native_qwen4"] = json!(false);
+    assert_eq!(*b.prepare(&req)?.body, req);
+    entry["meta"]["engine"]["capabilities"]["native_qwen4"] = json!(false);
+    assert!(b.adapter.inspect(&b.transport, entry).await.is_err());
+    Ok(())
 }
 
 #[tokio::test]

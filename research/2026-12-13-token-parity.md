@@ -1,5 +1,10 @@
 # LQ2 · Qwen4 input parity
 
+**2026-12-17 follow-up.** The [native input path](../docs/server.md#native-qwen4-tokenization)
+now matches all 538 native cases and four derived continuations. The [Harness](../docs/cli-backend-contract.md)
+selects it on supporting engine adapters. The original measurements below still describe
+the default for direct HTTP requests. See [the replay instructions](#replaying-the-fix).
+
 **Decision.** Continue the long-context investigation with LQ3 on the unchanged LQ1 inputs. The 450 previously scored requests, including every miss, reached the worker with exactly the native Qwen4 token IDs. They span 26,163,131 input tokens. A separate issue affects coding conversations. All three recorded Qwen Code requests produced identical rendered bytes but different token sequences. Preserve message-part boundaries in any input fix, even for text without special markers.
 
 [Reproduction and frozen cases](../bench/results/lq2-xtx-20261213/README.md) · [LQ1 results](2026-12-12-long-context-quality.md) · [Roadmap](../todo/2026-12-12-long-context-quality.md)
@@ -45,3 +50,23 @@ Cache bypass, first enabled pass and repeat agreed on all 542 worker vectors. Th
 ## Recommendation
 
 Keep the LQ1 baseline and existing parser intact. Separately prototype an opt-in input path that carries ordered text spans and special-token permissions through rendering. A cache entry needs the cut positions and permissions as well as the bytes. Recovering boundaries from the final string is ambiguous. Keep the existing tool-order contract explicit. Validate genuine image cells separately from literal placeholders. Before changing defaults, replay the three coding conversations, measure task outcomes, prefill and first-token latency on the XTX, and verify warm and uncached parity. The audit leaves production code untouched. It measures neither answer quality nor throughput.
+
+## Replaying the fix
+
+Use the [frozen inputs and verified reference](../bench/results/lq2-xtx-20261213/README.md)
+with a new output directory for each run. Keep `AMD_ENGINE_MODEL` set to the first shard.
+
+```sh
+python3 -IB tools/lq2.py "$ref" target/lq2-native --native
+python3 -IB tools/lq2.py "$ref" target/lq2-compat --check
+cargo test --release --locked -p agent --features native counted_cached_and_dispatched_prompts_agree
+```
+
+The native replay checks the segment ends and permissions from `/apply-template`
+against the pinned encoder. It compares both forms of `/tokenize` with the worker
+vector, then checks dispatch with cache bypassed, enabled and warm. Two native
+captures produced identical worker files. All 450 LQ1 prompts, 85 targeted probes,
+three recorded Qwen Code prompts and four continuations matched. The compatibility
+capture reproduced the frozen worker hash. The Harness test also checks the
+reported prompt usage and binding across turns with a scripted worker.
+These CPU checks do not measure coding quality or GPU performance.

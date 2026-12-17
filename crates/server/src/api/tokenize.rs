@@ -2,15 +2,38 @@ use super::*;
 
 pub(super) async fn tokenize(
     State(app): State<Arc<App>>,
+    Extension(slot): Extension<Admission>,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    let req = parse(&body)?;
-    let text = req
-        .get("content")
-        .and_then(Value::as_str)
-        .ok_or_else(|| ApiError::bad("\"content\" must be a string"))?;
-    let special = req.get("parse_special").and_then(Value::as_bool) != Some(false);
-    let ids = app.tok.encode(text, special);
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        tokenize_body(&app, parse(&body)?)
+    })
+    .await
+    .map_err(|e| ApiError::from(Failure::Internal(e.to_string())))?
+}
+
+fn tokenize_body(app: &App, mut req: Value) -> Result<Json<Value>, ApiError> {
+    let ids = if req.get("messages").is_some() {
+        if req.get("content").is_some() || req.get("segments").is_some() {
+            return Err(ApiError::bad("send messages or rendered content, not both"));
+        }
+        // Same renderer and image expansion as chat. A count never commits spans.
+        prepare::tokenize_request(app, &req, false)?.ids
+    } else {
+        let Value::String(text) = req["content"].take() else {
+            return Err(ApiError::bad("\"content\" must be a string"));
+        };
+        if let Some(cuts) = req.get_mut("segments") {
+            let ends = serde_json::from_value(cuts.take())
+                .map_err(|_| ApiError::bad("expected [end_byte, allow_special] segments"))?;
+            let prompt = template::native::Prompt::from_parts(text, ends).map_err(ApiError::bad)?;
+            prepare::Prompt::Native(prompt).encode(&app.tok, None).0
+        } else {
+            let special = req.get("parse_special").and_then(Value::as_bool) != Some(false);
+            app.tok.encode(&text, special)
+        }
+    };
     if req.get("with_pieces").and_then(Value::as_bool) == Some(true) {
         let v: Vec<Value> = ids
             .iter()
@@ -54,17 +77,8 @@ pub(super) async fn apply_template(
 ) -> Result<Json<Value>, ApiError> {
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        render(&app, body)
+        render_prompt(&app, &parse(&body)?).map(Json)
     })
     .await
     .map_err(|e| ApiError::from(Failure::Internal(e.to_string())))?
-}
-fn render(app: &App, body: Bytes) -> Result<Json<Value>, ApiError> {
-    let req = parse(&body)?;
-    let (prompt, image_tokens) = render_prompt(app, &req)?;
-    let mut result = json!({"prompt": prompt});
-    if image_tokens > 0 {
-        result["image_tokens"] = json!(image_tokens);
-    }
-    Ok(Json(result))
 }

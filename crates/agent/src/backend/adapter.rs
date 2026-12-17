@@ -47,7 +47,7 @@ impl ModelAdapter for Registry {
                 Some("system" | "assistant" | "user" | "tool")
             )
         }) || turn.tools.iter().any(|t| !t.is_object())
-            || ["prompt", "input_ids", "chat_template"]
+            || ["prompt", "input_ids", "chat_template", "segments"]
                 .iter()
                 .any(|k| plan.original.get(k).is_some())
         {
@@ -82,12 +82,7 @@ impl ModelAdapter for Registry {
                     .diagnostic("text-only session cannot represent tool calls or results")
             );
         }
-        if turn
-            .messages
-            .iter()
-            .flat_map(|m| m["content"].as_array().into_iter().flatten())
-            .any(|p| p["type"] == "image_url")
-        {
+        if image_parts(turn.messages).next().is_some() {
             caps.require("images")?;
         }
         tools::schema::projection(turn.tools)
@@ -96,6 +91,10 @@ impl ModelAdapter for Registry {
             Format::Engine => {
                 if plan.original.get("model").is_some() && plan.original["model"] != profile.model {
                     return Err(Failure::InvalidTemplate.diagnostic("wrong model for this session"));
+                }
+                let kwargs = &plan.original["chat_template_kwargs"];
+                if kwargs["native_qwen4"] == true {
+                    caps.require("native_qwen4")?;
                 }
                 self.render.engine(plan.original, || {
                     // The common case already owns these arrays. Keep that
@@ -108,6 +107,16 @@ impl ModelAdapter for Registry {
                         if !std::ptr::eq(given, values) && given != values {
                             body.to_mut()[field] = json!(values);
                         }
+                    }
+                    if self.render == Render::Adapter
+                        && caps.native_qwen4()
+                        && kwargs["native_qwen4"].is_null()
+                    {
+                        ensure!(
+                            kwargs.is_null() || kwargs.is_object(),
+                            Failure::InvalidTemplate
+                        );
+                        body.to_mut()["chat_template_kwargs"]["native_qwen4"] = json!(true);
                     }
                     Ok(body)
                 })?
@@ -206,7 +215,19 @@ impl TokenCounter for Backend {
         if self.is_replay() {
             return Ok(req.to_string().bytes().map(u32::from).collect());
         }
-        let rendered = self.preview(req).await?;
+        let input = self.prepare(req)?;
+        let prefix = prefix.filter(|_| req["cache_prompt"] != false);
+        // Without prefix reuse, let the server count the structured request
+        // directly. This also expands all real image grids in their true order.
+        if input.body["chat_template_kwargs"]["native_qwen4"] == true
+            && (prefix.is_none()
+                || image_parts(req["messages"].as_array().context("missing messages")?)
+                    .next()
+                    .is_some())
+        {
+            return self.transport.tokenize(&input.body).await;
+        }
+        let rendered = self.preview_prepared(&input.body).await?;
         self.rendered_tokens(req, &rendered, prefix).await
     }
 }
@@ -220,6 +241,21 @@ impl Backend {
         let text = rendered["prompt"]
             .as_str()
             .ok_or_else(|| Failure::InvalidTemplate.diagnostic("missing prompt"))?;
+        if let Some(segments) = rendered.get("segments")
+            && self.adapter.profile()?.caps.native_qwen4()
+        {
+            if !rendered["image_tokens"].is_null() {
+                return self.transport.tokenize(&self.prepare(req)?.body).await;
+            }
+            if let Some(cache) = prefix {
+                let cuts = Vec::deserialize(segments).map_err(|_| Failure::InvalidTemplate)?;
+                return cache.segmented(self, text, cuts).await;
+            }
+            return self
+                .transport
+                .tokenize(&json!({"content":text,"segments":segments}))
+                .await;
+        }
         if rendered["image_tokens"].is_null()
             && let Some(cache) = prefix
         {
@@ -231,13 +267,8 @@ impl Backend {
         let extra = rendered["image_tokens"].as_u64().unwrap_or_default() as usize;
         ensure!(extra <= 262144, "image budget");
         if extra > 0 {
-            let images = req["messages"]
-                .as_array()
-                .context("missing messages")?
-                .iter()
-                .flat_map(|m| m["content"].as_array().into_iter().flatten())
-                .filter(|part| part["type"] == "image_url")
-                .count();
+            let images =
+                image_parts(req["messages"].as_array().context("missing messages")?).count();
             ensure!(images > 0 && extra >= images, "invalid image count");
             if images == 1 && extra > 1 {
                 let pad = self
@@ -261,6 +292,13 @@ impl Backend {
         Ok(ids)
     }
 }
+fn image_parts(messages: &[Value]) -> impl Iterator<Item = &Value> {
+    messages
+        .iter()
+        .flat_map(|m| m["content"].as_array().into_iter().flatten())
+        .filter(|p| p["type"] == "image_url")
+}
+
 fn expand_image(ids: &mut Vec<u32>, pad: u32, cells: usize) -> bool {
     let Some(at) = ids.iter().position(|&id| id == pad) else {
         return false;

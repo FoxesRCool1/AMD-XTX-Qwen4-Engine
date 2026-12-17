@@ -2133,6 +2133,8 @@ async fn literal_tags_in_generated_tokens() {
 
 #[path = "lq2/capture.rs"]
 mod lq2;
+#[path = "lq2/native.rs"]
+mod native;
 #[tokio::test]
 async fn chat_without_weights() {
     let r = transport("why</think>hello");

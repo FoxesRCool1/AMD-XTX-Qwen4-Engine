@@ -106,16 +106,16 @@ impl Transport {
         serde_json::from_slice(&bytes).map_err(|e| invalid_output(e.into()))
     }
     pub(super) async fn encode(&self, text: &str) -> Result<Vec<u32>> {
+        self.tokenize(&json!({"content":text,"parse_special":true,"add_special":false}))
+            .await
+    }
+
+    pub(super) async fn tokenize(&self, input: &Value) -> Result<Vec<u32>> {
         #[derive(Deserialize)]
         struct Tokens {
             tokens: Vec<u32>,
         }
-        let body = self
-            .request(
-                "/tokenize",
-                &json!({"content":text,"parse_special":true,"add_special":false}),
-            )
-            .await?;
+        let body = self.request("/tokenize", input).await?;
         let data = axum::body::to_bytes(body, 64 << 20)
             .await
             .map_err(|e| transport_error(e.into()))?;

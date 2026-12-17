@@ -1,7 +1,15 @@
 //! From the request JSON to the prompt and the sampling parameters.
 
 use super::*;
+use std::borrow::Cow;
+use template::native;
 mod choice;
+mod render;
+
+pub(super) enum Prompt {
+    Flat(String, Option<images::Shield>),
+    Native(native::Prompt),
+}
 
 /// A chat request as the engine gets it.
 pub struct Prepared {
@@ -36,31 +44,33 @@ pub(super) fn tokenize_request(
     req: &Value,
     generation: bool,
 ) -> Result<Prepared, ApiError> {
-    let mut spans = None;
-    let mut p = prepare_with(app, req, generation, |prompt| {
-        match (&app.prompt_tokens, req.get("cache_prompt")) {
-            (Some(cache), None | Some(Value::Bool(true) | Value::Null)) => {
-                let (ids, pending) = cache.encode(&app.tok, prompt);
-                spans = pending;
-                ids
-            }
-            _ => app.tok.encode(prompt, true),
-        }
-    })?;
-    p.spans = spans;
-    Ok(p)
+    let cache = match req.get("cache_prompt") {
+        None | Some(Value::Bool(true) | Value::Null) => app.prompt_tokens.as_ref(),
+        _ => None,
+    };
+    prepare_with(app, req, generation, |input| input.encode(&app.tok, cache))
 }
 
-pub(super) fn render_prompt(app: &App, req: &Value) -> Result<(String, usize), ApiError> {
-    let p = prepare_with(app, req, false, |_| Vec::new())?;
-    Ok((p.prompt, p.image_tokens))
+pub(super) fn render_prompt(app: &App, req: &Value) -> Result<Value, ApiError> {
+    let mut preview = json!({});
+    let p = prepare_with(app, req, false, |input| {
+        if let Prompt::Native(prompt) = input {
+            preview["segments"] = json!(prompt.ends());
+        }
+        (Vec::new(), None)
+    })?;
+    preview["prompt"] = Value::String(p.prompt);
+    if p.image_tokens > 0 {
+        preview["image_tokens"] = json!(p.image_tokens);
+    }
+    Ok(preview)
 }
 
 fn prepare_with(
     app: &App,
     req: &Value,
     _generation: bool,
-    encode: impl FnOnce(&str) -> Vec<u32>,
+    encode: impl FnOnce(&Prompt) -> (Vec<u32>, Option<prompt_tokens::Pending>),
 ) -> Result<Prepared, ApiError> {
     let msgs = req
         .get("messages")
@@ -82,6 +92,20 @@ fn prepare_with(
             ));
         }
     }
+    let native = match req.pointer("/chat_template_kwargs/native_qwen4") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        _ => return Err(ApiError::bad("native_qwen4 must be a boolean")),
+    };
+    let mut ordered = Cow::Borrowed(msgs.as_slice());
+    if native
+        && msgs
+            .windows(2)
+            .any(|w| w[0]["role"] == "tool" && w[1]["role"] == "tool")
+    {
+        native::order_results(ordered.to_mut());
+    }
+    let msgs = &*ordered;
     let images = images::collect(app.vision.as_ref(), msgs, app.ctx)?;
     let image_tokens = images
         .iter()
@@ -96,12 +120,10 @@ fn prepare_with(
         effort
     };
     let choice = req.get("tool_choice");
-    let tools = match choice.and_then(Value::as_str) {
-        Some("none") => None,
-        _ => req
-            .get("tools")
-            .map(template::normalize_tools)
-            .filter(|t| !t.is_null()),
+    let tools = match (choice.and_then(Value::as_str), req.get("tools")) {
+        (Some("none"), _) | (_, None) => None,
+        (_, Some(t)) if native => native::tools(t).map_err(ApiError::bad)?,
+        (_, Some(t)) => Some(template::normalize_tools(t)).filter(|t| !t.is_null()),
     };
     let msgs = &*with_note(msgs, app.no_tools_note && tools.is_none());
     let cont = continuation(req, msgs)?;
@@ -117,69 +139,17 @@ fn prepare_with(
     } else {
         effort
     };
-    // `<|image_pad|>` typed as text is rendered under a stand-in (`images::Shield`)
-    let shield = images::Shield::of(msgs, tools.as_ref());
-    let shielded: Option<(Vec<Value>, Option<Value>)> = shield.as_ref().map(|sh| {
-        (
-            msgs.iter().map(|m| sh.value(m)).collect(),
-            tools.as_ref().map(|t| sh.value(t)),
-        )
-    });
-    let (msgs, render_tools) = match &shielded {
-        Some((m, t)) => (&m[..], t.as_ref()),
-        None => (msgs, tools.as_ref()),
-    };
-    let cont = cont.map(|(part, reasoning, content)| match &shield {
-        Some(sh) => (part, sh.text(&reasoning), sh.text(&content)),
-        None => (part, reasoning, content),
-    });
-    let render = |msgs: &[Value]| {
-        app.tpl
-            .render(
-                &template::normalize_messages(&Value::Array(msgs.to_vec())),
-                render_tools,
-                effort,
-                true,
-            )
-            .map_err(|e| ApiError::bad(format!("chat template: {e}")))
-    };
-    let (mut prompt, thinking, think_mode, continues) = match cont {
-        None => {
-            let p = render(msgs)?;
-            let t = p.trim_end().ends_with("<think>");
-            (p, t, t, false)
-        }
-        // As in llama-server's qwen3-coder.cpp, render the earlier turns and append the
-        // assistant's partial reply verbatim. Every effort starts the turn with <think>.
-        Some((part, reasoning, content)) => {
-            let mut p = render(&msgs[..msgs.len() - 1])?;
-            let on = !p.ends_with("<think></think>");
-            // With `true`, continue content if present. An empty message starts a normal turn.
-            let part = part.unwrap_or(if !content.is_empty() || (reasoning.is_empty() && !on) {
-                Part::Content
-            } else {
-                Part::Reasoning
-            });
-            p.truncate(p.rfind("<think>").unwrap_or(p.len()));
-            p.push_str("<think>");
-            p.push_str(&reasoning);
-            let open = match part {
-                Part::Reasoning => !reasoning.is_empty(),
-                Part::Content => {
-                    p.push_str("</think>");
-                    p.push_str(&content);
-                    !content.is_empty()
-                }
-            };
-            (p, part == Part::Reasoning, on, open)
-        }
+    let (mut prompt, think_mode) =
+        Prompt::render(app, msgs, tools.as_ref(), effort, native, cont.is_some())?;
+    let (thinking, continues) = match cont {
+        None => (think_mode, false),
+        Some(part) => prompt.resume(msgs.last().unwrap(), part, think_mode)?,
     };
     if let Some(seed) = &call_seed {
-        prompt.push_str("<tool_call>");
-        prompt.push_str(seed);
+        prompt.seed_call(seed);
     }
-    let pads = images::Shield::lift(shield.as_ref(), &mut prompt);
-    let ids = encode(&prompt);
+    let pads = prompt.pads(images.len());
+    let (ids, spans) = encode(&prompt);
     // (`/apply-template` renders only: no ids, no cells)
     let (ids, images) = if ids.is_empty() {
         (ids, Vec::new())
@@ -187,7 +157,7 @@ fn prepare_with(
         images::expand(ids, images, &pads)?
     };
     Ok(Prepared {
-        prompt,
+        prompt: prompt.into_text(),
         ids,
         images,
         image_tokens,
@@ -196,31 +166,29 @@ fn prepare_with(
         continues,
         tools: tools.as_ref().and_then(ToolTypes::from_tools),
         call_seed,
-        spans: None,
+        spans,
     })
 }
 
 /// The part of the final assistant message that the answer continues.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Part {
+    Auto,
     Reasoning,
     Content,
 }
 
-/// Return the requested part, reasoning and content for a continued assistant turn.
+/// Determine whether to continue and which part of the last turn to extend.
 /// As in llama-server, a trailing assistant message implies `continue_final_message`.
-fn continuation(
-    req: &Value,
-    msgs: &[Value],
-) -> Result<Option<(Option<Part>, String, String)>, ApiError> {
+fn continuation(req: &Value, msgs: &[Value]) -> Result<Option<Part>, ApiError> {
     let last = msgs.last().unwrap();
     let role = |m: &Value| m.get("role").and_then(Value::as_str).map(str::to_string);
     let assistant = role(last).as_deref() == Some("assistant");
     let want = match req.get("continue_final_message") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => None,
-        Some(Value::Bool(true)) => Some(None),
-        Some(Value::String(s)) if s == "content" => Some(Some(Part::Content)),
-        Some(Value::String(s)) if s == "reasoning_content" => Some(Some(Part::Reasoning)),
+        Some(Value::Bool(true)) => Some(Part::Auto),
+        Some(Value::String(s)) if s == "content" => Some(Part::Content),
+        Some(Value::String(s)) if s == "reasoning_content" => Some(Part::Reasoning),
         Some(_) => {
             return Err(ApiError::bad(
                 "\"continue_final_message\" must be a boolean, \"content\" or \"reasoning_content\"",
@@ -247,7 +215,7 @@ fn continuation(
                     "cannot have 2 or more assistant messages at the end of the list",
                 ));
             }
-            None
+            Part::Auto
         }
         None => return Ok(None),
     };
@@ -260,17 +228,7 @@ fn continuation(
             "cannot continue an assistant message that contains tool calls",
         ));
     }
-    let text = |v: Option<&Value>| match v {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(parts)) => parts
-            .iter()
-            .filter_map(|p| p.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-        _ => String::new(),
-    };
-    let reasoning = text(last.get("reasoning_content").or(last.get("reasoning")));
-    Ok(Some((want, reasoning, text(last.get("content")))))
+    Ok(Some(want))
 }
 
 fn num(req: &Value, key: &str) -> Result<Option<f64>, ApiError> {

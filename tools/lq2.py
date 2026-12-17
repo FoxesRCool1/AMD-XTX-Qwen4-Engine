@@ -146,6 +146,33 @@ def report(work):
         print(group, totals[group])
 
 
+def check_native(work):
+    rows = [
+        json.loads(line) for line in (work / "cases.jsonl").read_bytes().splitlines()
+    ]
+    originals = [
+        json.loads(line)
+        for line in (EVIDENCE / "cases.jsonl").read_bytes().splitlines()
+    ]
+    for row, original in zip(rows, originals, strict=True):
+        label = f"{row['group']}/{row['name']}"
+        if any(row[k] != original[k] for k in ("group", "name", "request")):
+            raise ValueError(f"{label} changed the input set")
+        if (
+            row["byte_at"] is not None
+            or row["token_at"] is not None
+            or not row["segmented"]
+        ):
+            raise ValueError(f"{label} failed native parity")
+        for actual, ref in [("ids", "reference_ids"), ("rendered", "reference_bytes")]:
+            if row[actual] != original.get(ref, original[actual]):
+                raise ValueError(
+                    f"{label} differs from the frozen reference in {actual}"
+                )
+        if original["span_hits"] and not row["span_hits"]:
+            raise ValueError(f"{label} no longer exercises cache reuse")
+
+
 def verify_model():
     first_shard = Path(os.environ["AMD_ENGINE_MODEL"]).resolve()
     for i, meta in enumerate(json.loads((FROZEN / "model.json").read_text())):
@@ -163,7 +190,13 @@ def main():
         "reference", type=Path, help="local directory of verified upstream files"
     )
     parser.add_argument("work", type=Path, help="new scratch directory for this run")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--native",
+        action="store_true",
+        help="enable native Qwen4 input and require exact worker and rendered parity",
+    )
+    mode.add_argument(
         "--check",
         action="store_true",
         help="require exact frozen findings, including known failures",
@@ -194,11 +227,14 @@ def main():
         env=dict(
             os.environ,
             LQ2_DIR=str(work),
+            LQ2_NATIVE=str(int(args.native)),
             AMD_ENGINE_MODEL=str(Path(os.environ["AMD_ENGINE_MODEL"]).resolve()),
         ),
         check=True,
     )
     report(work)
+    if args.native:
+        check_native(work)
     if args.check:
         for file in ("cases.jsonl", "summary.json"):
             if (work / file).read_bytes() != (EVIDENCE / file).read_bytes():

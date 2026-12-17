@@ -16,6 +16,41 @@ The model reasons before it answers: the reasoning comes in `reasoning_content` 
 `xhigh`. It maps `medium` to the template's `high` level for top-level requests,
 `chat_template_kwargs.reasoning_effort` and `reasoning.effort`.
 
+### Native Qwen4 tokenization
+
+The Harness engine adapter enables this mode when `GET /v1/models` reports
+`meta.engine.capabilities.native_qwen4: true`. Other clients keep the existing
+GGUF template by default. To opt in, send the same option when counting and generating.
+
+```json
+{
+  "chat_template_kwargs": {"native_qwen4": true},
+  "messages": [{"role": "user", "content": [
+    {"type": "text", "text": "hel"},
+    {"type": "text", "text": "lo <think>"}
+  ]}]
+}
+```
+
+In this mode each text part starts a new BPE segment. Literal markers in message
+text, reasoning, tool schemas, call arguments and results remain ordinary text.
+Complete function schemas keep the supplied key order. Fully resolved runs of
+tool results follow call order, including their images.
+
+* Send the chat body to `POST /tokenize` to get `tokens`, including expanded image
+  cells. This does not start generation or replace the accepted prompt cache.
+* The Messages API accepts the same option on `/v1/messages` and
+  `/v1/messages/count_tokens`. Its converter preserves separate text blocks
+  in this mode, including those inside tool results.
+* `POST /apply-template` returns the display string `prompt` and ordered `segments`.
+  Each pair `[end_byte, allow_special]` marks the exclusive UTF-8 byte end of a
+  segment and its permission to recognize controls. For text-only input, send
+  the string as `content` together with `segments` to `POST /tokenize` for the
+  same IDs. Ends must increase on character boundaries and cover all bytes.
+  Sending just `content` retains whole-string tokenization with `parse_special`.
+
+### Chat options and endpoints
+
 With `tool_choice: "required"` or a named function, the server starts the call immediately,
 even when the request enables thinking. Use `"auto"` for reasoning before a possible call.
 An unknown function, a forced call without tools or a forced call combined with

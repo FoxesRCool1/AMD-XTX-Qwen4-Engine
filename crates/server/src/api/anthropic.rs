@@ -89,10 +89,10 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// Text and image blocks as chat completions content: a string when there is only text.
-fn content_of(blocks: &[Value]) -> Value {
+/// Native Qwen4 needs each text block even when the message contains no images.
+fn content_of(blocks: &[Value], native: bool) -> Value {
     let images = blocks.iter().any(|b| str_of(b, "type") == "image");
-    if !images {
+    if !images && !native {
         let text: Vec<&str> = blocks
             .iter()
             .filter(|b| str_of(b, "type") == "text")
@@ -117,7 +117,7 @@ fn content_of(blocks: &[Value]) -> Value {
 }
 
 /// One Anthropic message as the chat completions messages it stands for.
-fn push_message(m: &Value, out: &mut Vec<Value>) {
+fn push_message(m: &Value, out: &mut Vec<Value>, native: bool) {
     let role = match str_of(m, "role") {
         "assistant" => "assistant",
         // the template takes a system message only at the start
@@ -130,10 +130,10 @@ fn push_message(m: &Value, out: &mut Vec<Value>) {
     }
     let list = blocks(content);
     if role == "assistant" {
-        let (mut text, mut reasoning, mut calls) = (String::new(), String::new(), Vec::new());
+        let (mut text, mut reasoning, mut calls) = (Vec::new(), String::new(), Vec::new());
         for b in list {
             match str_of(b, "type") {
-                "text" => text.push_str(str_of(b, "text")),
+                "text" => text.push(str_of(b, "text")),
                 "thinking" => reasoning.push_str(str_of(b, "thinking")),
                 "tool_use" => calls.push(json!({
                     "id": str_of(b, "id"),
@@ -143,7 +143,12 @@ fn push_message(m: &Value, out: &mut Vec<Value>) {
                 _ => {}
             }
         }
-        let mut msg = json!({"role": role, "content": text});
+        let content = if native {
+            text_parts(&text)
+        } else {
+            Value::String(text.concat())
+        };
+        let mut msg = json!({"role": role, "content": content});
         if !reasoning.is_empty() {
             msg["reasoning_content"] = Value::String(reasoning);
         }
@@ -158,7 +163,7 @@ fn push_message(m: &Value, out: &mut Vec<Value>) {
         let c = &b["content"];
         let c = match c {
             Value::String(_) => c.clone(),
-            _ => content_of(blocks(c)),
+            _ => content_of(blocks(c), native),
         };
         out.push(json!({"role": "tool", "tool_call_id": str_of(b, "tool_use_id"), "content": c}));
     }
@@ -168,8 +173,15 @@ fn push_message(m: &Value, out: &mut Vec<Value>) {
         .cloned()
         .collect();
     if !rest.is_empty() {
-        out.push(json!({"role": role, "content": content_of(&rest)}));
+        out.push(json!({"role": role, "content": content_of(&rest, native)}));
     }
+}
+
+fn text_parts(parts: &[&str]) -> Value {
+    parts
+        .iter()
+        .map(|text| json!({"type":"text","text":text}))
+        .collect()
 }
 
 /// The chat completions request of a Messages request.
@@ -179,21 +191,26 @@ fn to_chat(req: &Value) -> Result<Value, ApiError> {
         .and_then(Value::as_array)
         .ok_or_else(|| ApiError::bad("\"messages\" must be an array"))?;
     let mut messages = Vec::new();
+    let native = req["chat_template_kwargs"]["native_qwen4"] == true;
     let system = match &req["system"] {
-        Value::String(s) => s.clone(),
+        Value::String(s) => vec![s.as_str()],
         v => blocks(v)
             .iter()
             .map(|b| str_of(b, "text"))
             // Claude Code's billing line changes on every request and would defeat the prompt cache
             .filter(|t| !t.starts_with("x-anthropic-billing-header"))
-            .collect::<Vec<_>>()
-            .join("\n\n"),
+            .collect::<Vec<_>>(),
     };
-    if !system.is_empty() {
-        messages.push(json!({"role": "system", "content": system}));
+    if system.len() > 1 || system.first().is_some_and(|s| !s.is_empty()) {
+        let content = if native {
+            text_parts(&system)
+        } else {
+            Value::String(system.join("\n\n"))
+        };
+        messages.push(json!({"role": "system", "content": content}));
     }
     for m in list {
-        push_message(m, &mut messages);
+        push_message(m, &mut messages, native);
     }
     let mut out = json!({"messages": messages});
     for key in SAME {

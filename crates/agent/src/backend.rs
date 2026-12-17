@@ -127,7 +127,18 @@ impl Backend {
 
     pub async fn preview(&self, req: &Value) -> Result<Value> {
         let input = self.prepare(req)?;
-        self.transport.json("/apply-template", &input.body).await
+        self.preview_prepared(&input.body).await
+    }
+
+    async fn preview_prepared(&self, body: &Value) -> Result<Value> {
+        let preview = self.transport.json("/apply-template", body).await?;
+        if body["chat_template_kwargs"]["native_qwen4"] == true {
+            ensure!(
+                preview["segments"].is_array(),
+                Failure::InvalidTemplate.diagnostic("missing Qwen4 prompt segments")
+            );
+        }
+        Ok(preview)
     }
     /// Read-only checks. A successful health read does not prove a generation will fit.
     pub async fn probe(&self) -> Result<Value> {

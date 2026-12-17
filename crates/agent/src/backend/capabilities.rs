@@ -147,6 +147,11 @@ impl Capabilities {
         };
         add("roles", PROTOCOL, PROTOCOL);
         add(
+            "native_qwen4",
+            if engine { PROTOCOL } else { ABSENT },
+            declared("native_qwen4", UNKNOWN)?,
+        );
+        add(
             "system",
             PROTOCOL,
             if !declared("system", PROTOCOL)?.available() {
@@ -368,6 +373,9 @@ impl Capabilities {
     }
     pub fn tools(&self) -> bool {
         self.rows["tools"].enabled
+    }
+    pub fn native_qwen4(&self) -> bool {
+        self.rows["native_qwen4"].enabled
     }
     pub fn require(&self, name: &str) -> Result<()> {
         let row = self.rows[name];

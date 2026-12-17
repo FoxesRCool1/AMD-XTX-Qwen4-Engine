@@ -31,7 +31,8 @@ impl Resolved {
 
         app.config = serde_json::json!({
             "profile": w.layout.name(),
-            "capabilities":{"schema":1,"internal_positions":0,"tools":true,"parallel_calls":true,"streaming":true,"json_object":true},
+            "capabilities":{"schema":1,"internal_positions":0,"tools":true,"parallel_calls":true,
+                "streaming":true,"json_object":true,"native_qwen4":true},
             "offline":flag("--offline"),
             "diagnostics":flag("--diagnostics"),
             "model_source":model::model_source(arg("--model").is_some()),

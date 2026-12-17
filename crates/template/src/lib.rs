@@ -1,6 +1,7 @@
-//! Chat template rendering for Qwen4-35B-A3B (the Jinja template embedded in the GGUF).
+//! Chat template rendering for Qwen4-35B-A3B. The [native] renderer preserves
+//! tokenization boundaries. [ChatTemplate] runs the Jinja template embedded in the GGUF.
 //!
-//! Request → template variables follow llama-server (`tools/server/server-common.cpp`):
+//! Jinja template variables follow llama-server (`tools/server/server-common.cpp`):
 //! `reasoning_effort` "off"/"none" → `enable_thinking = false`; "low"/"high"/"xhigh" → `enable_thinking = true`
 //! plus `reasoning_effort`; no effort → `enable_thinking = true` (template default effort "high");
 //! any other effort is rejected. Output must equal llama-server's `/apply-template` (tests/vs_server.rs).
@@ -8,6 +9,8 @@
 use minijinja::value::{Kwargs, Value};
 use minijinja::{Environment, Error, ErrorKind};
 use serde_json::Value as Json;
+
+pub mod native;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effort {
