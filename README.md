@@ -35,7 +35,6 @@ your client to `http://127.0.0.1:8090` using the [OpenAI or Anthropic API](docs/
 The default model ID is `amd-engine`.
 
 <p align="center">
-  <a href="docs/harness/images/crimson-stream-en.svg"><img src="docs/harness/images/crimson-stream-en.svg" width="49%" alt="Streaming code with the original task pinned, one queued question and an unsent draft"></a>
   <a href="docs/harness/images/crimson-terminal-en.svg"><img src="docs/harness/images/crimson-terminal-en.svg" width="49%" alt="Completed conversation with a collapsed code block, an unverified result and the follow-up answer"></a>
 </p>
 
