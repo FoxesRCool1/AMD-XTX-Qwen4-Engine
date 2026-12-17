@@ -101,7 +101,10 @@ def scene(cli, first, *, mcp=False, options=()):
         (lab.project / "test_gate.py").write_text(GATE)
         http = server([first, "Finished."], [])
         if mcp:
-            spec = EXTENSION | {"args": [*EXTENSION["args"], "pause-after-call"]}
+            if os.getenv("CLI_HTTP_ONLY"):
+                spec = {"url": f"http://127.0.0.1:{http.server_port}/mcp"}
+            else:
+                spec = EXTENSION | {"args": [*EXTENSION["args"], "pause-after-call"]}
             (lab.project / ".mcp.json").write_text(
                 json.dumps({"mcpServers": {"probe": spec}})
             )

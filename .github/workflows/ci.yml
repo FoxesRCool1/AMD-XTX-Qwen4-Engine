@@ -68,6 +68,10 @@ jobs:
           python3 -B tools/harness/h00_features.py
       - name: Report Rust complexity and estimated module graphs
         run: python3 -B tools/harness/h00_quality.py . --summary "$GITHUB_STEP_SUMMARY" >target/h00-quality.json
+      - name: Install sandbox for local checks and stdio MCP
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
       - name: Agent controls, PTY and local MCP transports
         run: |
           python3 -B tools/cli/controls.py

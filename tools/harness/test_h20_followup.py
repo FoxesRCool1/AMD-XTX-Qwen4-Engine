@@ -101,6 +101,9 @@ class FollowUp(unittest.TestCase):
                     ).fetchone()
                 )
                 self.assertEqual(plan(db)["steps"][-1]["phase"], "failed")
+                if os.getenv("CLI_HTTP_ONLY"):
+                    self.assertIn("tools/list", http.mcp_methods)
+                    self.assertNotIn("tools/call", http.mcp_methods)
 
     def test_routing_cannot_authorize_an_external_action(self):
         held = Hold("Done.")

@@ -213,6 +213,22 @@ class Handler(BaseHTTPRequestHandler):
             engine = {"chat_model": "amd-engine", "seq_ctx": 32768, "ctx": 32768, "seqs": 1, "kv": "q8_0"}
             models = {"data": [{"id": "fixture", "meta": {"chat_protocol": "amd-engine-chat-v1", "engine": engine}}]}
             return self.send(json.dumps(models).encode(), fault=fault)
+        if self.path == "/mcp":
+            method = request["method"]
+            http.mcp_methods.append(method)
+            if method == "notifications/initialized":
+                self.send_response(202)
+                self.end_headers()
+                return
+            if method == "initialize":
+                result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
+            elif method == "tools/list":
+                schema = {"type": "object", "properties": {}}
+                result = {"tools": [{"name": "look", "inputSchema": schema}]}
+            else:
+                return self.send_error(403)
+            message = {"jsonrpc": "2.0", "id": request["id"], "result": result}
+            return self.send(json.dumps(message).encode())
         if self.path == "/apply-template":
             body = {"prompt": http.render(request)}
             return self.send(json.dumps(body).encode(), fault=fault)
@@ -245,6 +261,7 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     def __init__(self, replies, seen, port, render=prompt):
         super().__init__(("127.0.0.1", port), Handler, bind_and_activate=False)
+        self.mcp_methods = []
         self.render = render
         self.replies, self.seen, self.log = replies, seen, []
         self.always, self.lock, self.piece = None, threading.Lock(), 7
