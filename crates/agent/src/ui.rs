@@ -20,11 +20,16 @@ mod git;
 mod input;
 mod menu;
 mod panels;
+mod pending;
 mod preferences;
+mod project;
 mod render;
 mod settings;
+mod style;
+mod transcript;
+mod viewport;
 use admission::{Placement, private_command};
-use render::Log;
+use transcript::{Log, Role};
 
 #[derive(Default)]
 pub struct Flags {
@@ -32,6 +37,7 @@ pub struct Flags {
     pub plain: bool,
     pub ascii: bool,
     pub events: bool,
+    pub empty_project: bool,
 }
 impl Flags {
     pub fn enabled(&self, json: bool) -> bool {
@@ -95,7 +101,7 @@ struct Ui {
     items: Vec<(String, String)>,
     selected: usize,
     filter: String,
-    queue: VecDeque<String>,
+    queue: VecDeque<pending::Queued>,
     #[cfg(test)]
     queue_limit: Option<usize>,
     running: bool,
@@ -103,7 +109,9 @@ struct Ui {
     quit: bool,
     log: Log,
     notice: String,
-    streamed: bool,
+    pending: pending::Pending,
+    truecolor: bool,
+    autosave: bool,
     main_stream: bool,
     side_stream: bool,
     live_input: Option<tokio::sync::mpsc::Sender<io::Result<String>>>,
@@ -197,7 +205,9 @@ impl Screen {
         self.ui.live_input = live.then_some(sender);
         let op = events::FEED.scope(feed, async {
             if live {
-                live::execute(chat, line, &mut input).await
+                live::RECEIPT
+                    .scope(Default::default(), live::execute(chat, line, &mut input))
+                    .await
             } else {
                 chat.execute("chat", line, None, false).await
             }
@@ -243,15 +253,9 @@ pub async fn run(chat: Chat, flags: Flags, session: &str, notes: &[String]) -> R
 
 /// Says what was not started, where the user can still read it after the terminal client has ended.
 fn unstarted(ui: &Ui) {
-    let hidden = |line: &str| {
-        if private_command(line) {
-            "/mcp [arguments hidden]".to_owned()
-        } else {
-            clean(line)
-        }
-    };
+    let hidden = |line: &str| clean(admission::public(line));
     for line in &ui.queue {
-        eprintln!("agent: not started: {}", hidden(line));
+        eprintln!("agent: not started: {}", hidden(&line.text));
     }
     if !ui.draft.is_empty() {
         eprintln!("agent: not sent: {}", hidden(&ui.draft));
@@ -259,6 +263,7 @@ fn unstarted(ui: &Ui) {
 }
 
 async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[String]) -> Result<()> {
+    let mut project = project::Project::open(&chat, flags.empty_project);
     let prefs = preferences::Preferences::read()?;
     let guard = Terminal::enter()?;
     let (w, h) = terminal::size()?;
@@ -266,6 +271,10 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[Stri
         w: w.into(),
         h: h.into(),
         mono: std::env::var_os("NO_COLOR").is_some(),
+        truecolor: matches!(
+            std::env::var("COLORTERM").as_deref(),
+            Ok("truecolor" | "24bit")
+        ),
         ascii: flags.ascii || prefs.ascii,
         prefs,
         session: session.to_string(),
@@ -287,10 +296,12 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[Stri
         lost: None,
     };
     let ui = &mut screen.ui;
-    ui.log
-        .add("  ", "Crimson    F5 Engine    Ctrl+P actions    /help");
+    ui.log.add(
+        Role::Plain,
+        "Crimson    F5 Engine    Ctrl+P actions    /help",
+    );
     // The error output disappears behind the terminal client.
-    notes.iter().for_each(|note| ui.log.add("· ", note));
+    notes.iter().for_each(|note| ui.log.add(Role::Status, note));
     ui.enqueue("/engine refresh", Placement::Back);
     // A server that does not answer is asked after 2, 4, 8 and then every 15 seconds, and soon after a key.
     let (mut asked, mut wait) = (tokio::time::Instant::now(), RETRY);
@@ -310,7 +321,7 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[Stri
             screen.tick().await;
             continue;
         }
-        let Some(line) = screen.ui.queue.pop_front() else {
+        let Some(pending::Queued { text: line, .. }) = screen.ui.queue.pop_front() else {
             if std::mem::take(&mut screen.ui.used) {
                 wait = RETRY;
             }
@@ -331,6 +342,7 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[Stri
                 }
             }
             if screen.ui.config.is_null() && !chat.engine.config.is_null() {
+                project.permissions(&mut chat, &mut screen.ui);
                 screen.ui.sync(&chat);
             }
             continue;
@@ -356,30 +368,17 @@ async fn session_loop(mut chat: Chat, flags: Flags, session: &str, notes: &[Stri
             ui.roles = Value::Null;
         }
         if !initial {
-            ui.log.add(
-                "> ",
-                if private_command(&line) {
-                    "/mcp [arguments hidden]"
-                } else {
-                    &line
-                },
-            );
+            ui.begin(&line);
         }
-        let result = screen.drive(&mut chat, &line).await;
+        let before = chat.s.tree.clone();
+        let mut result = screen.drive(&mut chat, &line).await;
         screen.ui.live_input = None;
         if result.is_err() {
             chat.recover()?;
         }
         let ui = &mut screen.ui;
-        if ui.seq == u64::MAX
-            || matches!(
-                line.split_whitespace().next(),
-                Some("/restore" | "/switch" | "/clear")
-            )
-        {
-            ui.reload(&chat);
-        }
-        ui.sync(&chat);
+        project.complete(&mut chat, &line, &before, &mut result, ui);
+        ui.refresh_history(&chat, &line);
         if initial && result.is_ok() {
             ui.running = false;
             ui.notice = "Ready · Ctrl+P actions".into();

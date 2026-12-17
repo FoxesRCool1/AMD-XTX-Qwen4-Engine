@@ -76,6 +76,7 @@ jobs:
         run: |
           python3 -B tools/cli/controls.py
           python3 -B tools/cli/terminal.py
+          python3 -B tools/cli/new_project.py
           sha256sum -c tools/harness/h20_routes.sha256
           python3 -B tools/harness/test_cli.py -k test_retention_
           python3 -B tools/cli/dashboards.py

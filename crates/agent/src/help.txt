@@ -58,7 +58,9 @@ crimson agent models list|inspect|doctor|calibrate [--json]
   Esc back or stop   Ctrl+C interrupt   Ctrl+D exit with empty draft   Tab complete
   Enter send or queue   Alt+Enter correct text only   /queue edit   /copy last answer
   Use chat for session actions. See docs/cli-tui.md for scopes and limitations.
-  Checks execute only with --check. Changes stay isolated until explicit apply.
+  Interactive TUI with an empty directory and empty snapshot saves generated files automatically.
+  Use --mode read-only to disable writes, or --mode isolated-edit for explicit apply.
+  Existing projects and scripts default to read-only. Checks execute only with --check.
   /pin-id ID EVENT TEXT   /unpin-id ID EVENT   /recall lists IDs
   Use a new EVENT for each change. Revoked pins stop applying. Old text can remain in history.
   Live chat (opt-in AMD_H20_LIVE=explicit|rules|shadow with --tui or --events)

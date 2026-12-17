@@ -97,7 +97,7 @@ impl Ui {
                 let to = if k.code == K::Left {
                     j.saturating_sub(1)
                 } else {
-                    (j + 1).min(n - 1)
+                    (j + 1).min(self.queue.len() - 1)
                 };
                 if k.code == K::Delete {
                     self.queue.remove(j);
@@ -235,12 +235,17 @@ impl Ui {
                     );
                 }
                 K::Esc if self.running => self.stop = true,
-                K::PageUp => self.log.scroll(-8, self.w.saturating_sub(1).max(1)),
-                K::PageDown => self.log.scroll(8, self.w.saturating_sub(1).max(1)),
+                K::PageUp => self
+                    .log
+                    .scroll(-8, self.w.saturating_sub(1).max(1), self.ascii),
+                K::PageDown => self
+                    .log
+                    .scroll(8, self.w.saturating_sub(1).max(1), self.ascii),
                 K::Home => self.pos = 0,
                 K::End => {
                     self.pos = self.draft.len();
-                    self.log.scroll(isize::MAX, self.w.saturating_sub(1).max(1));
+                    self.log
+                        .scroll(isize::MAX, self.w.saturating_sub(1).max(1), self.ascii);
                 }
                 K::Left => {
                     self.pos = self.draft[..self.pos]

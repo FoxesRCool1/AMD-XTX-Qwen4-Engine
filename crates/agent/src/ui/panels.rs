@@ -283,7 +283,7 @@ impl Ui {
                     &mut |_| {},
                 ) {
                     Ok((db, s)) => self.show_dashboard(dashboard::View::Status(db.status(&s))),
-                    Err(e) => self.log.add("! ", &e.to_string()),
+                    Err(e) => self.log.add(Role::Error, &e.to_string()),
                 }
             }
             _ => return false,

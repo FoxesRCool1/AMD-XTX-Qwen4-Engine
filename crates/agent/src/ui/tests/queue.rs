@@ -4,6 +4,10 @@ use super::*;
 const TEXT: &str = "Grüße 水á";
 const PRIVATE: &str = "  /mcp call example lookup {\"private\":1}";
 
+fn queued(ui: &Ui) -> VecDeque<String> {
+    ui.queue.iter().map(|q| q.text.clone()).collect()
+}
+
 fn cases(mut test: impl FnMut(Ui, bool)) {
     for (limit, override_limit) in [(32, None), (3, Some(3))] {
         for count in [0, limit - 1, limit] {
@@ -12,9 +16,11 @@ fn cases(mut test: impl FnMut(Ui, bool)) {
                 h: 24,
                 running: true,
                 queue_limit: override_limit,
-                queue: (0..count).map(|i| format!("item-{i}")).collect(),
                 ..Default::default()
             };
+            for i in 0..count {
+                ui.enqueue(&format!("item-{i}"), Placement::Back);
+            }
             ui.insert(TEXT);
             ui.pos = 1;
             test(ui, count < limit);
@@ -43,7 +49,7 @@ fn draft(ui: &Ui) {
 fn only_admitted_text_consumes_a_draft_or_stops_the_turn() {
     for key in ["enter", "alt", "palette"] {
         cases(|mut ui, room| {
-            let mut expected = ui.queue.clone();
+            let mut expected = queued(&ui);
             match key {
                 "enter" => press(&mut ui, K::Enter),
                 "alt" => ui.key(KeyEvent::new(K::Enter, M::ALT)).unwrap(),
@@ -62,7 +68,7 @@ fn only_admitted_text_consumes_a_draft_or_stops_the_turn() {
                 assert!(ui.notice.contains("Queue full"));
             }
             assert_eq!(ui.stop, room && key != "enter");
-            assert_eq!(ui.queue, expected);
+            assert_eq!(queued(&ui), expected);
         });
     }
 }
@@ -78,7 +84,7 @@ fn all_queued_commands_observe_the_same_limit() {
         PRIVATE,
     ] {
         cases(|mut ui, room| {
-            let mut expected = ui.queue.clone();
+            let mut expected = queued(&ui);
             ui.replace(command.into());
             press(&mut ui, K::Enter);
             if room {
@@ -88,7 +94,7 @@ fn all_queued_commands_observe_the_same_limit() {
                 assert_eq!(ui.draft, command);
             }
             assert_eq!(ui.history.is_empty(), !room || command == PRIVATE);
-            assert_eq!(ui.queue, expected);
+            assert_eq!(queued(&ui), expected);
             assert!(ui.panel.is_empty() && !ui.stop);
         });
     }
@@ -98,7 +104,7 @@ fn all_queued_commands_observe_the_same_limit() {
         (None, "/diff"),
     ] {
         cases(|mut ui, room| {
-            let mut expected = ui.queue.clone();
+            let mut expected = queued(&ui);
             if let Some(n) = key {
                 press(&mut ui, K::F(n));
             } else {
@@ -107,7 +113,7 @@ fn all_queued_commands_observe_the_same_limit() {
             if room {
                 expected.push_back(command.into());
             }
-            assert_eq!(ui.queue, expected);
+            assert_eq!(queued(&ui), expected);
             draft(&ui);
         });
     }
@@ -116,7 +122,7 @@ fn all_queued_commands_observe_the_same_limit() {
 #[test]
 fn local_actions_leave_draft_and_order_alone() {
     cases(|mut ui, _| {
-        let expected = ui.queue.clone();
+        let expected = queued(&ui);
         ui.answer = "answer".into();
         for action in [
             "/queue", "/history", "/copy", "/context", "/swarm", "/tools",
@@ -125,7 +131,7 @@ fn local_actions_leave_draft_and_order_alone() {
             assert!(!ui.panel.is_empty(), "{action}");
             press(&mut ui, K::Esc);
             draft(&ui);
-            assert_eq!(ui.queue, expected);
+            assert_eq!(queued(&ui), expected);
             assert!(!ui.stop);
         }
         palette(&mut ui, "/queue");
@@ -143,7 +149,7 @@ fn local_actions_leave_draft_and_order_alone() {
 #[test]
 fn numeric_preview_retains_a_refused_value() {
     cases(|mut ui, room| {
-        let mut expected = ui.queue.clone();
+        let mut expected = queued(&ui);
         ui.open("Set temperature", vec![]);
         press(&mut ui, K::Char('1'));
         press(&mut ui, K::Enter);
@@ -155,14 +161,14 @@ fn numeric_preview_retains_a_refused_value() {
             assert_eq!(ui.panel, "Set temperature");
         }
         draft(&ui);
-        assert_eq!(ui.queue, expected);
+        assert_eq!(queued(&ui), expected);
     });
 }
 
 #[test]
 fn review_needs_room_and_a_fresh_confirmation_after_edit() {
     cases(|mut ui, room| {
-        let mut expected = ui.queue.clone();
+        let mut expected = queued(&ui);
         let review = json!({"confirm":"/engine confirm exact","change":"original"});
         ui.finish("/engine plan", Ok(review.clone()));
         assert_eq!(ui.panel, "Review change");
@@ -170,18 +176,18 @@ fn review_needs_room_and_a_fresh_confirmation_after_edit() {
         press(&mut ui, K::Enter);
         if !room {
             assert!(ui.panel.starts_with("Queue"));
-            assert_eq!(ui.queue, expected);
+            assert_eq!(queued(&ui), expected);
             press(&mut ui, K::Delete);
             expected.pop_front();
             press(&mut ui, K::Esc);
             assert_eq!(ui.panel, "Review change");
             assert_eq!(ui.pending_review.as_ref(), Some(&review));
-            assert_eq!(ui.queue, expected);
+            assert_eq!(queued(&ui), expected);
             press(&mut ui, K::Up);
             press(&mut ui, K::Enter);
         }
         expected.push_front("/engine confirm exact".into());
-        assert_eq!(ui.queue, expected);
+        assert_eq!(queued(&ui), expected);
         assert!(ui.pending_review.is_none() && ui.panel.is_empty());
         draft(&ui);
     });
@@ -192,7 +198,7 @@ fn live_controls_and_live_work_at_capacity() {
     cases(|mut ui, room| {
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         ui.live_input = Some(tx);
-        let expected = ui.queue.clone();
+        let expected = queued(&ui);
         for line in ["/queue separate", "/append next", "/before 1 test"] {
             assert_eq!(ui.submit(line, false), room);
             if room {
@@ -211,7 +217,7 @@ fn live_controls_and_live_work_at_capacity() {
         draft(&ui);
         assert!(!ui.stop);
         assert!(!ui.submit("/stop", false));
-        assert_eq!(ui.queue, expected);
+        assert_eq!(queued(&ui), expected);
         assert_eq!(rx.try_recv().unwrap().unwrap(), "/status");
         assert!(ui.submit("/stop", false));
         assert_eq!(rx.try_recv().unwrap().unwrap(), "/stop");
@@ -223,7 +229,7 @@ fn live_controls_and_live_work_at_capacity() {
 #[test]
 fn finishing_a_preview_does_not_replace_the_open_queue() {
     cases(|mut ui, _| {
-        let expected = ui.queue.clone();
+        let expected = queued(&ui);
         palette(&mut ui, "/queue");
         ui.finish("/undo", Ok(json!({"confirm":"/undo exact"})));
         assert!(ui.panel.starts_with("Queue"));
@@ -231,7 +237,7 @@ fn finishing_a_preview_does_not_replace_the_open_queue() {
         assert_eq!(ui.panel, "Review change");
         press(&mut ui, K::Esc);
         assert!(ui.panel.is_empty() && ui.pending_review.is_none());
-        assert_eq!(ui.queue, expected);
+        assert_eq!(queued(&ui), expected);
         draft(&ui);
     });
 }

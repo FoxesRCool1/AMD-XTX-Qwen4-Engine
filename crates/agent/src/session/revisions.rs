@@ -33,10 +33,22 @@ impl Projection {
 
 impl Store {
     pub fn apply(&mut self, s: &mut State, root: &Path, arg: &str) -> Result<Value> {
+        self.apply_against(s, root, arg, &s.base.clone())
+    }
+
+    /// The TUI can also compare against the last version it published itself.
+    /// The session baseline remains immutable for diff, undo and restore.
+    pub(crate) fn apply_against(
+        &mut self,
+        s: &mut State,
+        root: &Path,
+        arg: &str,
+        expected: &Tree,
+    ) -> Result<Value> {
         ensure!(s.pending.is_none(), "resolve pending effects before apply");
         s.pending = Some(format!("apply-{arg}"));
         self.save(s, "apply_start", json!({"path":arg}), false)?;
-        let result = self.obj.apply(root, &s.base, &s.tree, arg);
+        let result = self.obj.apply(root, expected, &s.tree, arg);
         s.pending = None;
         if let Err(e) = result {
             self.save(

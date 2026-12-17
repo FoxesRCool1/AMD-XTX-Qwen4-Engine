@@ -33,18 +33,28 @@ impl Ui {
             self.notice = FULL.into();
             return false;
         }
+        let id = self.pending.next();
         match placement {
             Placement::Correction => {
-                self.queue.push_front(format!("/run Correction: {line}"));
+                self.queue.push_front(pending::Queued {
+                    id,
+                    text: format!("/run Correction: {line}"),
+                });
                 self.stop = true;
                 self.notice = "Correction first after stop".into();
             }
-            Placement::Review => self.queue.push_front(line.into()),
+            Placement::Review => self.queue.push_front(pending::Queued {
+                id,
+                text: line.into(),
+            }),
             Placement::Back => {
                 if self.running {
                     self.notice = "Queued after active turn".into();
                 }
-                self.queue.push_back(line.into());
+                self.queue.push_back(pending::Queued {
+                    id,
+                    text: line.into(),
+                });
             }
         }
         true
@@ -54,18 +64,17 @@ impl Ui {
         if self.notice == FULL && !self.full() {
             self.notice = "Queue edited".into();
         }
-        let rows = self
+        let mut rows: Vec<_> = self
             .queue
             .iter()
-            .map(|line| {
-                let label = if private_command(line) {
-                    "/mcp [arguments hidden]".into()
-                } else {
-                    line.clone()
-                };
-                (label, line.clone())
-            })
+            .map(|q| (public(&q.text).to_owned(), q.text.clone()))
             .collect();
+        rows.extend(
+            self.pending
+                .live
+                .iter()
+                .map(|r| (format!("{} · {}", r.label, public(&r.text)), String::new())),
+        );
         self.open("Queue · Del remove · Left/Right move", rows);
     }
 
@@ -242,7 +251,16 @@ impl Ui {
         if matches!(line.trim(), "/stop" | "/cancel") {
             self.clear_queue();
         }
+        self.pending.sent(line);
         self.notice = "Received".into();
         Some(true)
+    }
+}
+
+pub(super) fn public(line: &str) -> &str {
+    if private_command(line) {
+        "/mcp [arguments hidden]"
+    } else {
+        line
     }
 }

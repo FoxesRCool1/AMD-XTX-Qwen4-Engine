@@ -1,100 +1,7 @@
 use super::*;
 use std::fmt::Write as _;
 
-// Stable line IDs are independent of terminal width. Only wrap the viewport.
-#[derive(Default)]
-pub(super) struct Log {
-    lines: VecDeque<(usize, String)>,
-    id: usize,
-    anchor: Option<(usize, usize)>,
-    bytes: usize,
-}
-impl Log {
-    pub fn add(&mut self, prefix: &str, text: &str) {
-        self.id += 1;
-        self.lines.push_back((self.id, prefix.into()));
-        self.bytes += prefix.len();
-        self.append(text);
-    }
-    pub fn append(&mut self, text: &str) {
-        for (i, s) in clean(text).replace('\t', "    ").split('\n').enumerate() {
-            if i > 0 {
-                self.id += 1;
-                self.lines.push_back((self.id, String::new()));
-            }
-            if let Some((_, line)) = self.lines.back_mut() {
-                line.push_str(s);
-                self.bytes += s.len();
-            }
-        }
-        while self.lines.len() > 20000 || self.bytes > 8 << 20 {
-            let Some((_, line)) = self.lines.pop_front() else {
-                break;
-            };
-            self.bytes -= line.len();
-        }
-    }
-    pub fn scroll(&mut self, n: isize, w: usize) {
-        let Some((last, text)) = self.lines.back() else {
-            return;
-        };
-        if n == isize::MAX {
-            self.anchor = None;
-            return;
-        }
-        let (id, mut byte) = self.anchor.unwrap_or((*last, text.len()));
-        let mut i = self.lines.len().saturating_sub(1 + last.saturating_sub(id));
-        if self.lines[i].0 != id {
-            byte = 0
-        }
-        for _ in 0..n.unsigned_abs() {
-            let line = &self.lines[i].1;
-            if n < 0 {
-                let rows = wrap(&line[..byte], w);
-                if rows.len() > 1 {
-                    byte -= rows.last().unwrap().len();
-                } else if i > 0 {
-                    i -= 1;
-                    byte = self.lines[i].1.len();
-                } else {
-                    break;
-                }
-            } else {
-                if byte == line.len() {
-                    if i + 1 == self.lines.len() {
-                        break;
-                    }
-                    i += 1;
-                    byte = 0;
-                }
-                byte += wrap(&self.lines[i].1[byte..], w)[0].len();
-            }
-        }
-        let id = self.lines[i].0;
-        self.anchor = (id != *last || byte != text.len()).then_some((id, byte));
-    }
-    fn view(&self, w: usize, h: usize) -> Vec<String> {
-        let mut rows = vec![];
-        let last = self.anchor.map_or(self.id, |a| a.0);
-        let skip = self
-            .id
-            .saturating_sub(last)
-            .min(self.lines.len().saturating_sub(1));
-        for (id, s) in self.lines.iter().rev().skip(skip) {
-            let s = if let Some((_, byte)) = self.anchor.filter(|(key, _)| key == id) {
-                &s[..byte]
-            } else {
-                s.as_str()
-            };
-            if rows.len() >= h {
-                break;
-            }
-            rows.extend(wrap(s, w).into_iter().rev().take(h - rows.len()));
-        }
-        rows.reverse();
-        rows
-    }
-}
+use style::Ink;
 pub fn wrap(s: &str, w: usize) -> Vec<String> {
     let mut rows = vec![];
     let mut line = String::new();
@@ -114,7 +21,7 @@ pub fn wrap(s: &str, w: usize) -> Vec<String> {
     rows.push(line);
     rows
 }
-fn display_text(s: &str, ascii: bool) -> String {
+pub(super) fn display_text(s: &str, ascii: bool) -> String {
     clean(s)
         .chars()
         .map(|c| match c {
@@ -124,7 +31,7 @@ fn display_text(s: &str, ascii: bool) -> String {
         })
         .collect()
 }
-fn clip(s: &str, w: usize) -> String {
+pub(super) fn clip(s: &str, w: usize) -> String {
     let mut n = 0;
     s.graphemes(true)
         .take_while(|g| {
@@ -179,7 +86,18 @@ impl Ui {
         let here = [
             visible("path", path),
             visible("git", self.git.clone()),
-            visible("slots", format!("{} slots", num(&c["seqs"]))),
+            visible(
+                "slots",
+                if w >= 80 {
+                    if c["seqs"] == 1 {
+                        "1 slot".into()
+                    } else {
+                        format!("{} slots", num(&c["seqs"]))
+                    }
+                } else {
+                    String::new()
+                },
+            ),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -199,7 +117,14 @@ impl Ui {
             visible("effort", effort.into()),
             visible("context", format!("ctx {used}/{cap}{percent}")),
             visible("decode", format!("last {rate} tok/s")),
-            visible("hint", hint.into()),
+            visible(
+                "hint",
+                if w < 49 || self.h < 16 {
+                    hint.into()
+                } else {
+                    String::new()
+                },
+            ),
             visible(
                 "probe",
                 c["availability"]["state"]
@@ -212,41 +137,17 @@ impl Ui {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("  ");
-        if w >= 120 && here.width() + model.width() + 3 <= w {
+        if w >= 80 && here.width() + model.width() + 3 <= w {
             vec![format!("{here}   {model}")]
         } else {
             vec![here, model]
         }
     }
-    pub fn render(&self) -> String {
-        let w = self.w.saturating_sub(1).max(1);
-        let h = self.h.max(1);
-        let mut out = String::with_capacity(w.min(240) * h.min(120));
-        let mut row = |i: usize, s: &str, color: u8| {
-            if i >= h {
-                return;
-            }
-            let s = display_text(s, self.ascii).replace('\n', " ");
-            let _ = write!(out, "\x1b[{};1H\x1b[2K", i + 1);
-            if !self.mono && color != 0 {
-                let color = if self.prefs.high_contrast {
-                    color + 60
-                } else {
-                    color
-                };
-                let _ = write!(out, "\x1b[{color}m");
-            }
-            out += &clip(&s, w);
-            if !self.mono && color != 0 {
-                out += "\x1b[0m";
-            }
-        };
-        let status = if h >= 6 { self.status(w) } else { vec![] };
+    fn editor_rows(&self, w: usize, h: usize) -> Vec<String> {
         let cursor = if self.ascii { "|" } else { "▏" };
-        // Measure the exact glyphs sent to the terminal. Keep the editor's
-        // byte offsets in the original UTF-8 draft.
+        let prompt = if w > 2 { "> " } else { "" };
         let prefix = format!(
-            "> {}{cursor}",
+            "{prompt}{}{cursor}",
             display_text(&self.draft[..self.pos], self.ascii)
         );
         let draft = wrap(
@@ -262,92 +163,140 @@ impl Ui {
         } else {
             wrap(&prefix, w).len().min(draft.len()).max(n)
         };
-        let body = h.saturating_sub(n + status.len() + 1);
-        if h > 1 {
-            let scrolled = if self.log.anchor.is_some() {
+        draft[last - n..last].to_vec()
+    }
+
+    fn flat(&self, text: &str, ink: Ink, w: usize) -> String {
+        let text = clip(&display_text(text, self.ascii).replace('\n', " "), w);
+        let pad = if matches!(ink, Ink::Editor | Ink::Waiting) {
+            w - text.width()
+        } else {
+            0
+        };
+        format!("{}{text}{}", self.ink(ink), " ".repeat(pad))
+    }
+
+    fn panel_rows(&self, w: usize, h: usize) -> Vec<String> {
+        if h == 0 {
+            return vec![];
+        }
+        let mut rows = vec![self.flat(
+            &format!(
+                "{}   {}    [Enter select · Esc back]",
+                self.panel, self.filter
+            ),
+            Ink::Selected,
+            w,
+        )];
+        let start = self.selected.saturating_sub(h.saturating_sub(2));
+        for (i, (label, action)) in self
+            .matches()
+            .into_iter()
+            .enumerate()
+            .skip(start)
+            .take(h - 1)
+        {
+            let selected = self.selected == i;
+            let ink = if selected {
+                Ink::Selected
+            } else if self.engine_tab.is_some() && action.is_empty() {
+                Ink::Warm
+            } else {
+                Ink::Normal
+            };
+            rows.push(if self.panel.starts_with("Copy") {
+                self.flat(label, Ink::Normal, w)
+            } else {
+                self.flat(
+                    &format!("{} {label}", if selected { ">" } else { " " }),
+                    ink,
+                    w,
+                )
+            });
+        }
+        rows
+    }
+
+    pub fn render(&self) -> String {
+        let w = self.w.saturating_sub(1).max(1);
+        let h = self.h.max(1);
+        let editor = self.editor_rows(w, h);
+        let waiting = self.waiting();
+        let show_wait = waiting.is_some() && h > editor.len();
+        let space = h - editor.len() - usize::from(show_wait);
+        let header = space >= 3;
+        let status = if space >= 6 { self.status(w) } else { vec![] };
+        let rule = space >= 8;
+        let help = space >= 12 && w >= 49 && self.prefs.show("hint");
+        let body =
+            space - usize::from(header) - status.len() - usize::from(rule) - usize::from(help);
+        let mut rows = Vec::with_capacity(h);
+        if header {
+            let scroll = if self.log.anchor.is_some() {
                 "[End: latest] "
             } else {
                 ""
             };
-            row(
-                0,
-                &format!(
-                    "{scrolled}{}  | {} / {}  | {} queued",
-                    self.notice,
-                    self.session,
-                    self.branch,
-                    self.queue.len()
-                ),
-                if self.running { 33 } else { 32 },
+            let title = format!(
+                "{scroll}{}  | {} / {}  | {} queued",
+                self.notice,
+                self.session,
+                self.branch,
+                self.wait_count()
             );
+            let title = if self.autosave && w >= title.width() + 24 {
+                format!("{title}  | Auto-save")
+            } else {
+                title
+            };
+            let title = if w >= 80 && self.prefs.show("hint") && title.width() + 11 <= w {
+                format!("Crimson    {title}")
+            } else {
+                title
+            };
+            rows.push(self.flat(
+                &title,
+                if self.running { Ink::Warm } else { Ink::Normal },
+                w,
+            ));
         }
+        let bottom = rows.len() + body;
         if self.panel.is_empty() {
-            let lines = self.log.view(w, body);
-            for i in 0..body {
-                let s = lines.get(i).map_or("", String::as_str);
-                let color = match s.chars().next() {
-                    Some('!') => 31,
-                    Some('+') => 32,
-                    Some('~' | '-') => 33,
-                    Some('>' | '#') => 34,
-                    _ => 0,
-                };
-                row(i + 1, s, color);
+            for row in self.log.view(w, body, self.ascii) {
+                rows.push(self.paint(&row, w));
             }
         } else {
-            let choices = self.matches();
-            let start = self.selected.saturating_sub(body.saturating_sub(2));
-            row(
-                1,
-                &format!(
-                    "{}   {}    [Enter select · Esc back]",
-                    self.panel, self.filter
-                ),
-                34,
-            );
-            for i in 0..body.saturating_sub(1) {
-                let j = i + start;
-                if let Some((label, action)) = choices.get(j) {
-                    if self.panel.starts_with("Copy") {
-                        row(i + 2, label, 0);
-                        continue;
-                    }
-                    row(
-                        i + 2,
-                        &format!("{} {label}", if self.selected == j { ">" } else { " " }),
-                        if self.selected == j {
-                            34
-                        } else if self.engine_tab.is_some() && action.is_empty() {
-                            33
-                        } else {
-                            0
-                        },
-                    );
+            rows.extend(self.panel_rows(w, body));
+        }
+        rows.resize(bottom, String::new());
+        if show_wait && let Some(message) = waiting {
+            rows.push(self.flat(&message, Ink::Waiting, w));
+        }
+        for s in status {
+            rows.push(self.flat(&s, Ink::Muted, w));
+        }
+        if rule {
+            rows.push(self.flat(&if self.ascii { "-" } else { "─" }.repeat(w), Ink::Muted, w));
+        }
+        for s in editor {
+            rows.push(self.flat(&s, Ink::Editor, w));
+        }
+        if help {
+            rows.push(self.flat(
+                if w >= 79 {
+                    "Enter send    Ctrl+J newline    Ctrl+P actions    F5 Engine    Ctrl+O tools"
                 } else {
-                    row(i + 2, "", 0);
-                }
-            }
+                    "Enter send   Ctrl+P actions   F5 Engine"
+                },
+                Ink::Muted,
+                w,
+            ));
         }
-        let end = h - status.len();
-        for (i, line) in draft[last - n..last].iter().enumerate() {
-            row(end - n + i, line, 34);
-        }
-        for (i, line) in status.iter().enumerate() {
-            row(end + i, line, 0);
+        let mut out = String::with_capacity(w.min(240) * h.min(120));
+        for (i, row) in rows.iter().enumerate() {
+            let reset = if self.mono { "" } else { "\x1b[0m" };
+            let _ = write!(out, "\x1b[{};1H\x1b[2K{row}{reset}", i + 1);
         }
         out
     }
-}
-
-#[test]
-fn resize_preserves_read_position() {
-    let mut log = Log::default();
-    log.add("", "1234水ab5678");
-    log.scroll(-1, 4);
-    assert_eq!(log.view(4, 1), ["水ab"]);
-    log.append("more");
-    log.add("", "tail");
-    assert_eq!(log.view(8, 1), ["1234水ab"]);
-    log.scroll(isize::MAX, 8);
-    assert_eq!(log.view(8, 1), ["tail"]);
 }

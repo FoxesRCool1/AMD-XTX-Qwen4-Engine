@@ -4,6 +4,7 @@ use super::*;
 use std::collections::VecDeque;
 mod control;
 mod delivery;
+pub(crate) use delivery::RECEIPT;
 mod followup;
 mod handoff;
 pub(crate) use handoff::{boundary, refresh_model, requested, switching, transferring};
@@ -76,7 +77,7 @@ async fn notice(j: &Journal, id: u64, state: &str, text: &str) {
     events::emit(
         &json!({"branch_id":j.branch,"session_id":j.session}),
         "live",
-        || json!({"job":j.job,"id":id,"state":state,"text":text}),
+        || delivery::detail(j, id, state, text),
     )
     .await;
 }

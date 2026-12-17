@@ -69,6 +69,8 @@ In a second terminal, open the same directory and point the agent at your projec
 ./crimson agent chat --tui --workspace /path/to/project
 ```
 
+In an empty directory with an empty session, the terminal saves generated files after completed turns. Existing projects start read-only. Use `--mode read-only` to keep any directory read-only or check `/permissions` in the terminal.
+
 Try asking *“Where does this project validate user input, and which tests cover it?”*
 
 [Try the terminal without a model](docs/cli-tui.md#try-it-without-a-model) ·

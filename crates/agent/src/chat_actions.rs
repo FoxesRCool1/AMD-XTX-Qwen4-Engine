@@ -145,7 +145,13 @@ impl Chat {
                 json!({"attachments":s.attachments,"ocr":false,"remove":"/detach ID"})
             }
             "/permissions" => {
-                json!({"isolated_edit":opt.policy.edit,"check":opt.policy.check,"apply":"separate explicit CLI command","network":"no model network tools","workspace":"filtered immutable snapshot"})
+                let apply = if opt.policy.new_project {
+                    "automatic for this new project after completed turns"
+                } else {
+                    "separate explicit CLI command"
+                };
+                json!({"isolated_edit":opt.policy.edit,"check":opt.policy.check,"apply":apply,
+                    "network":"no model network tools","workspace":"filtered immutable snapshot"})
             }
             "/swarm" if arg.is_empty() => {
                 json!({"roles":["P contract","A implementation","B independent tests","C review"],"slots":self.engine.config["seqs"],"required":"isolated-edit and --check","enabled":opt.settings.swarm,"use":"/swarm TASK or /swarm2 TASK"})

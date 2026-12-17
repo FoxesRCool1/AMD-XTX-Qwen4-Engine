@@ -65,7 +65,7 @@ fn edit_setting_keeps_chat_draft_and_requires_confirmation() {
     press(K::Enter);
     assert_eq!(ui.draft, "unfinished");
     assert_eq!(
-        ui.queue.pop_front().unwrap(),
+        ui.queue.pop_front().unwrap().text,
         "/engine plan temperature=0.5"
     );
 }
@@ -204,7 +204,7 @@ fn commands_are_never_model_corrections() {
         assert_eq!(ui.draft, line);
         assert!(ui.queue.is_empty() && !ui.stop);
         ui.key(KeyEvent::new(K::Enter, M::NONE)).unwrap();
-        assert_eq!(ui.queue.front().unwrap(), line);
+        assert_eq!(ui.queue.front().unwrap().text, line);
         if line.contains("/mcp") {
             assert!(ui.history.is_empty());
         }
@@ -215,7 +215,10 @@ fn commands_are_never_model_corrections() {
     };
     ui.insert("please stop");
     ui.key(KeyEvent::new(K::Enter, M::ALT)).unwrap();
-    assert_eq!(ui.queue.front().unwrap(), "/run Correction: please stop");
+    assert_eq!(
+        ui.queue.front().unwrap().text,
+        "/run Correction: please stop"
+    );
     assert!(ui.stop);
 }
 
@@ -251,7 +254,7 @@ fn settings_review_survives_a_busy_panel_and_precedes_queued_work() {
         running: true,
         ..Default::default()
     };
-    ui.queue.push_back("later".into());
+    ui.enqueue("later", Placement::Back);
     ui.palette();
     let review = json!({"origin":"model","confirm":"/engine confirm exact"});
     ui.finish(
@@ -264,8 +267,8 @@ fn settings_review_survives_a_busy_panel_and_precedes_queued_work() {
     assert_eq!(ui.queue.len(), 1);
     ui.key(KeyEvent::new(K::Up, M::NONE)).unwrap();
     ui.key(KeyEvent::new(K::Enter, M::NONE)).unwrap();
-    assert_eq!(ui.queue.pop_front().unwrap(), "/engine confirm exact");
-    assert_eq!(ui.queue.pop_front().unwrap(), "later");
+    assert_eq!(ui.queue.pop_front().unwrap().text, "/engine confirm exact");
+    assert_eq!(ui.queue.pop_front().unwrap().text, "later");
 }
 
 mod queue;
@@ -299,3 +302,5 @@ fn prior_check_does_not_finish_an_interrupted_job() {
     assert!(view.contains("Turn incomplete · stopped"));
     assert!(!view.contains("Turn finished"));
 }
+
+mod transcript;

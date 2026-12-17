@@ -5,7 +5,9 @@ The default client talks to one dedicated Crimson process on IPv4 loopback.
 Read the [development record](progress.md) for what has actually been tested
 and the [benchmark report](results.md) and [measurements](measurements.json) for the frozen inputs and results.
 
-The [restricted release defaults](h00-5/release-defaults.md) keep ordinary sessions read-only.
+The [restricted release defaults](h00-5/release-defaults.md) apply to scripts and nonempty projects.
+The [interactive TUI](../cli-tui.md#use-a-running-server) enables file creation and automatic saving
+when both the directory and snapshot are empty. Pass `--mode read-only` to opt out.
 Checks require explicit permission. Python preparation, live input and Side processing are opt-in.
 Automatic Git actions and conditional repairs remain unavailable.
 
@@ -128,7 +130,7 @@ permissions again when resuming. Read access is the default.
 ```
 
 Use `run 'your instruction'` for a single turn. Review the diff and evidence
-before transferring a file. Only a separate, explicit command writes to the
+before transferring a file. In isolated-edit mode a separate, explicit command writes to the
 original project. The command below **replaces calc.py** if its original
 version still matches.
 

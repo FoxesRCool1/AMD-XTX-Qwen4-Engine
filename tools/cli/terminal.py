@@ -18,11 +18,14 @@ ESC = b"\x1b"
 
 
 class Terminal:
-    def __init__(self, path, *args, w=80, h=24, session="test"):
+    def __init__(self, path, *args, w=80, h=24, session="test", color=False):
         self.root = Path(path)
         self.workspace = self.root / "project"
         self.workspace.mkdir(exist_ok=True)
         self.env = dict(os.environ, AMD_AGENT_HOME=str(self.root / "sessions"), NO_COLOR="1")
+        if color:
+            self.env.pop("NO_COLOR", None)
+            self.env["COLORTERM"] = "truecolor"
         self.master, self.slave = pty.openpty()
         self.original = termios.tcgetattr(self.slave)
         self.resize(w, h)

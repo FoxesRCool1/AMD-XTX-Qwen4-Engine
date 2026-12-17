@@ -3,6 +3,33 @@
 //! prior input or allow the main loop to settle or dispatch in between.
 use super::*;
 
+// TUI-only correlation. One channel receipt may produce several consecutive
+// message IDs. No extra event, input or change to the journal or JSON protocol.
+tokio::task_local! {
+    pub(crate) static RECEIPT: std::cell::Cell<(u64,u64)>;
+}
+
+pub(super) fn detail(j: &Journal, id: u64, state: &str, text: &str) -> Value {
+    let mut data = json!({"job":j.job,"id":id,"state":state,"text":text});
+    let _ = RECEIPT.try_with(|cell| {
+        let (first, last) = cell.get();
+        if (first..=last).contains(&id) && first > 0 {
+            data["receipt"] = json!(first);
+            data["last"] = json!(last);
+        }
+        if state == "pending" {
+            let plan = j.plan.borrow();
+            if let Some((index, step)) =
+                plan.steps.iter().enumerate().find(|(_, s)| s.message == id)
+            {
+                data["step"] = json!(index);
+                data["kind"] = json!(step.intent);
+            }
+        }
+    });
+    data
+}
+
 pub(super) struct Routed {
     pub line: String,
     pub number: u64,
@@ -40,6 +67,7 @@ impl Driver {
             .map(|(intent, text)| (intent, text.to_owned()))
             .collect();
         self.number += parts.len() as u64;
+        let _ = RECEIPT.try_with(|cell| cell.set((number, self.number)));
         Routed {
             line: line.to_owned(),
             number,

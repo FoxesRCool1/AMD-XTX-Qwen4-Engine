@@ -11,6 +11,7 @@ mod search;
 #[derive(Default, Clone)]
 pub struct Policy {
     pub edit: bool,
+    pub new_project: bool,
     pub trust: bool,
     pub control_tools: bool,
     pub control: control::native::Proposals,

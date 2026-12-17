@@ -213,6 +213,10 @@ pub(super) fn parse(args: &[String]) -> Result<Invocation<'_>> {
         !(calibrate && probe_json),
         "choose either --calibrate or --probe-json"
     );
+    screen.empty_project = screen.tui
+        && !no_tools
+        && adapter != Some(backend::Format::Messages)
+        && !seen.iter().any(|a| a.as_str() == "--mode");
     validate(command, &opts, &target)?;
     if command == "model-switch" {
         ensure!(

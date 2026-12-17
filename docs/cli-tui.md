@@ -26,12 +26,20 @@ target/release/crimson agent chat --tui --workspace . --session daily --port 809
 
 Choose the workspace and endpoint deliberately. Prompts can include workspace text, selected skill contents, attachments and tool output. A forwarded port sends that data to the other machine. Keep private materials on a private local backend. The test scripts use synthetic projects.
 
-- Read-only is the default. Add `--mode isolated-edit --check python` for checked edits and Swarm. Python checks require the existing Linux sandbox. See [the harness guide](harness/README.md).
+- **Starting in an empty directory** with an empty session snapshot enables `write_file` and `apply_patch` in the interactive TUI. After a completed coding turn, Crimson saves new root-level files and reports each saved path. Later turns in the same open TUI can update those files if their versions still match. An interrupted turn leaves its edits in the snapshot. A save conflict leaves the other version on disk. Inspect `/diff` to see the session changes.
+- Any directory entry, including a hidden file or subdirectory, counts as a nonempty workspace. Nonempty projects, pipes and scripts still start read-only. Switching sessions or branches ends automatic saving. Use `--mode read-only` to disable edits even in an empty project, or `--mode isolated-edit --edit-handles` to keep edits isolated until explicit apply. Use `/permissions` to check the current mode.
+- Add `--mode isolated-edit --check python` for checked edits and Swarm. Python checks require the existing Linux sandbox. See [the harness guide](harness/README.md).
 - With `--edit-handles` in isolated-edit mode, `write_file` can replace an existing file only after one complete `read_range` in the current turn. The default range is 100 lines, with at most 200 lines and a 4096-byte numbered preview. With `--repo-tools`, the page limit is 16 KiB including line numbers. Use `apply_patch` for an exact edit when the preview is partial. Redirect `agent diff` to a file to keep original line endings.
 - `--backend native` starts the existing in-process engine and needs compatible local files and a build with `--features cli/native`. Follow the GPU checks before starting it. Use a dedicated slot. Do not start it alongside another loaded worker.
 - Use `--plain` to force line mode. Pipes and `--json` also disable terminal control. `--json` emits one schema 1 result per input. `--events` adds ordered request, public text, usage, tool and terminal result or error rows. Host-only commands can have a null request. Sequence numbers are per process.
 - `--offline` limits the agent to direct status in non-Git workspaces. Without it the client still connects to 127.0.0.1 only. [Both offline options](setup.md#offline-operation-and-storage). Use replay for interactive model-free development.
 - Session stores default to `~/.local/state/amd-engine`. Set `AMD_AGENT_HOME` to an absolute private directory outside the project. Files, prompts, tool messages and results in that directory can be sensitive. Input drafts are memory-only unless sent to an editor.
+
+## Reading a conversation
+
+Your messages have a full-width background and a YOU label. In follow mode a long answer keeps the current task at the top. Page Up releases it and End returns to the latest output. Side replies have their own label. The code view shows fenced language tags. Use `/copy` for the original answer.
+
+The line above the editor shows the latest waiting input and queue count. Open `/queue` for the list. In live mode SENT means delivery is still awaiting a routing decision. A saved correction has a separate pending label until applied. Recover refused input with Up. Use `/withdraw STEP` for a pending live step.
 
 ## Find an action
 
@@ -82,7 +90,7 @@ null readback when only the template was accepted. Enter each setting once per c
 
 Try “Welche Einstellungen sind aktiv?”, “Mach 64k und Effort low.” or “Setz den Kontext runter.” The deterministic commands use a small phrase list. `--control-tools` lets a model inspect or propose changes. Only a separate user confirmation applies its proposal. If a panel is open at the end of a turn, close it to review the proposal. The tool group is absent from role and task-pipe prompts.
 
-Use `/plan TASK` or `/review TASK` for a read-only turn. `/diff` compares the isolated tree with the initial snapshot. `/undo` previews an inverse edit and returns a key tied to the current head. Changed checkout files can block undo. Applying to disk remains a separate explicit CLI command. `/btw Hast du das getestet?` reads evidence during a run. Model-backed side questions queue behind the worker. “Teste nochmal” starts the configured check. A historical check cannot certify the current branch.
+Use `/plan TASK` or `/review TASK` for a read-only turn. `/diff` compares the isolated tree with the initial snapshot. `/undo` previews an inverse edit and returns a key tied to the current head. Changed checkout files can block undo. In isolated-edit mode, use a separate `agent apply` command for each file. `/btw Hast du das getestet?` reads evidence during a run. Model-backed side questions queue behind the worker. “Teste nochmal” starts the configured check. A historical check cannot certify the current branch.
 
 Attach a snapshot file with `/attach @file with spaces.txt` or supply an explicit local path with `/attach FILE`. Inspect with `/attachments` and remove with `/detach ID`. Text, PDF, DOCX and supported images use the existing bounded attachment path. PDF and DOCX require the sandbox and parser tools. Images require a projector. No OCR or system clipboard reader is included.
 
