@@ -166,6 +166,7 @@ fn start_app(
     let stopped = app.stopped.clone();
     let eog = app.eog.clone();
     opt.turn_start = app.tok.token_id("<|im_start|>");
+    opt.think_end = app.tok.token_id("</think>");
     opt.system_role = match app.tok.encode("system", false)[..] {
         [id] => Some(id),
         _ => None,

@@ -79,7 +79,51 @@ impl<'w> Run<'w> {
         }
         let mut st = gen_stats(&g, req, shop.load_s, self.t_req, self.image, session);
         st.queue_s = self.queue_s;
+        st.reasoning_n = reasoning_tokens(req.thinking, shop.opt.think_end, &g.tokens);
         self.sink.take().unwrap().finish(Ok(st));
         shop.load_s = 0.0;
+    }
+}
+
+/// Tokens of `tokens` spent inside the think block: those before the close tag, or all of them
+/// when thinking ran to the end without closing (a generation cut off mid-reasoning). 0 when
+/// thinking is off, or when the close-tag id is unknown and the block cannot be located.
+fn reasoning_tokens(thinking: bool, think_end: Option<u32>, tokens: &[u32]) -> usize {
+    if !thinking {
+        return 0;
+    }
+    match think_end {
+        Some(end) => tokens
+            .iter()
+            .position(|&t| t == end)
+            .unwrap_or(tokens.len()),
+        None => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reasoning_tokens;
+
+    const END: u32 = 7;
+
+    #[test]
+    fn off_is_zero_even_if_the_tag_appears() {
+        assert_eq!(reasoning_tokens(false, Some(END), &[1, END, 2]), 0);
+    }
+
+    #[test]
+    fn counts_the_tokens_before_the_close_tag() {
+        assert_eq!(reasoning_tokens(true, Some(END), &[1, 2, END, 3, 4]), 2);
+    }
+
+    #[test]
+    fn an_unclosed_block_counts_every_token() {
+        assert_eq!(reasoning_tokens(true, Some(END), &[1, 2, 3]), 3);
+    }
+
+    #[test]
+    fn an_unknown_tag_id_cannot_locate_the_block() {
+        assert_eq!(reasoning_tokens(true, None, &[1, 2, 3]), 0);
     }
 }

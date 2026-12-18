@@ -101,6 +101,8 @@ pub struct GenRequest {
     /// `thinking_budget_tokens`: at most this many tokens inside the think block, which the prompt
     /// leaves open; `None` = unlimited.
     pub think_budget: Option<crate::budget::Budget>,
+    /// Whether thinking is enabled for this request; reasoning_tokens counts the think block only then.
+    pub thinking: bool,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -114,6 +116,10 @@ pub struct GenStats {
     pub prompt_s: f64,
     pub predicted_n: usize,
     pub predicted_s: f64,
+    /// Tokens of the answer spent on reasoning (inside the think block); 0 when thinking is off,
+    /// else every generated token when the block was cut off before its close tag. Feeds
+    /// `usage.completion_tokens_details.reasoning_tokens`.
+    pub reasoning_n: usize,
     /// Drafts offered to the trunk / confirmed by it.
     pub draft_n: usize,
     pub draft_n_accepted: usize,

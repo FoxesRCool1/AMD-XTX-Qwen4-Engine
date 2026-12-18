@@ -55,6 +55,9 @@ pub struct Options {
     /// a checkpoint is kept ([`super::marks::header_marks`], TODO DC9 / TT1); `None` = unknown.
     pub turn_start: Option<u32>,
     pub system_role: Option<u32>,
+    /// The think-close tag token id: where a generated think block ends, so the answer's
+    /// reasoning-token count can be reported; `None` = unknown.
+    pub think_end: Option<u32>,
 }
 
 impl Options {
@@ -96,6 +99,7 @@ impl Options {
             vision: None,
             turn_start: None,
             system_role: None,
+            think_end: None,
         }
     }
 }

@@ -92,6 +92,7 @@ fn budget_refusal_unloads_and_next_job_retries() {
                 sampling: Sampling::THINKING,
                 seed: Some(1),
                 think_budget: None,
+                thinking: false,
             },
             sink: Box::new(Reply(result.clone())),
             cancel: Default::default(),

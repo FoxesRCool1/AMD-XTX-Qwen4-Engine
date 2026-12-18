@@ -137,6 +137,7 @@ async fn chat_inner(
                 max_tokens: par.max_tokens,
                 sampling: par.sampling,
                 seed: par.seed,
+                thinking,
                 think_budget: par.think_budget.filter(|_| thinking).map(|n| {
                     let end = "</think>";
                     // a model without the token cannot close the block: no budget
