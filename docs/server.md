@@ -66,6 +66,28 @@ Claude Code speaks. `thinking_budget_tokens` caps the reasoning, as in llama-ser
 request without one a budget of N tokens, at most three quarters of its `max_tokens`, and `--no-tools-note`
 tells a request that has neither tools nor a system message that it has none.
 
+### Prompt progress
+
+Send `"stream": true` and `"return_progress": true` to `POST /v1/chat/completions`
+to receive progress before the first generated token. Each update is a normal
+chat chunk with an empty delta and a top-level `prompt_progress` object.
+
+```json
+{"choices":[{"index":0,"delta":{},"finish_reason":null}],"prompt_progress":{"total":42000,"cache":30000,"processed":34000,"time_ms":8500}}
+```
+
+`total` counts the entire rendered prompt. `processed` includes the `cache` tokens
+reused from the prefix, so the percentage is `100 * processed / total`.
+`time_ms` measures elapsed prompt processing time, excluding queue and model
+load time. The final update reaches `total` before any generated text.
+
+You can also poll `GET /slots` without enabling stream updates. The slot reports
+`n_prompt_tokens`, `n_prompt_tokens_processed` and `n_prompt_tokens_cache`.
+When two jobs share the GPU, the slot favors a job still processing its prompt.
+The counters are zero when no prompt is active.
+
+### Server lifecycle
+
 `POST /unload` waits for earlier jobs to finish and releases the model from GPU
 memory. It returns `{"ok":true}` once the worker has unloaded the model or confirmed
 it was already unloaded. The server stays up. The next chat reloads the model,

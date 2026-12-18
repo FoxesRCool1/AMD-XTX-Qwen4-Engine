@@ -55,6 +55,8 @@ use health::{health, unload};
 mod json_mode;
 use chat::*;
 mod report;
+mod slots;
+use slots::slots;
 mod swarm;
 mod tokenize;
 use report::*;
@@ -123,6 +125,7 @@ pub struct App {
     /// status) before it answers 200 and reports everything inside the stream.
     pub stream_wait: Duration,
     pub metrics: Metrics,
+    prompts: slots::Prompts,
     /// The engine's settings as `/v1/models` reports them (`meta.engine`), for the benchmark's
     /// environment block (TODO B1). Set by `main`.
     pub config: Value,
@@ -191,6 +194,7 @@ impl App {
             stopped: Arc::default(),
             stream_wait: Duration::from_secs(3),
             metrics: Metrics::default(),
+            prompts: Default::default(),
             config: json!({}),
             started: now(),
             // The public "created" field has only second resolution.
@@ -375,17 +379,4 @@ async fn models(State(app): State<Arc<App>>) -> Json<Value> {
             "meta": {"instance_id":app.instance_id,"n_ctx": app.ctx, "n_vocab": app.tok.tokens.len(), "engine": config},
         }],
     }))
-}
-
-/// llama-server's slot view, which clients poll to tell a busy server from a frozen one: one slot,
-/// and `n_decoded` grows while an answer is written.
-async fn slots(State(app): State<Arc<App>>) -> Json<Value> {
-    let m = &app.metrics;
-    Json(json!([{
-        "id": 0,
-        "n_ctx": app.ctx,
-        "is_processing": m.pending.load(Ordering::Relaxed) > 0,
-        "id_task": m.requests.load(Ordering::Relaxed),
-        "next_token": [{"n_decoded": m.live_tokens.load(Ordering::Relaxed)}],
-    }]))
 }

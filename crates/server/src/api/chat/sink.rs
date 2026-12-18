@@ -1,5 +1,17 @@
 use super::*;
+use crate::worker::PromptProgress;
+
+/// Tells the worker that nobody reads the answer any more (the connection is gone).
+pub(super) struct CancelOnDrop(pub(super) Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 pub(super) enum Msg {
+    Progress(PromptProgress),
     Delta(Delta),
     Done {
         stats: Box<GenStats>,
@@ -13,6 +25,8 @@ pub(super) enum Msg {
 /// The worker-side end of one chat request.
 pub(super) struct ChatSink {
     pub(super) app: Arc<App>,
+    pub(super) task: u64,
+    pub(super) return_progress: bool,
     pub(super) text: TextStream,
     pub(super) tx: UnboundedSender<Msg>,
     pub(super) _slot: Admission,
@@ -25,6 +39,7 @@ impl Drop for ChatSink {
         // A dead worker drops its receiver (including queued jobs), and a
         // failed send returns the job. Neither path calls Sink::finish.
         if !self.finished {
+            self.app.prompts.remove(self.task);
             self.app.stopped.store(true, Ordering::Release);
             self.app.metrics.complete(None, false);
         }
@@ -32,6 +47,13 @@ impl Drop for ChatSink {
 }
 
 impl Sink for ChatSink {
+    fn prompt_progress(&mut self, p: PromptProgress) {
+        self.app.prompts.update(self.task, p);
+        if self.return_progress {
+            let _ = self.tx.send(Msg::Progress(p));
+        }
+    }
+
     fn tokens(&mut self, toks: &[u32]) -> bool {
         let live = &self.app.metrics.live_tokens;
         live.fetch_add(toks.len() as u64, Ordering::Relaxed);
@@ -44,6 +66,7 @@ impl Sink for ChatSink {
 
     fn finish(mut self: Box<Self>, result: Result<GenStats, Failure>) {
         self.finished = true;
+        self.app.prompts.remove(self.task);
         if let Some(mut data) = self.diagnostic.take() {
             if let Ok(stats) = &result {
                 data["prompt_tokens"] = json!(stats.prompt_n);

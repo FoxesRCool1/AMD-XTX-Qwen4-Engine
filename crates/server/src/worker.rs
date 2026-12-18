@@ -198,8 +198,18 @@ pub enum Failure {
     Internal(String),
 }
 
+/// One snapshot of the rendered prompt. Processed tokens include the reused prefix.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PromptProgress {
+    pub total: usize,
+    pub cache: usize,
+    pub processed: usize,
+    pub elapsed: std::time::Duration,
+}
+
 /// Receives one generation. Runs on the worker thread.
 pub trait Sink: Send {
+    fn prompt_progress(&mut self, _progress: PromptProgress) {}
     /// The produced tokens as they are taken; `false` ends the generation.
     fn tokens(&mut self, toks: &[u32]) -> bool;
     fn finish(self: Box<Self>, result: Result<GenStats, Failure>);

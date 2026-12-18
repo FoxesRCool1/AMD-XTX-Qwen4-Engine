@@ -3,6 +3,8 @@
 //! Qwen template and vision tests also use the local model files when present.
 #[path = "http/fixture.rs"]
 mod fixture;
+#[path = "http/progress.rs"]
+mod progress;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -170,6 +172,12 @@ fn scripted(
                 sink.finish(Err(f));
                 continue;
             }
+            sink.prompt_progress(server::worker::PromptProgress {
+                total: req.prompt.len(),
+                processed: req.prompt.len(),
+                elapsed: Duration::from_millis(500),
+                cache: 0,
+            });
             toks.push(a.eog[0]);
             let whole = toks.len();
             toks.truncate(req.max_tokens);

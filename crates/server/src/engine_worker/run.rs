@@ -1,16 +1,18 @@
 //! One job on the engine thread: its generation (two of them when the thinking budget closes the
 //! think block), its stream, its statistics.
 
+mod progress;
 mod report;
 use super::{Options, failure, held::Held, marks::header_marks, request::gen_stats, snapshot};
 use crate::budget::Track;
 use crate::rounds::write_rounds;
 use crate::tower::{self, Rows, Tower};
-use crate::worker::{Failure, GenRequest, GenStats, Job, SessionTimes, Sink};
+use crate::worker::{Failure, GenRequest, Job, SessionTimes, Sink};
 use engine::decode::Decoder;
 use engine::sample::{Mt19937, SampleParams};
 use engine::spec::{self, Duo, Gen, Generated, Hooks, ImageCells, Phase, Session, Settings};
 use gpu::Gpu;
+use progress::Prefill;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -51,6 +53,7 @@ pub(super) struct Run<'w> {
     second: Option<Held<Vec<u32>>>,
     inputs: Held<Inputs>,
     sink: Option<Box<dyn Sink>>,
+    prefill: Option<Prefill>,
     rng: Mt19937,
     seed: u32,
     params: SampleParams,
@@ -185,6 +188,7 @@ impl<'w> Run<'w> {
             second: None,
             inputs,
             sink: Some(sink),
+            prefill: None,
             rng: Mt19937::new(seed),
             seed,
             params,
@@ -280,6 +284,10 @@ impl<'w> Run<'w> {
         if let Some(token) = inp.req.scope.as_ref().and_then(|s| s.tool_start) {
             generation.exclude_side_tool(token);
         }
+        if self.first.is_none() {
+            let sink = self.sink.as_deref_mut().unwrap();
+            self.prefill = Some(Prefill::start(&generation, prompt.len(), sink));
+        }
         self.gen_ = Some(generation);
         Ok(())
     }
@@ -292,12 +300,13 @@ impl<'w> Run<'w> {
     /// its own session, if it has one.
     pub(super) fn with<R>(
         &mut self,
-        f: impl FnOnce(&mut Gen<'w>, &mut Hooks<'_>, Option<&mut Session>) -> R,
-    ) -> R {
+        f: impl FnOnce(&mut Gen<'w>, &mut Hooks<'_>, Option<&mut Session>) -> gpu::Result<R>,
+    ) -> gpu::Result<R> {
         let Run {
             gen_,
             rng,
             sink,
+            prefill,
             track,
             think,
             sink_stopped,
@@ -305,23 +314,33 @@ impl<'w> Run<'w> {
             cold,
             ..
         } = self;
-        let sink = sink.as_mut().unwrap();
+        let sink = sink.as_deref_mut().unwrap();
         let thinking = first.is_none();
-        let mut on = |t: &[u32]| match track.as_mut().filter(|_| thinking) {
-            Some(tr) => {
-                let (k, stop) = tr.step(t);
-                think.extend_from_slice(&t[..k]);
-                *sink_stopped = !sink.tokens(&t[..k]);
-                !*sink_stopped && !stop
+        let mut on = |t: &[u32]| {
+            if let Some(p) = prefill.take() {
+                p.finish(sink);
             }
-            None => sink.tokens(t),
+            match track.as_mut().filter(|_| thinking) {
+                Some(tr) => {
+                    let (k, stop) = tr.step(t);
+                    think.extend_from_slice(&t[..k]);
+                    *sink_stopped = !sink.tokens(&t[..k]);
+                    !*sink_stopped && !stop
+                }
+                None => sink.tokens(t),
+            }
         };
         let mut h = Hooks {
             rng: Some(rng),
             tamper: None,
             on_tokens: Some(&mut on),
         };
-        f(gen_.as_mut().unwrap(), &mut h, cold.as_mut())
+        let g = gen_.as_mut().unwrap();
+        let result = f(g, &mut h, cold.as_mut())?;
+        if let Some(p) = prefill {
+            p.advance(g, sink);
+        }
+        Ok(result)
     }
 
     /// The generation is over: `true` = the job is answered; `false` = its second generation has
@@ -377,9 +396,4 @@ impl<'w> Run<'w> {
             s.finish(Err(f.clone()));
         }
     }
-}
-
-/// What a finished job without a generation reports.
-pub(super) fn nothing(job: Job) {
-    job.sink.finish(Ok(GenStats::default()));
 }

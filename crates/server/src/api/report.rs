@@ -5,6 +5,15 @@ use super::*;
 mod cache;
 use cache::{cache_event, cache_memory};
 
+pub(super) fn prompt_progress(p: crate::worker::PromptProgress) -> Value {
+    json!({
+        "total": p.total,
+        "cache": p.cache,
+        "processed": p.processed,
+        "time_ms": p.elapsed.as_millis(),
+    })
+}
+
 pub(super) fn timings(s: &GenStats) -> Value {
     let per = |n: usize, secs: f64| {
         let (ms, n) = (secs * 1e3, n as f64);

@@ -4,8 +4,8 @@
 
 mod side;
 use super::failure;
-use super::run::{Run, Shop, Start, exclusive, nothing};
-use crate::worker::{Command, Failure};
+use super::run::{Run, Shop, Start, exclusive};
+use crate::worker::{Command, Failure, GenStats};
 use engine::spec::{Duo, Phase};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -87,7 +87,7 @@ pub(super) fn serve_jobs(
         };
         if ready && let Some(Command::Gen(job)) = next.take() {
             if job.cancel.load(Ordering::Relaxed) {
-                nothing(job);
+                job.sink.finish(Ok(GenStats::default()));
                 continue;
             }
             if let Some(limit) = job.req.side() {

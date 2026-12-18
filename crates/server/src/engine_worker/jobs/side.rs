@@ -174,20 +174,19 @@ pub(super) fn serve<'w>(
             std::mem::swap(shop.sess, &mut private);
             active = false;
             if let Some(r) = main.as_deref_mut().filter(|r| !r.done()) {
-                r.with(|g, h, _| {
-                    for _ in 0..rounds {
+                for _ in 0..rounds {
+                    r.with(|g, h, _| {
                         if g.phase() == Phase::Prompt {
-                            g.prompt_step(shop.dec, shop.sess, chunk)?;
+                            g.prompt_step(shop.dec, shop.sess, chunk)
                         } else {
-                            g.round(shop.dec, h)?;
+                            g.round(shop.dec, h)
                         }
-                        if g.phase() == Phase::Done {
-                            break;
-                        }
+                    })
+                    .map_err(failure)?;
+                    if r.done() {
+                        break;
                     }
-                    Ok(())
-                })
-                .map_err(failure)?;
+                }
                 end = r
                     .gen_
                     .as_ref()

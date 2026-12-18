@@ -3,15 +3,7 @@
 use super::*;
 
 mod sink;
-use sink::{ChatSink, Msg};
-/// Tells the worker that nobody reads the answer any more (the connection is gone).
-struct CancelOnDrop(Arc<AtomicBool>);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
+use sink::{CancelOnDrop, ChatSink, Msg};
 
 pub(super) async fn chat(
     State(app): State<Arc<App>>,
@@ -126,7 +118,7 @@ async fn chat_inner(
     let guard = CancelOnDrop(cancel.clone());
     {
         let _admission = app.awake()?;
-        app.metrics.requests.fetch_add(1, Ordering::Relaxed);
+        let task = app.metrics.requests.fetch_add(1, Ordering::Relaxed) + 1;
         app.metrics.pending.fetch_add(1, Ordering::Relaxed);
         let job = Job {
             req: GenRequest {
@@ -162,6 +154,8 @@ async fn chat_inner(
             },
             sink: Box::new(ChatSink {
                 app: app.clone(),
+                task,
+                return_progress: par.stream && req["return_progress"] == true,
                 text,
                 tx,
                 _slot: slot.clone(),
@@ -208,6 +202,7 @@ async fn chat_inner(
         let mut msg = first;
         let (stats, stopped, calls) = loop {
             match msg {
+                Msg::Progress(_) => unreachable!("progress is streaming only"),
                 Msg::Delta(d) => {
                     reasoning += &d.reasoning;
                     content += &d.content;
@@ -335,6 +330,11 @@ async fn chat_inner(
             );
         }
         match msg {
+            Some(Msg::Progress(p)) => {
+                let mut chunk = st.delta(json!({}));
+                chunk["prompt_progress"] = prompt_progress(p);
+                out.push(chunk.to_string());
+            }
             Some(Msg::Delta(d)) => {
                 // a later part ends the ones before it
                 let content = !d.content.is_empty();
