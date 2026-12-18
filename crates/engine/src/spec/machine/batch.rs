@@ -21,9 +21,9 @@ impl Gen<'_> {
         n: usize,
         cap: usize,
     ) -> Result<(usize, (usize, usize))> {
-        let mut ch = self.ch.clone();
+        let mut ch = self.ch;
         let call = self.join(dec, &mut ch, pos, n, cap, self.last_ck);
-        self.ch = ch.clone();
+        self.ch = ch;
         for &at in &call.marks {
             checkpoint_ahead(dec, &mut self.st, at, self.spec, &self.keep)?;
             self.last_ck = at;

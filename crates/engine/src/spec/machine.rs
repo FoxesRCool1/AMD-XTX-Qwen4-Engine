@@ -11,8 +11,8 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
-mod fork;
 mod batch;
+mod fork;
 mod gather;
 mod pair;
 pub use pair::Duo;

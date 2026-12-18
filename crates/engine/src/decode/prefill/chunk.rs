@@ -70,15 +70,19 @@ impl Decoder<'_> {
                 .checked_add(private)
                 .is_some_and(|need| fits(self.gpu, need, batch).unwrap_or(false))
         };
-        let n = planned.or_else(format::configured_chunk).unwrap_or_else(|| {
-            server_chunk(&self.gpu.name, prefill_format(), || {
-                let fits = room(LARGE, LARGE);
-                if !fits {
-                    eprintln!("engine: insufficient prefill budget for 2048 tokens, using 1024");
-                }
-                fits
-            })
-        });
+        let n = planned
+            .or_else(format::configured_chunk)
+            .unwrap_or_else(|| {
+                server_chunk(&self.gpu.name, prefill_format(), || {
+                    let fits = room(LARGE, LARGE);
+                    if !fits {
+                        eprintln!(
+                            "engine: insufficient prefill budget for 2048 tokens, using 1024"
+                        );
+                    }
+                    fits
+                })
+            });
         let hot = self.kv_hot().unwrap_or(self.ctx);
         let batch = match format::configured_batch() {
             Some(b) => format::batch_for(b.min(ring_batch(hot)), n),
