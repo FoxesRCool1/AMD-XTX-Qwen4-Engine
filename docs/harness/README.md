@@ -219,7 +219,9 @@ can use the following arguments. All positions start at one.
   also matches `src/main.rs`. Set `context` to 0–10 lines on either side.
   Under each path, a colon marks a hit and a dash marks context. One
   matching line counts as one hit. Use `limit` (1–200) and `start` to
-  page through hits, keeping the filters fixed.
+  page through hits, keeping the filters fixed. `search` also accepts the
+  `path` of `read_range`, one file or a directory, in both search modes.
+  An unknown path is reported back to the model.
 * `read_range` takes a file `path` and optional inclusive `start` and `end`
   lines. It returns numbered lines and the version for editing. A page
   holds up to 16 KiB, including line numbers. Continue at `next_start`.

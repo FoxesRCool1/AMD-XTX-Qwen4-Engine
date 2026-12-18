@@ -128,6 +128,10 @@ impl Policy {
                 }
                 Some("array") => edits::validate_replacements(v)?,
                 Some("string") => ensure!(v.is_string(), "expected string"),
+                // A search scope, see tools/scope.rs. It is no schema field.
+                None if k == "path" && c.name == "search" && !self.remote => {
+                    ensure!(v.is_string(), "expected string")
+                }
                 _ => bail!("unexpected argument {k}"),
             }
         }
@@ -138,7 +142,14 @@ impl Policy {
                 "invalid patch: use old and new or replacements"
             );
         }
-        ::routing::schema::check(p, &a)?;
+        let mut declared = a.clone();
+        if c.name == "search" && !self.remote {
+            declared
+                .as_object_mut()
+                .context("arguments")?
+                .remove("path");
+        }
+        ::routing::schema::check(p, &declared)?;
         Ok(a)
     }
 }

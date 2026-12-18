@@ -6,6 +6,7 @@ use workspace::{Objects, fingerprint};
 pub mod edits;
 mod repository;
 pub(crate) mod schema;
+mod scope;
 mod search;
 
 #[derive(Default, Clone)]
@@ -253,8 +254,11 @@ pub fn read(obj: &Objects, s: &State, name: &str, a: &Value) -> Result<Value> {
             ensure!(!q.is_empty(), "empty query");
             let mut hits = String::new();
             let files: Vec<_> = if name == "search" {
+                let within = scope::of(a);
+                scope::check(s, within)?;
                 s.tree
                     .iter()
+                    .filter(|(p, _)| scope::holds(within, p))
                     .map(|(p, h)| (p.as_str(), h.as_str()))
                     .collect()
             } else {

@@ -134,10 +134,13 @@ pub(super) fn run(
     let literal = (!regex && !insensitive).then_some(query);
     let prefix = a["prefix"].as_str().unwrap_or_default();
     let filter = a["glob"].as_str().map(glob).transpose()?;
+    let within = scope::of(a);
+    scope::check(s, within)?;
     let files: Vec<_> = s
         .tree
         .iter()
         .filter(|(p, _)| p.starts_with(prefix) && filter.as_ref().is_none_or(|g| g.is_match(p)))
+        .filter(|(p, _)| scope::holds(within, p))
         .collect();
     let mut page = Page {
         text: String::new(),
