@@ -7,7 +7,8 @@
 
 <p align="center">
   <strong>Run Qwen4-35B-A3B on a single Radeon. Work with your code from the terminal.</strong><br>
-  Up to 1 million tokens of context on the RX 7900 XTX (experimental) · Linux · Rust · Vulkan
+  Up to 1 million tokens of context on the RX 7900 XTX (experimental) · Linux · Rust · Vulkan<br>
+  Experimental support for <a href="docs/setup.md#smaller-rdna3-cards">other RDNA3 cards</a>, including the RX 7900 XT and RX 7800 XT
 </p>
 
 <p align="center">
