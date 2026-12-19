@@ -1,11 +1,17 @@
 # Benchmarks and tests
 
-[Current results](../README.md#performance) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
+[Performance overview](../README.md#performance) · [128K and 256K](#how-to-read-the-results) · [512K and 1M](#xtx-prefill-and-long-context) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
+
+The README combines two RX 7900 XTX benchmark series. Both measure cold prefill
+after model load. For **first output**, the 128K and 256K tests time the first
+token on the server. The 512K and 1M tests time the first visible text at the
+client. The prompts, builds, clock settings and expert placement vary between
+series, so the rows cannot isolate the effect of window size on speed.
 
 ## XTX prefill and long context
 
-The [Performance table](../README.md#performance) reports December 19 measurements
-on one 24 GB RX 7900 XTX with automatic clocks. The text-only server ran Qwen4-35B-A3B
+The 512K and 1M rows come from December 19 measurements on one 24 GB RX 7900 XTX
+with automatic clocks. The text-only server ran Qwen4-35B-A3B
 UD-IQ4_XS with Q8 KV, one sequence, eight host expert layers and speculation depth 2.
 V7 used 2,048-token F16 chunks and 8,192-token expert batches. The
 [guarded launcher](xtx-context-checks.md) checks memory before loading the model.
@@ -23,6 +29,14 @@ prompt sets. The long inputs are individual cold requests from the same test sui
 Their timings show capacity and latency on this setup. Both 500K answers contained
 errors, and the 1M answer used obsolete values for two records.
 [Capacity and retrieval tests](context-compression-report.md) cover the limitations.
+
+The README shows the short replies for the 16K inputs. These are the medians
+for the separate 256-token tests with V7 enabled.
+
+| Workload | Window | Input tokens | Output tokens | Prefill | First text | Decode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Code | 512K | 16,385 | 256 | 6,042 tok/s | 2.82 s | 153.9 tok/s |
+| Prose | 512K | 16,385 | 256 | 6,367 tok/s | 2.71 s | 119.1 tok/s |
 
 For the 256-token replies, we ran the same binary with V7 off, on, on and off.
 We reversed the prompt order for the second comparison. Within each pair, the
@@ -43,8 +57,9 @@ of that same follow-up with V7 off first, the median paired change was −0.41%.
 
 ## How to read the results
 
-The earlier default build reached 331.9 tok/s median decode on the long prompt.
-This series used a different clock profile and included cached decode requests.
+The README's 128K and 256K rows use the default decode column below. The
+19,505-token prompt asks for a developer guide to a C++ source file. The
+249,978-token prompt includes several source files. See the [workloads](../bench/workloads/README.md).
 
 | Prompt | Input tokens | Cold prefill | First token | Default decode | Sparse decode |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -25,30 +25,33 @@ coding harness, or call the API directly.
 <details open>
 <summary><strong>Qwen4-35B-A3B</strong> · UD-IQ4_XS · Radeon RX 7900 XTX (24 GB)</summary>
 
-| Workload | Window | Input tokens | Output tokens | Prefill | First text | Decode |
+| Workload | Window | Input tokens | Output tokens | Prefill | First output | Decode |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reasoning | 128K | 407 | 512 | 3,574 tok/s | 121 ms | 311.5 tok/s |
+| Copy | 128K | 1,307 | 512 | 5,244 tok/s | 257 ms | 298.6 tok/s |
+| Code guide | 128K | 19,505 | 512 | 5,155 tok/s | 3.79 s | **331.9 tok/s** |
+| Source code | 256K | 249,978 | 512 | 4,651 tok/s | 53.76 s | 267.6 tok/s |
 | Code | 512K | 16,385 | 30–34 | **6,442 tok/s** | 2.73 s | 181.6 tok/s |
 | Prose | 512K | 16,385 | 26 | **6,451 tok/s** | 2.66 s | 162.6 tok/s |
-| Code | 512K | 16,385 | 256 | 6,042 tok/s | 2.82 s | 153.9 tok/s |
-| Prose | 512K | 16,385 | 256 | 6,367 tok/s | 2.71 s | 119.1 tok/s |
 | Code | 512K | 500,000 | 68 | 5,101 tok/s | 98.18 s | 115.3 tok/s |
 | Retrieval | 512K | 500,000 | 41 | 5,148 tok/s | 97.43 s | 159.2 tok/s |
 | Retrieval | 1M | 1,000,000 | 41 | 3,557 tok/s | 281.53 s | 135.4 tok/s |
 
-V7 prefill with no prompt cache hits. The 16K rows show medians over seven prompts run
-twice each. The 500K and 1M inputs show one cold request per row. First text measures
-time to the first visible response after model load.
+**128K is the default window.** The window holds both the prompt and the reply.
+Prefill measures how fast Crimson reads the prompt. Decode measures how fast it writes the reply.
 
-The default window is **131,072 tokens**. The experimental [512K and 1M profiles](docs/xtx-context-checks.md)
-allow 524,288 and 1,048,576 tokens respectively, including the reply. Retrieval remains
-unreliable at these lengths. The model found **3 of 5** current records in the 1M test.
+- **[128K and 256K](docs/benchmarks.md#how-to-read-the-results)** · An earlier build used high GPU clocks.
+  Decode medians include requests with cached prompts.
+- **[512K and 1M](docs/benchmarks.md#xtx-prefill-and-long-context)** · Experimental profiles used automatic
+  clocks, eight expert layers in host RAM and uncached prompts. Each row with 500,000 or more
+  input tokens shows one run.
 
-An [earlier default build](docs/benchmarks.md#how-to-read-the-results) reached **332 tok/s**
-median decode on a 19,505-token prompt with cache reuse.
+Retrieval can be unreliable with [larger windows](docs/xtx-context-checks.md).
+The model found **3 of 5** current records in the 1M test.
 
 </details>
 
-[Benchmark settings](docs/benchmarks.md#xtx-prefill-and-long-context) ·
+[Benchmark settings](docs/benchmarks.md) ·
 [Vision results](docs/benchmarks.md#vision) ·
 [Other Radeon cards (experimental)](docs/setup.md#smaller-rdna3-cards)
 
