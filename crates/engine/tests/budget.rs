@@ -378,3 +378,54 @@ fn auto_count_stays_fixed_and_uncapped_xtx_does_not_spill() {
         assert_eq!(auto_count(other, None, Some(12)), Some(12));
     }
 }
+
+#[test]
+fn ordinary_device_reserve_matches_planned_two_seat_load() {
+    let Some(m) = model() else { return };
+    for (ctx, hot) in [(65536, 65536), (262144, 41984), (262144, 65536)] {
+        let runtime = Runtime {
+            ctx,
+            hot,
+            seqs: 2,
+            ..profile()
+        };
+        let mut cost = runtime.cost().unwrap();
+        assert_eq!(
+            cost.kv,
+            22 * engine::attn::AttnCache::bytes_hot(ctx, true, hot)
+        );
+        assert_eq!(
+            cost.slot_bytes,
+            22 * engine::attn::AttnCache::slot_bytes(
+                ctx,
+                true,
+                engine::attn::seq_slots(ctx, hot, 2)
+            )
+        );
+        let one = Runtime { seqs: 1, ..runtime }.cost().unwrap();
+        assert!(cost.decoder > one.decoder);
+        for shared in [true, false] {
+            let mut s = snapshot(shared);
+            let plan = cost
+                .choose(&m, &s, Some(12), &SpillOrder::default())
+                .unwrap();
+            let weights = plan.plan.bytes(Heap::Device)
+                + if shared {
+                    plan.plan.bytes(Heap::Bar)
+                } else {
+                    0
+                };
+            assert_eq!(plan.need[0], weights + cost.device_reserve(shared).unwrap());
+            s.raw[0].budget = plan.need[0] - 1;
+            if shared {
+                s.raw[1] = s.raw[0];
+            }
+            assert!(plan.check(&s).unwrap_err().contains("short 1 bytes"));
+        }
+        let base = cost.device_reserve(true).unwrap();
+        cost.keep = gpu::DeviceKeep::from_mib(64).unwrap();
+        assert_eq!(base - cost.device_reserve(true).unwrap(), 192 << 20);
+        cost.reserve = u64::MAX;
+        assert!(cost.device_reserve(false).is_err());
+    }
+}

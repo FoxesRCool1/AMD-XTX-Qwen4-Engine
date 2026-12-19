@@ -191,7 +191,7 @@ impl AttnKernels {
         #[cfg(all(feature = "xtx-sparse", not(feature = "kernel-tuning")))]
         let kernel = match &self.xtx {
             Some(xtx) if q8 && self.hot != 0 && !self.shallow() => {
-                xtx.ring.as_ref().expect("tiered XTX kernel")
+                xtx.ring.as_ref().expect("tiered sparse kernel")
             }
             Some(xtx) if q8 => &xtx.plain,
             _ => kernel,
@@ -358,7 +358,7 @@ impl XtxSparse {
             return Ok(None);
         }
         let plain = Self::pipeline(gpu, 0, 0)?;
-        eprintln!("engine: RX 7900 XTX Q8 sparse decode s256x4 enabled");
+        eprintln!("engine: {} Q8 sparse decode s256x4 enabled", gpu.name);
         Ok(Some(Self { plain, ring: None }))
     }
 
@@ -384,16 +384,13 @@ impl XtxSparse {
 
 #[cfg(all(feature = "xtx-sparse", not(feature = "kernel-tuning")))]
 fn eligible(name: &str) -> bool {
-    name.split_once(" (")
-        .map_or(name, |(model, _)| model)
-        .ends_with("RX 7900 XTX")
+    let model = name.split_once(" (").map_or(name, |(model, _)| model);
+    // Match whole model tokens. Other Navi 31 boards have different tuning.
+    let mut parts = model.split_ascii_whitespace().rev();
+    matches!(parts.next(), Some("XT" | "XTX"))
+        && parts.next() == Some("7900")
+        && parts.next() == Some("RX")
 }
 
 #[cfg(all(test, feature = "xtx-sparse", not(feature = "kernel-tuning")))]
-#[test]
-fn xtx_only() {
-    assert!(eligible("AMD Radeon RX 7900 XTX (RADV NAVI31)"));
-    assert!(!eligible("AMD Radeon RX 7900 XT (RADV NAVI31)"));
-    assert!(!eligible("AMD Radeon RX 7800 XT (RADV NAVI32)"));
-    assert!(!eligible("AMD Radeon RX 7900 XTXM"));
-}
+mod tests;

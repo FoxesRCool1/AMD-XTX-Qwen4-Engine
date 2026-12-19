@@ -21,7 +21,8 @@ automatically for every row in the text table. Times exclude model loading. Chec
 - The default and sparse builds generated identical text for all paired requests.
   The [vision tests](../research/2026-12-12-warm-decode-xtx.md#vision-enabled-prefill-follow-up)
   found a small cold-prefill slowdown on short prompts with the projector loaded.
-  Sparse decode remains optional. To try it on an XTX, build with
+  Sparse Q8 decode remains optional on the RX 7900 XTX and RX 7900 XT.
+  The measurements above cover the XTX. To try either card, build with
   `cargo build --release --locked -p server --features engine/xtx-sparse`.
 
 ## Vision

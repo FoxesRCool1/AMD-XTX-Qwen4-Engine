@@ -16,6 +16,7 @@ pub(crate) struct Admission {
     cap: Option<u64>,
     planned: bool,
     radv: bool,
+    pub(super) keep: DeviceKeep,
 }
 
 impl Admission {
@@ -53,7 +54,7 @@ impl Admission {
 
     fn reserve(&self, local: bool) -> Option<u64> {
         if local {
-            Some(DEVICE_KEEP)
+            Some(self.keep.bytes())
         } else if self.planned || self.cap.is_some() {
             Some(0)
         } else {

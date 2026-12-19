@@ -54,7 +54,7 @@ impl Tower {
         // decoder has allocated everything it ever will, so what is free now stays free of the engine.
         // A failure leaves the tower streaming everything.
         let free = g.budget(Heap::Device).map_or(0, |b| b.free());
-        let budget = free.saturating_sub(opt.reserve.max(gpu::DEVICE_KEEP));
+        let budget = free.saturating_sub(opt.reserve.max(g.device_keep()));
         let on_card = vit.keep_on_card(g, budget).unwrap_or_else(|e| {
             eprintln!("engine: vision weights stay in host memory: {e}");
             0

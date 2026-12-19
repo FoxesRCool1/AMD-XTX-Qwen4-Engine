@@ -34,7 +34,7 @@ impl Resources {
         let plan = json!({
             "schema":1,"hardware":g.name,"driver":g.driver_version,
             "device":held(Heap::Device),"bar":held(Heap::Bar),"host":held(Heap::Host),
-            "pools":pools,"side_peak_bytes":private,"device_keep":gpu::DEVICE_KEEP,
+            "pools":pools,"side_peak_bytes":private,"device_keep":g.device_keep(),
             "park_bytes_per_position":report.park_per_token
         });
         Self {

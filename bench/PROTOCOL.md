@@ -256,7 +256,7 @@ the correctness of a new quant. Validate that quant against its own reference an
 
 Use separate Cargo target directories so neither build overwrites the service binary. The
 opt-in `engine/xtx-sparse` release feature selects the 256-thread, four-cell lookahead pipeline
-for RX 7900 XTX Q8 decode. F16 and large-chunk prefill retain their existing pipelines.
+for RX 7900 XTX and RX 7900 XT Q8 decode. F16 and large-chunk prefill retain their existing pipelines.
 Build without `engine/kernel-tuning`, which takes precedence for grid sweeps. Leave
 `ATTN_SPARSE_AHEAD` unset and `ATTN_SPARSE_XP` off. Confirm the candidate reports
 `Q8 sparse decode s256x4 enabled` at model load.

@@ -35,7 +35,8 @@ def main():
     if args.model:
         base += ["--model", str(args.model)]
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("KV_", "PF_", "AMD_ENGINE_NGRAM", "AMD_ENGINE_NO_WMMA"))}
+           if not k.startswith(("KV_", "PF_", "AMD_ENGINE_NGRAM", "AMD_ENGINE_NO_WMMA",
+                                "AMD_ENGINE_VRAM_CAP_MIB", "AMD_ENGINE_DEVICE_KEEP_MIB"))}
     env.update(PF_MAX_TOK="1024", PF_F16="f16")
     meta = dict(source="simulation", git=command("git", "rev-parse", "HEAD"),
                 binary_sha256=digest(args.server),

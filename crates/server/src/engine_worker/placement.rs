@@ -1,4 +1,4 @@
-//! Optional admission policy. Only load, reload and --print-plan come here.
+//! Admission policy. Only load, reload and --print-plan come here.
 use super::{Options, failure};
 use crate::worker::Failure;
 use engine::budget::{Admission, Runtime, Snapshot};
@@ -8,6 +8,8 @@ use gpu::{Gpu, Heap, HeapBudget};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
+mod limits;
+
 pub type Report = Arc<Mutex<Value>>;
 
 #[derive(Default)]
@@ -15,6 +17,7 @@ pub struct Placement {
     pub auto: bool,
     committed: std::sync::OnceLock<usize>,
     pub cap: Option<u64>,
+    keep: gpu::DeviceKeep,
     pub order: Option<SpillOrder>,
     pub report: Option<Report>,
 }
@@ -24,10 +27,11 @@ pub(crate) fn configure(
     arg: impl Fn(&str) -> Option<String>,
     flag: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
+    opt.placement.keep = limits::keep()?;
     opt.host_expert_layers = opt.placement.configure(
         flag("--auto-host-experts"),
         arg("--host-expert-layers"),
-        arg("--vram-cap-mib"),
+        limits::cap(arg("--vram-cap-mib"))?,
         arg("--spill-order"),
     )?;
     if flag("--heap-snapshot") && !flag("--print-plan")
@@ -46,6 +50,7 @@ pub(crate) fn configure(
 
 impl Placement {
     pub(crate) fn describe_config(&self, config: &mut Value) {
+        config["device_keep_bytes"] = json!(self.keep.bytes());
         if self.enabled() {
             config["auto_host_experts"] = serde_json::json!(self.auto);
             config["vram_cap_bytes"] = serde_json::json!(self.cap);
@@ -196,13 +201,18 @@ fn select(
         let mut r = runtime(w, opt, special, chunk)?;
         let order = opt.placement.order.clone().unwrap_or_default();
         let count = if opt.placement.auto {
-            engine::budget::auto_count(name, s.cap, opt.placement.committed.get().copied())
+            engine::budget::auto_count(
+                name,
+                s.cap.filter(|&cap| cap < s.raw[0].size),
+                opt.placement.committed.get().copied(),
+            )
         } else {
             Some(opt.host_expert_layers)
         };
         let choose = |r: &Runtime| {
-            r.cost()?
-                .choose_serving(&w.model, s, count, &order, opt.depth.drafts() > 0)
+            let mut cost = r.cost()?;
+            cost.keep = opt.placement.keep;
+            cost.choose_serving(&w.model, s, count, &order, opt.depth.drafts() > 0)
         };
         let mut a = choose(&r);
         // Prefer no extra spill over an automatic promotion to 2048.
@@ -243,7 +253,7 @@ fn describe_cost(report: &mut Value, a: &Admission, park: u64, cache_limit: Opti
             "slots_per_cache":c.slots,"host_kv":c.host_kv,"prefill":c.prefill,"bar":c.bar,
             "checkpoints":c.checkpoints,"park_limit":park,"park_target":c.park_target,"host_cache_limit":cache_limit,
             "ple_mapping":c.ple,"staging":2*engine::weights::STAGING,"vision_device":c.vision_device,
-            "vision_host":c.vision_host,"vision_ram":c.vision_ram,"device_keep":gpu::DEVICE_KEEP,
+            "vision_host":c.vision_host,"vision_ram":c.vision_ram,"device_keep":c.keep.bytes(),
             "driver_slack":engine::budget::DRIVER_SLACK,"cache_target":c.host_kv+c.checkpoints+c.park_target,
             "weight_reserve":c.reserve,"system_keep":c.host_keep});
 }
@@ -294,12 +304,13 @@ pub(super) fn load(
     special: &[u32],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(DeviceWeights, Setup), Failure> {
+    g.set_device_keep(opt.placement.keep);
     if !opt.placement.enabled() {
-        super::uma::check(g, w, opt, special)?;
-        let (dw, _) = engine::weights::load_serving(
+        let reserves = limits::reserves(g, w, opt, special)?;
+        let (dw, _) = engine::weights::load_reserved(
             g,
             &w.model,
-            opt.reserve,
+            reserves,
             opt.host_expert_layers,
             opt.depth.drafts() > 0,
             cancelled,
@@ -349,43 +360,4 @@ pub(super) fn load(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_a_complete_load_commits_the_automatic_count() {
-        let mut placement = Placement::default();
-        placement.configure(true, None, None, None).unwrap();
-        let setup = |count| Setup {
-            chunk: Some(1024),
-            cache: Some(0),
-            park: 0,
-            plan: Some((count, json!({"layers": [0,1]}))),
-        };
-        drop(setup(20));
-        assert_eq!(placement.committed.get(), None);
-        let report = placement.report.as_ref().unwrap();
-        assert!(report.lock().unwrap().is_null());
-        setup(2).commit(&placement);
-        assert_eq!(placement.committed.get(), Some(&2));
-        assert_eq!(report.lock().unwrap()["layers"], json!([0, 1]));
-    }
-
-    #[test]
-    fn explicit_zero_conflicts_and_mib_cannot_wrap() {
-        let config = |auto, n: Option<&str>, cap: Option<&str>| {
-            Placement::default().configure(auto, n.map(str::to_owned), cap.map(str::to_owned), None)
-        };
-        assert_eq!(config(false, None, None), Ok(0));
-        for n in 0..=40 {
-            assert_eq!(config(false, Some(&n.to_string()), None), Ok(n));
-            assert!(config(true, Some(&n.to_string()), None).is_err());
-        }
-        for n in ["41", "-1", "no", "0.1"] {
-            assert!(config(false, Some(n), None).is_err());
-        }
-        for cap in ["0", "-1", "", "17592186044416", "18446744073709551615"] {
-            assert!(config(true, None, Some(cap)).is_err());
-        }
-        assert!(config(true, None, Some("17592186044415")).is_ok());
-    }
-}
+mod tests;

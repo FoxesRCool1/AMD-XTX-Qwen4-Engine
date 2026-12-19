@@ -88,9 +88,10 @@ impl fmt::Display for Error {
             Error::NoMemoryType(h) => write!(f, "no memory type for heap {h:?}"),
             Error::OutOfBudget { heap, need, free } => write!(
                 f,
-                "heap {heap:?}: need {:.3} GiB, only {:.3} GiB free in the budget",
+                "heap {heap:?}: need {:.3} GiB, only {:.3} GiB free in the budget, short {} bytes",
                 gib(*need),
-                gib(*free)
+                gib(*free),
+                need.saturating_sub(*free)
             ),
             Error::ArenaFull { need, left } => {
                 write!(f, "arena full: need {need} B, {left} B left")

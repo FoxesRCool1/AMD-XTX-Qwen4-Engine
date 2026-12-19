@@ -226,7 +226,7 @@ most often needed:
 | `--host-expert-layers N` | experimental host placement for routed expert weights, 0 to 40 (default 0) |
 | `--auto-host-experts` | [Experimental placement](rdna3-placement.md) keeps the first successful layer count across reloads. Uncapped RX 7900 XTX stays at zero. Conflicts with an explicit count. |
 | `--spill-order IDS` | Optional comma-separated permutation of 0 through 39. The selected layers are the first N entries. |
-| `--vram-cap-mib MIB` | Test ceiling per local physical heap. Does not limit other applications. |
+| `--vram-cap-mib MIB` | Test ceiling per local physical heap. Overrides `AMD_ENGINE_VRAM_CAP_MIB` (1–262144 MiB). Does not limit other applications. |
 | `--print-plan` | Print admission JSON and exit before upload. Uses Vulkan unless a heap snapshot is provided. |
 | `--heap-snapshot FILE` | Inject raw heap data offline with `--print-plan` only. |
 | `--spec 0…3` | speculation depth with the model's own MTP block (default 2) |
@@ -292,7 +292,13 @@ exceed the GPU budget. Do not combine `--kv-hot` with the test variable
 
 On the RX 7900 XTX the server selects **2,048 tokens** for F16 prefill when the
 remaining VRAM budget allows it. After loading the decoder and draft shortlist,
-it checks the device and BAR heaps and keeps the 256 MiB device reserve.
+it checks the device and BAR heaps and keeps the configured device reserve.
+
+`AMD_ENGINE_DEVICE_KEEP_MIB` sets the allocator headroom in MiB for this server
+(default 256, range 64–262144). A smaller margin increases the risk of eviction
+or a GPU hang when other applications allocate memory. Keep the default on a
+shared desktop. The separate `--vision-reserve` can require more headroom.
+`--print-config` reports `device_keep_bytes` and any `vram_cap_bytes`.
 It uses **1,024** when space is tight, on other cards or with split or dense prefill.
 An explicit `PF_MAX_TOK` takes precedence. The allocation checks still apply.
 

@@ -100,6 +100,7 @@ pub struct Runtime {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Cost {
+    pub keep: gpu::DeviceKeep,
     pub decoder: u64,
     pub slots: u32,
     pub kv: u64,
@@ -185,6 +186,7 @@ impl Runtime {
         }
         decoder = aligned(decoder);
         Ok(Cost {
+            keep: gpu::DeviceKeep::default(),
             decoder,
             slots,
             kv,
@@ -259,15 +261,24 @@ impl Admission {
 }
 
 impl Cost {
+    /// Device bytes beyond the weights. BAR shares the heap only with full ReBAR.
+    pub fn device_reserve(&self, shared: bool) -> Result<u64, String> {
+        let local = self.decoder + self.prefill + self.vision_device + self.keep.bytes();
+        local
+            .max(self.reserve)
+            .checked_add(if shared { self.bar } else { 0 })
+            .and_then(|v| v.checked_add(DRIVER_SLACK))
+            .ok_or("device size overflow".into())
+    }
+
     fn price(&self, p: Plan, layers: Vec<usize>, s: &Snapshot) -> Result<Admission, String> {
         let shared = s.indices[0] == s.indices[1];
         let bar = p.bytes(Heap::Bar) + self.bar;
-        let local = self.decoder + self.prefill + self.vision_device + gpu::DEVICE_KEEP;
+        let reserve = self.device_reserve(shared)?;
         let device = p
             .bytes(Heap::Device)
-            .checked_add(if shared { bar } else { 0 })
-            .and_then(|n| n.checked_add(local.max(self.reserve)))
-            .and_then(|n| n.checked_add(DRIVER_SLACK))
+            .checked_add(if shared { p.bytes(Heap::Bar) } else { 0 })
+            .and_then(|n| n.checked_add(reserve))
             .ok_or("device size overflow")?;
         let staging = 2 * weights::STAGING;
         let host_weights = p.bytes(Heap::Host);

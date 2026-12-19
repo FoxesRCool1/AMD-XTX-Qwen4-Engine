@@ -83,41 +83,8 @@ pub fn load_experts(
     load_serving(gpu, model, reserve, layers, true, &|| false)
 }
 
-/// Omit the embedded draft block entirely when the server runs plain decoding.
-pub fn load_serving(
-    gpu: &Gpu,
-    model: &Model,
-    reserve: u64,
-    layers: usize,
-    mtp: bool,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(DeviceWeights, LoadReport)> {
-    let mut p = serving_plan(model, true, layers, mtp);
-    if gpu
-        .check_budget(Heap::Bar, p.bytes(Heap::Bar), BAR_KEEP)
-        .is_err()
-    {
-        p = serving_plan(model, false, layers, mtp);
-    }
-    // With full ReBAR the embedding and device weights can share a physical heap.
-    let mut need = p.bytes(Heap::Device);
-    let device = gpu.heap_index(Heap::Device)?;
-    if gpu.heap_index(Heap::Bar)? == device {
-        need += p.bytes(Heap::Bar);
-    }
-    gpu.check_budget(Heap::Device, need, reserve)?;
-    if layers > 0 {
-        let host = gpu.heap_index(Heap::Host)?;
-        if host == device || host == gpu.heap_index(Heap::Bar)? {
-            return Err(gpu::Error::Missing(
-                "host experts need a separate system memory heap".into(),
-            ));
-        }
-        // Double-buffered staging plus headroom for other host allocations.
-        gpu.check_budget(Heap::Host, p.bytes(Heap::Host), (2 * STAGING) + reserve)?;
-    }
-    upload_plan(gpu, model, p, cancelled)
-}
+mod serving;
+pub use serving::{load_reserved, load_serving};
 
 /// Consume an admitted placement without picking BAR or layer IDs a second time.
 pub(crate) fn upload_plan(

@@ -34,12 +34,12 @@ pub(super) fn check(
     w: &model::Weights,
     opt: &Options,
     special: &[u32],
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
     let d = g.heap_index(Heap::Device).map_err(failure)?;
     let b = g.heap_index(Heap::Bar).map_err(failure)?;
     let h = g.heap_index(Heap::Host).map_err(failure)?;
     if !common_ram(g.integrated, d, b, h) {
-        return Ok(());
+        return Ok(false);
     }
     if opt.vision.is_some() {
         return Err(Failure::Unavailable(
@@ -90,7 +90,7 @@ pub(super) fn check(
             "shared RAM needs {peak} bytes including reserve, {available} available. Reduce --ctx or --seqs"
         )));
     }
-    Ok(())
+    Ok(true)
 }
 
 #[test]

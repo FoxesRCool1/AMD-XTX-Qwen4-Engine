@@ -93,6 +93,8 @@ Environment
   AMD_ENGINE_MODEL     path of the model's first shard or directory (see --model)
   AMD_ENGINE_NGRAM     optional host table, overridden by --ngram
   AMD_ENGINE_DEVICE    the card to open (see --device)
+  AMD_ENGINE_VRAM_CAP_MIB  test ceiling in MiB, overridden by --vram-cap-mib
+  AMD_ENGINE_DEVICE_KEEP_MIB  allocator headroom in MiB (default 256, minimum 64)
   PF_F16               prefill format when --prefill is omitted
   PF_MAX_TOK           prompt tokens per prefill chunk, a multiple of 64 up to 2048.
                        Default 2048 on RX 7900 XTX with f16 and enough VRAM, otherwise 1024.

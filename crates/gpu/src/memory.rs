@@ -2,7 +2,9 @@
 
 use super::*;
 mod cap;
+mod keep;
 pub(crate) use cap::Admission;
+pub use keep::DeviceKeep;
 mod cgroup;
 mod limits;
 pub use cgroup::placement_ram;
@@ -134,7 +136,7 @@ impl Gpu {
     // -- buffers ------------------------------------------------------------------------------
 
     /// One dedicated allocation holding one buffer. `size` must be < 4 GiB. A device-heap allocation
-    /// that would leave less than [`DEVICE_KEEP`] of the heap's budget fails with
+    /// that would leave less than [`Gpu::device_keep`] of the heap's budget fails with
     /// [`Error::OutOfBudget`]: radv would grant it and amdgpu would evict buffers (ours or the
     /// compositor's) to GTT, which has hung the card twice (TODO 7.7, 2026-12-05).
     pub fn buffer(&self, heap: Heap, size: u64) -> Result<Buffer> {

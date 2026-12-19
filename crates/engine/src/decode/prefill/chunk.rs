@@ -72,14 +72,14 @@ fn fits_large(gpu: &Gpu, scratch: u64) -> Result<bool> {
     } else {
         Some(gpu.budget(Heap::Bar)?.free())
     };
-    Ok(has_room(scratch, device, bar))
+    Ok(has_room(scratch, device, bar, gpu.device_keep()))
 }
 
 // The token positions and host-written PLE rows live in BAR. With resizable BAR these
 // can share the same heap as scratch. Always leave the allocator's device reserve.
-fn has_room(scratch: u64, device_free: u64, bar_free: Option<u64>) -> bool {
+fn has_room(scratch: u64, device_free: u64, bar_free: Option<u64>, keep: u64) -> bool {
     let bar = Decoder::prefill_bar_bytes(LARGE);
-    let Some(device) = scratch.checked_add(gpu::DEVICE_KEEP) else {
+    let Some(device) = scratch.checked_add(keep) else {
         return false;
     };
     match bar_free {
@@ -112,6 +112,7 @@ mod tests {
 
     #[test]
     fn respect_both_heap_layouts_and_device_reserve() {
+        let has_room = |s, d, b| has_room(s, d, b, gpu::DEVICE_KEEP);
         let scratch = 420 << 20;
         let need = scratch + gpu::DEVICE_KEEP;
         let bar = Some(32 << 20);

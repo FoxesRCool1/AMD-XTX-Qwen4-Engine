@@ -13,9 +13,12 @@ An uncapped RX 7900 XTX keeps all experts on the GPU. Use a manual count to
 offload deliberately, or a test cap to simulate a smaller board. Auto conflicts
 with an explicit `--host-expert-layers`, even zero. A complete `--spill-order` permutation
 changes which blocks are tried first. The default order is 0 through 39.
-Auto, an order, or a test cap enables the new admission check. With all three
-absent the server uses its existing loader. No expert cache or shared KV pool
-is enabled. This work carries no throughput or card compatibility claim.
+Before upload the ordinary discrete loader prices the per-seat decoder,
+minimum prefill scratch, shortlist, vision buffers and allocator reserve.
+Mapped buffers count once on a shared BAR. A separate BAR and host staging
+keep independent budgets. Automatic chunk promotion checks live space again.
+Auto, an order or a cap also enables the host RAM and optional cache planner.
+No expert cache or shared KV pool is enabled. This work carries no throughput or card compatibility claim.
 
 ## Offline checks
 

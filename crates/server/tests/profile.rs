@@ -29,6 +29,8 @@ impl Folder {
         for k in [
             "AMD_ENGINE_MODEL",
             "AMD_ENGINE_NGRAM",
+            "AMD_ENGINE_VRAM_CAP_MIB",
+            "AMD_ENGINE_DEVICE_KEEP_MIB",
             "PF_F16",
             "PF_MAX_TOK",
             "KV_HOT",
@@ -253,4 +255,31 @@ fn explicit_incomplete_pair_beats_a_real_alternative() {
     assert_eq!(auto["offline"], true);
     assert_eq!(auto["seqs"], 1);
     assert!(error(dir.server().env("AMD_DECISION", "enforce")).contains("requires"));
+}
+
+#[test]
+fn memory_limits_validate_before_upload_and_cli_wins() {
+    let Some(source) = locate::model().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    let dir = Folder::new("memory-limits");
+    dir.pair("model", &source);
+    let cap = "AMD_ENGINE_VRAM_CAP_MIB";
+    let keep = "AMD_ENGINE_DEVICE_KEEP_MIB";
+    assert_eq!(config(&mut dir.server())["device_keep_bytes"], 256u64 << 20);
+    let cfg = config(dir.server().env(cap, "16384").env(keep, "64"));
+    assert_eq!(cfg["vram_cap_bytes"], 16384u64 << 20);
+    assert_eq!(cfg["device_keep_bytes"], 64u64 << 20);
+    let cfg = config(
+        dir.server()
+            .env(cap, "bad")
+            .args(["--vram-cap-mib", "20480"]),
+    );
+    assert_eq!(cfg["vram_cap_bytes"], 20480u64 << 20);
+    for key in [cap, keep] {
+        for value in ["", "-1", "0", "262145", "18446744073709551615"] {
+            assert!(error(dir.server().env(key, value)).contains(key));
+        }
+    }
+    assert!(error(dir.server().env(keep, "63")).contains(keep));
 }
