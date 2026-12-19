@@ -42,6 +42,11 @@ impl<'g> Decoder<'g> {
 
     /// `quiet`: without the LM head and the sampler (prompt tokens whose prediction nobody reads).
     pub(super) fn record(&self, quiet: bool) -> Result<Recorded<'g>> {
+        self.record_step(quiet, None)
+    }
+
+    // Some requests raw scores, None retains the normal sampling path.
+    fn record_step(&self, quiet: bool, scores: Option<[u32; 2]>) -> Result<Recorded<'g>> {
         let (k, s) = (&self.k, &self.s);
         let step = self.step.addr;
         let base = self.scratch.buffer.addr;
@@ -211,7 +216,17 @@ impl<'g> Decoder<'g> {
         }
         r.barrier();
         mark!("sampler");
-        if on("sampler") {
+        if let Some(labels) = scores {
+            for (i, id) in labels.into_iter().enumerate() {
+                r.copy(
+                    &self.scratch.buffer,
+                    s.logits - base + 4 * u64::from(id),
+                    &self.step,
+                    STEP_OUT + 4 * i as u64,
+                    4,
+                );
+            }
+        } else if on("sampler") {
             k.smp.record(
                 &mut r,
                 s.logits,
@@ -316,6 +331,55 @@ impl<'g> Decoder<'g> {
         Ok(t)
     }
 
+    /// Execute the final prompt token exactly once, with the full target
+    /// head and no sampler. No token, history entry or random draw is produced.
+    #[cfg(feature = "probe4")]
+    pub(crate) fn score_step(
+        &mut self,
+        tok: u32,
+        pos: u32,
+        ple: &[f32],
+        labels: [u32; 2],
+        full: bool,
+    ) -> Result<[f32; 2]> {
+        if pos >= self.ctx
+            || tok >= N_VOCAB
+            || labels[0] == labels[1]
+            || labels.iter().any(|&v| v >= N_VOCAB)
+            || !self.records("head")
+            || self.awaiting != 0
+            || ple.len() != 2048
+        {
+            return Err(gpu::Error::Missing("invalid score step".into()));
+        }
+        self.flush()?;
+        self.tier_before(tier::TRUNK, pos, 1)?;
+        let (cmd, _, _) = self.record_step(false, Some(labels))?;
+        // SAFETY: all preceding work has completed. run waits for the
+        // host barrier and fence before the output words are read.
+        let b = unsafe { self.step.bytes_mut() };
+        b[..4].copy_from_slice(&pos.to_le_bytes());
+        b[4..8].copy_from_slice(&tok.to_le_bytes());
+        for (dst, v) in b[STEP_PLE as usize..].chunks_exact_mut(4).zip(ple) {
+            dst.copy_from_slice(&v.to_le_bytes());
+        }
+        self.gpu.run(&cmd)?;
+        self.h_src = HSrc::Plain { next: pos + 1 };
+        let pair = if full {
+            let all = self.logits()?;
+            labels.map(|id| all[id as usize])
+        } else {
+            std::array::from_fn(|i| {
+                let j = STEP_OUT as usize + 4 * i;
+                f32::from_le_bytes(b[j..j + 4].try_into().unwrap())
+            })
+        };
+        if !pair.into_iter().all(f32::is_finite) || !(pair[0] - pair[1]).is_finite() {
+            return Err(gpu::Error::Missing("non-finite scores".into()));
+        }
+        Ok(pair)
+    }
+
     /// Reads the logits of the last step after in-place sampler penalties.
     pub fn logits(&self) -> Result<Vec<f32>> {
         let mut b = vec![0u8; N_VOCAB as usize * 4];
@@ -331,65 +395,4 @@ impl<'g> Decoder<'g> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::spec::{Config, Depth, Session, generate_in};
-
-    thread_local! {
-        pub(super) static FAIL_NEXT_RECORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
-    /// Fail recording after a real host-block swap, without faulting the GPU.
-    #[test]
-    #[ignore = "needs the GPU"]
-    fn park_live_propagates_recording_failure() {
-        let w = model::Weights::open(gguf::locate::model_path()).unwrap();
-        let g = Gpu::new().unwrap();
-        let before = g.held(Heap::Host);
-        let (dw, _) = crate::weights::load(&g, &w.model, 1 << 30).unwrap();
-        let mut dec = Decoder::with_tier(
-            &g,
-            &dw,
-            65536,
-            w.cfg.rms_eps,
-            w.cfg.rope_freq_base as f32,
-            false,
-            true,
-            4096,
-        )
-        .unwrap();
-        let mut sess = Session::default();
-        let cfg = Config {
-            n: 1,
-            depth: Depth::Off,
-            params: SampleParams::greedy(),
-            eog: &[],
-            tamper: None,
-            first_logits: false,
-            prompt_window: true,
-            prefill: true,
-            ckpt_every: Config::CKPT_EVERY,
-            ckpt_gen: 0,
-            park: Config::PARK,
-            on_tokens: None,
-            cancel: None,
-            round_log: false,
-            suffix: None,
-            images: &[],
-        };
-        // One cell past the ring, behind a plain step so the checkpoint needs no draft.
-        generate_in(&w, &mut dec, &mut sess, &[42; 4097], None, cfg).unwrap();
-        let old = dec.hosts[0].addr;
-        FAIL_NEXT_RECORD.set(true);
-        let err = sess.park_live(&mut dec, Config::PARK).unwrap_err();
-        assert!(matches!(err, gpu::Error::DeviceLost(ref m) if m == "injected recording failure"));
-        assert_ne!(dec.hosts[0].addr, old);
-        assert!(dec.cmd.is_none());
-        assert_eq!(sess.parked(), 0);
-        sess.destroy(&mut dec);
-        dec.destroy();
-        dw.free(&g);
-        assert_eq!(g.held(Heap::Host).bytes, before.bytes);
-        assert_eq!(g.held(Heap::Host).buffers, before.buffers);
-    }
-}
+mod tests;

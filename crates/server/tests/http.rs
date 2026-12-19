@@ -138,6 +138,8 @@ fn scripted(
                 ..
             } = match cmd {
                 Command::Gen(j) => j,
+                #[cfg(feature = "probe4")]
+                Command::Probe4(_) => panic!("HTTP must not dispatch private probes"),
                 unload @ Command::Unload { .. } => {
                     s.lock().unwrap().unloads += 1;
                     unload.unloaded();

@@ -107,6 +107,8 @@ impl State {
 pub type Tell<'a> = &'a mut dyn FnMut(&str);
 
 pub struct Store {
+    #[cfg(feature = "probe4")]
+    pub(crate) probe: Option<backend::probe4::Snapshot>,
     pub(crate) side_header: Option<std::sync::Arc<live::side::Header>>,
     pub(crate) side_thread: live::side::Thread,
     db: Connection,
@@ -191,6 +193,8 @@ impl Store {
             db,
             timing: Default::default(),
             cursor: Default::default(),
+            #[cfg(feature = "probe4")]
+            probe: None,
             side_header: None,
             side_thread: Default::default(),
             prefix: Default::default(),
@@ -244,6 +248,8 @@ impl Store {
             root: self.root.clone(),
             timing: Default::default(),
             cursor: Default::default(),
+            #[cfg(feature = "probe4")]
+            probe: None,
             side_header: None,
             side_thread: Default::default(),
             prefix: Default::default(),

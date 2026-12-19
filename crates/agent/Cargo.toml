@@ -41,6 +41,7 @@ workspace=true
 
 [features]
 h20-demo = []
+probe4 = ["native", "server/probe4"]
 native = ["dep:server", "dep:tower"]
 blink = ["dep:decision","decision/blink","routing/blink"]
 

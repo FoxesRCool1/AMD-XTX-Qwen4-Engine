@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# Exclusive diagnostic only. No listener or agent action.
+probe4 = []
 # Record selected matrix pipelines in the standalone column diagnostic.
 moe-trace = []
 # LQ3 readbacks for the standalone forced-token diagnostic only.

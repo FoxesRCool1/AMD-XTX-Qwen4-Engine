@@ -37,6 +37,8 @@ use tokenizer::{TokenType, Tokenizer};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 mod defaults;
+#[cfg(feature = "probe4")]
+pub mod probe4;
 pub use defaults::SamplingOverrides;
 use defaults::*;
 mod images;
@@ -109,6 +111,8 @@ pub struct App {
     pub defaults: SamplingOverrides,
     /// Tokens whose text is no part of an answer (control tokens other than the thinking / tool tags).
     hidden: Vec<bool>,
+    #[cfg(feature = "probe4")]
+    probe_busy: Arc<AtomicBool>,
     jobs: Sender<Command>,
     // Serialize the last admission check with the unload barrier.
     asleep: std::sync::Mutex<bool>,
@@ -183,6 +187,8 @@ impl App {
             thinking: thinking_defaults(m),
             defaults: SamplingOverrides::default(),
             hidden,
+            #[cfg(feature = "probe4")]
+            probe_busy: Default::default(),
             jobs,
             asleep: Default::default(),
             loaded,

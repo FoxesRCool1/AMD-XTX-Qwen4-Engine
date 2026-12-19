@@ -40,6 +40,8 @@ mod accept;
 pub use accept::{Verdict, column_draws, commit_draws, verdict};
 mod session;
 mod side;
+#[cfg(feature = "probe4")]
+pub use side::GroupTrace;
 pub use side::{SideError, SideStart};
 mod shelf;
 pub mod suffix;

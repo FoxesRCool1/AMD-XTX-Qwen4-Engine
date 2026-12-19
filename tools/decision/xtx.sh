@@ -6,7 +6,13 @@ server=$1
 out=$2
 shift 2
 mkdir -p "$out"
-exec 9>target/decision-xtx.lock
+# Linked worktrees must serialize with the original checkout too.
+lock_root=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+if [[ $lock_root == */.git && -d ${lock_root%/.git}/target ]]; then
+    exec 9>"${lock_root%/.git}/target/decision-xtx.lock"
+else
+    exec 9>target/decision-xtx.lock
+fi
 flock -n 9
 gpu=/sys/class/drm/card1/device
 if systemctl --user is-active --quiet llama-swap || pgrep -x 'llama-server|amd-engine-serv|crimson-server' >/dev/null; then
@@ -27,6 +33,9 @@ trap cleanup EXIT
 if [[ $before != high ]]; then systemctl start amdgpu-perf-high.service; fi
 test "$(<"$gpu/power_dpm_force_performance_level")" = high
 export AMD_ENGINE_MODEL="$HOME/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+if [[ $server == native && -n ${PROBE4_MODEL:-} ]]; then
+    export AMD_ENGINE_MODEL="$PROBE4_MODEL"
+fi
 export AMD_ENGINE_DEVICE="7900 XTX"
 url=http://127.0.0.1:18971
 if curl --silent -o /dev/null "$url"; then exit 1; fi

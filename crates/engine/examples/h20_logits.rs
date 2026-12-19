@@ -7,6 +7,13 @@ use model::Weights;
 
 const STEPS: usize = 8;
 
+#[cfg(feature = "probe4")]
+#[path = "h20_logits/curve.rs"]
+mod curve;
+#[cfg(feature = "probe4")]
+#[path = "h20_logits/probe4.rs"]
+mod probe4;
+
 fn start<'a>(
     w: &'a Weights,
     dec: &mut Decoder,
@@ -329,6 +336,10 @@ fn pressure(
 
 fn main() -> gpu::Result<()> {
     let mut args = std::env::args().skip(1).peekable();
+    #[cfg(feature = "probe4")]
+    let group = args.next_if(|v| v == "--probe4").is_some();
+    #[cfg(feature = "probe4")]
+    let curve = args.next_if(|v| v == "--curve").is_some();
     let stress = args.next_if(|v| v == "--pressure").is_some();
     let rejection = args.next_if(|v| v == "--reject").is_some();
     let cuts: Vec<usize> = args.map(|arg| arg.parse().unwrap()).collect();
@@ -364,6 +375,16 @@ fn main() -> gpu::Result<()> {
         }
     }
     for at in cuts {
+        #[cfg(feature = "probe4")]
+        if curve {
+            curve::run(&w, &mut d, &mut s, at)?;
+            continue;
+        }
+        #[cfg(feature = "probe4")]
+        if group {
+            probe4::check_group(&w, &mut d, &mut s, at)?;
+            continue;
+        }
         ok &= check(&w, &mut d, &mut s, at)?;
     }
     s.destroy(&mut d);

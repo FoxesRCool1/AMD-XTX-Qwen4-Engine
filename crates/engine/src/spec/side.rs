@@ -194,3 +194,129 @@ fn old_prefill_and_new_suffix_have_independent_limits() {
     ));
     assert!(s.side_bounds(n, n, n + 50, usize::MAX, 2048).is_err());
 }
+
+#[cfg(feature = "probe4")]
+#[derive(Debug, Default)]
+pub struct GroupTrace {
+    pub main: usize,
+    pub fork: u32,
+    pub prefix: usize,
+    pub split: usize,
+    pub pages: usize,
+    pub bytes: u64,
+    pub copied: u64,
+    pub reserve_ns: u128,
+    pub enter_ns: u128,
+    pub common_ns: u128,
+    pub freeze_ns: u128,
+    pub rewind_ns: u128,
+    pub release_ns: u128,
+    pub rewinds: usize,
+}
+
+#[cfg(feature = "probe4")]
+impl Session {
+    /// Exclusive benchmark path. The caller must discard the worker on GPU
+    /// failure. All returns after reservation go through synchronous release.
+    pub fn private_group<T>(
+        &self,
+        d: &mut Decoder,
+        prompts: &[&[u32]],
+        split: usize,
+        output: usize,
+        mut prepare: impl FnMut(&mut Decoder, &mut Session, &[u32]) -> Result<()>,
+        mut evaluate: impl FnMut(&mut Decoder, &mut Session, &[u32], usize) -> Result<T>,
+    ) -> Result<(Vec<T>, GroupTrace)> {
+        let start = Instant::now();
+        let bad = || gpu::Error::Missing("invalid private group".into());
+        let Some(&first) = prompts.first() else {
+            return Err(bad());
+        };
+        if !matches!(prompts.len(), 1 | 2 | 4 | 6)
+            || self.fed == 0
+            || split >= first.len()
+            || output > 8
+            || prompts.iter().enumerate().any(|(i, p)| {
+                p.len() <= split
+                    || p[..split] != first[..split]
+                    || p.iter().any(|&v| v >= N_VOCAB)
+                    || prompts[..i].contains(p)
+            })
+        {
+            return Err(bad());
+        }
+        // The generation header and tool call are private to the main turn.
+        // Never pick a checkpoint past the earliest branch divergence.
+        let prefix = common(&self.seq[..self.fed], &first[..split]);
+        let fork = d.checkpoint_at(prefix as u32).ok_or_else(bad)?;
+        if prefix - fork as usize > 64 {
+            return Err(bad());
+        }
+        let mut through = self.fed + Gen::SIDE_TAIL_MAX as usize;
+        for prompt in prompts {
+            self.side_bounds(fork as usize, prefix, prompt.len(), output.max(1), 2048)
+                .map_err(|_| bad())?;
+            through = through.max(prompt.len() + output);
+        }
+        let through = u32::try_from(through).map_err(|_| bad())?;
+        d.group_budget(fork, through)?;
+        let SideStart {
+            mut lease,
+            mut private,
+            end,
+            ..
+        } = self
+            .side_start(d, &first[..=prefix], output.max(1), 2048)
+            .map_err(|_| bad())?;
+        let mut trace = GroupTrace {
+            main: self.fed,
+            prefix,
+            fork,
+            split,
+            ..Default::default()
+        };
+        let result = (|| {
+            if !lease.reserve(d, through)? {
+                return Err(bad());
+            }
+            trace.pages = lease.pages();
+            trace.bytes = lease.bytes();
+            trace.reserve_ns = start.elapsed().as_nanos();
+            let t = Instant::now();
+            lease.enter(d, end, 0)?;
+            trace.enter_ns = t.elapsed().as_nanos();
+            let t = Instant::now();
+            if split > fork as usize {
+                prepare(d, &mut private, &first[..=split])?;
+            }
+            trace.common_ns = t.elapsed().as_nanos();
+            if prompts.len() > 1 {
+                let t = Instant::now();
+                lease.freeze(d, split as u32)?;
+                trace.freeze_ns = t.elapsed().as_nanos();
+            }
+            let mut rows = Vec::new();
+            for (i, p) in prompts.iter().enumerate() {
+                if i > 0 {
+                    let t = Instant::now();
+                    lease.rewind(d, split as u32)?;
+                    trace.rewind_ns += t.elapsed().as_nanos();
+                    trace.rewinds += 1;
+                }
+                let mut child = Session {
+                    private_side: true,
+                    seq: p[..=split].to_vec(),
+                    fed: split,
+                    np: split,
+                    ..Default::default()
+                };
+                rows.push(evaluate(d, &mut child, p, i)?);
+            }
+            Ok(rows)
+        })();
+        let t = Instant::now();
+        trace.copied = lease.release(d)?;
+        trace.release_ns = t.elapsed().as_nanos();
+        Ok((result?, trace))
+    }
+}

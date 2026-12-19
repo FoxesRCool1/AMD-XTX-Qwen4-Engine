@@ -151,18 +151,22 @@ pub async fn run(
     } = local;
     let empty = prepared.as_mut().and_then(|p| p.empty.take());
     let tmp = staging.prepare(obj, tree, empty)?;
-    let (mut child, mut guard) =
-        if let Some(worker) = prepared.filter(|p| check == "python" && p.matches(&tmp)) {
-            worker.dispatch(&tmp).await?
-        } else {
-            let child = sandbox(&tmp)
-                .args(["--chdir", "/work", "--"])
-                .args(args)
-                .stdin(std::process::Stdio::null())
-                .spawn()?;
-            let guard = Guard(child.id().map(|n| n as i32));
-            (child, guard)
-        };
+    let prepared = prepared.filter(|p| check == "python" && p.matches(&tmp));
+    #[cfg(feature = "probe4")]
+    let reused = prepared.is_some();
+    let (mut child, mut guard) = if let Some(worker) = prepared {
+        worker.dispatch(&tmp).await?
+    } else {
+        let child = sandbox(&tmp)
+            .args(["--chdir", "/work", "--"])
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .spawn()?;
+        let guard = Guard(child.id().map(|n| n as i32));
+        (child, guard)
+    };
+    #[cfg(feature = "probe4")]
+    let window = backend::probe4::dispatched(check, reused);
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let (status, (mut log, cut), (err, cut_err)) =
@@ -175,6 +179,8 @@ pub async fn run(
         })
         .await
         .context("check timeout")??;
+    #[cfg(feature = "probe4")]
+    drop(window);
     guard.0 = None;
     log.extend(err);
     let s = String::from_utf8_lossy(&log);

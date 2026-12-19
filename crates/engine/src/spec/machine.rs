@@ -18,6 +18,8 @@ pub use pair::Duo;
 #[cfg(test)]
 mod replay;
 mod round;
+#[cfg(feature = "probe4")]
+mod score;
 mod settings;
 mod solo;
 pub use round::{Columns, Round};

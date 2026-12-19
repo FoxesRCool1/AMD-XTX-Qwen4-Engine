@@ -228,6 +228,9 @@ pub struct Job {
 pub enum Command {
     /// Generate for one chat request.
     Gen(Job),
+    /// In-process only. Never accepted from HTTP or via the text sink.
+    #[cfg(feature = "probe4")]
+    Probe4(Box<crate::api::probe4::Job>),
     /// Free the card without stopping the process; the next chat reloads lazily.
     Unload {
         done: tokio::sync::oneshot::Sender<()>,

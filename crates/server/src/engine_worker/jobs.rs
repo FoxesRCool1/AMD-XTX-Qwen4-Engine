@@ -2,6 +2,8 @@
 //! resident sequences (TODO MA3) — the second starts while the first runs, they share every
 //! window while both produce tokens, and a third waits.
 
+#[cfg(feature = "probe4")]
+mod probe4;
 mod side;
 use super::failure;
 use super::run::{Run, Shop, Start, exclusive};
@@ -60,6 +62,24 @@ pub(super) fn serve_jobs(
                 1 if live || shop.dec.seq_count() >= 2 => rx.try_recv().ok(),
                 _ => None,
             };
+        }
+        #[cfg(feature = "probe4")]
+        if matches!(next, Some(Command::Probe4(_))) {
+            let Some(Command::Probe4(job)) = next.take() else {
+                unreachable!()
+            };
+            if active != 0
+                || !live
+                || !shop.opt.side_enabled()
+                || Some(job.owner.as_str()) != owner.as_deref()
+            {
+                job.finish(Err(Failure::Unavailable(
+                    "busy or stale private owner".into(),
+                )));
+            } else {
+                probe4::serve(shop, job)?;
+            }
+            continue;
         }
         let running = runs.iter().flatten().next();
         // Keep an unload at the head of the queue until all runs have drained.

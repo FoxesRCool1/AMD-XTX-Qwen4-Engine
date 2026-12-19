@@ -176,3 +176,23 @@ fn native_admission_errors_are_distinct_from_unavailable_and_disk_full() {
         assert_eq!(Failure::classify(&err), Some(expected));
     }
 }
+
+#[tokio::test]
+async fn separated() {
+    let rig = |s| {
+        Backend::replay([json!({"choices":[{"message":{"content":s},"finish_reason":"stop"}],"usage":{"completion_tokens":1}})].into())
+    };
+    let (mut a, mut b) = (rig("a"), rig("b"));
+    let (a, b) = tokio::join!(a.complete(&Value::Null), b.complete(&Value::Null));
+    assert_eq!((a.unwrap().text, b.unwrap().text), ("a".into(), "b".into()));
+    for code in [400, 429, 503] {
+        let router = axum::Router::new()
+            .fallback(move || async move { axum::http::StatusCode::from_u16(code).unwrap() });
+        assert!(
+            Backend::fixture(router)
+                .complete(&Value::Null)
+                .await
+                .is_err()
+        );
+    }
+}

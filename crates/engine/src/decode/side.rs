@@ -100,6 +100,18 @@ impl<'g> Decoder<'g> {
         2 * self.checkpoint_bytes() + self.side_page_bytes() * u64::from((MAX + 3).div_ceil(PAGE))
     }
 
+    #[cfg(feature = "probe4")]
+    pub(crate) fn group_budget(&self, at: u32, through: u32) -> Result<()> {
+        let n = capacity(through.saturating_sub(at))
+            .ok_or_else(|| gpu::Error::Missing("side span".into()))?;
+        let bytes = self.checkpoint_bytes() * 2
+            + self.side_page_bytes() * u64::from((n + at % 4).div_ceil(PAGE));
+        if bytes >= 200 << 20 || through > self.ctx {
+            return Err(gpu::Error::Missing("group over budget".into()));
+        }
+        self.gpu.check_budget(Heap::Device, bytes, RESERVE)
+    }
+
     pub(crate) fn side_lease(&self, at: u32) -> Result<SideLease<'g>> {
         let size = self.checkpoint_bytes() * 2;
         self.gpu.check_budget(Heap::Device, size, RESERVE)?;
@@ -213,6 +225,25 @@ impl SideLease<'_> {
         std::mem::swap(&mut self.slots, &mut d.slots);
         std::mem::swap(&mut self.short, &mut d.short);
         self.active = true;
+        Ok(())
+    }
+
+    // The main image stays untouched. The other half holds one immutable
+    // checkpoint for all remaining branches, including the tier mirror cursor.
+    #[cfg(feature = "probe4")]
+    pub(crate) fn freeze(&mut self, d: &mut Decoder, split: u32) -> Result<()> {
+        assert!(self.active && self.side.is_none() && split >= self.at && self.covers(split));
+        d.settle(split, None)?;
+        self.transfer(d, true, true, self.pages.len())?;
+        self.side = Some(State::read(d));
+        Ok(())
+    }
+
+    #[cfg(feature = "probe4")]
+    pub(crate) fn rewind(&mut self, d: &mut Decoder, split: u32) -> Result<()> {
+        assert!(self.active);
+        self.transfer(d, true, false, self.pages.len())?;
+        self.side.expect("frozen checkpoint").install(d, split);
         Ok(())
     }
 

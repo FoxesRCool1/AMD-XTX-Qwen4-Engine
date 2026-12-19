@@ -21,6 +21,8 @@ mod ma08;
 mod performance;
 mod prefix;
 mod probe;
+#[cfg(feature = "probe4")]
+pub(crate) mod probe4;
 mod registry;
 mod rollout;
 pub(crate) use registry::profiles;
@@ -33,6 +35,8 @@ pub(crate) use prefix::Prefix;
 #[derive(Clone)]
 pub struct Session<A> {
     transport: Transport,
+    #[cfg(feature = "probe4")]
+    observer: Option<probe4::Observer>,
     adapter: A,
 }
 pub type Backend = Session<Registry>;
@@ -203,7 +207,12 @@ impl Lifecycle for Backend {
 
 impl<A> Session<A> {
     fn new(transport: Transport, adapter: A) -> Self {
-        Self { transport, adapter }
+        Self {
+            transport,
+            adapter,
+            #[cfg(feature = "probe4")]
+            observer: None,
+        }
     }
     pub fn is_replay(&self) -> bool {
         matches!(self.transport, Transport::Replay(_))
@@ -327,25 +336,6 @@ pub(super) fn availability(h: &Value) -> Value {
     json!({"state":state,"loaded":loaded,"pending":pending,"inference":"untested"})
 }
 
-#[tokio::test]
-async fn separated() {
-    let rig = |s| {
-        Backend::replay([json!({"choices":[{"message":{"content":s},"finish_reason":"stop"}],"usage":{"completion_tokens":1}})].into())
-    };
-    let (mut a, mut b) = (rig("a"), rig("b"));
-    let (a, b) = tokio::join!(a.complete(&Value::Null), b.complete(&Value::Null));
-    assert_eq!((a.unwrap().text, b.unwrap().text), ("a".into(), "b".into()));
-    for code in [400, 429, 503] {
-        let router = axum::Router::new()
-            .fallback(move || async move { axum::http::StatusCode::from_u16(code).unwrap() });
-        assert!(
-            Backend::fixture(router)
-                .complete(&Value::Null)
-                .await
-                .is_err()
-        );
-    }
-}
 #[cfg(all(test, feature = "native"))]
 mod parity;
 

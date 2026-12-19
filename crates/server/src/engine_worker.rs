@@ -126,6 +126,11 @@ fn run_loop(
                 }
                 continue;
             }
+            #[cfg(feature = "probe4")]
+            Command::Probe4(job) => {
+                job.finish(Err(Failure::Unavailable("no resident worker".into())));
+                continue;
+            }
             Command::Gen(job) => job,
         };
         if let Some(why) = &broken {

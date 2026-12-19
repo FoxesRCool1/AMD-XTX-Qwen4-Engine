@@ -53,6 +53,27 @@ pub fn start_interruptible(
     checkpoint: Option<(std::path::PathBuf, std::fs::File)>,
     shutdown: Arc<AtomicBool>,
 ) -> Option<(String, axum::Router, std::thread::JoinHandle<()>)> {
+    let (addr, app, worker) = start_app(a, checkpoint, shutdown)?;
+    Some((addr, router(app), worker))
+}
+
+#[cfg(feature = "probe4")]
+pub fn start_probe_lab(a: Vec<String>) -> Option<(Arc<App>, std::thread::JoinHandle<()>)> {
+    let (_, mut app, worker) = start_app(a, None, Arc::default())?;
+    if app.private_scores() {
+        let config = &mut Arc::get_mut(&mut app)?.config;
+        for cap in ["private_group", "raw_pair"] {
+            config["capabilities"][cap] = serde_json::json!(true);
+        }
+    }
+    Some((app, worker))
+}
+
+fn start_app(
+    a: Vec<String>,
+    checkpoint: Option<(std::path::PathBuf, std::fs::File)>,
+    shutdown: Arc<AtomicBool>,
+) -> Option<(String, Arc<App>, std::thread::JoinHandle<()>)> {
     if !serving(&a) || shutdown.load(Ordering::Acquire) {
         return None;
     }
@@ -148,7 +169,7 @@ pub fn start_interruptible(
         .spawn(move || engine_worker::run(rx, w, eog, special, opt, loaded, stopped))
         .unwrap_or_else(|e| die(format!("cannot start engine worker: {e}")));
 
-    Some((addr, router(Arc::new(app)), worker))
+    Some((addr, Arc::new(app), worker))
 }
 
 #[test]

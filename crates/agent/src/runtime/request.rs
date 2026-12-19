@@ -22,6 +22,10 @@ impl Job<'_> {
     ) -> Result<Option<wire::Reply>> {
         let s = &mut *self.s;
         let db = &mut *self.db;
+        #[cfg(feature = "probe4")]
+        {
+            db.probe = None;
+        }
         let opt = self.opt;
         let requested = req["max_tokens"].as_u64().context("max_tokens")?;
         if closing && config.is_null() {
@@ -291,6 +295,14 @@ impl Job<'_> {
         s.counters.sibling_rounds += r.timings["sibling_rounds"].as_u64().unwrap_or_default();
         db.save(s,"reply",json!({"request_id":id,"usage":r.usage,"finish":r.finish,"reasoning_bytes":r.reasoning_bytes,"timings":r.timings,"visible_ms":r.visible_ms}),false)?;
         if !closing {
+            #[cfg(feature = "probe4")]
+            if r.calls.len() == 1
+                && r.calls.values().all(|c| c.name == "run_check")
+                && !opt.policy.remote
+                && !live::stale()
+            {
+                db.probe = self.backend.capture_probe(&req, deadline);
+            }
             db.side_header = live::side::Header::capture(db.head, &req, config);
         }
         events::emit(&req["metadata"], "usage", metrics).await;

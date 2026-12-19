@@ -280,25 +280,30 @@ impl Turn {
                 ensure!(v["id"] == c.id, "mismatched result");
                 v
             } else {
-                outcome(
-                    until(
-                        budget.work,
-                        tools::execute(
-                            &db.obj,
-                            s,
-                            &opt.policy,
-                            &self.reads,
-                            c,
-                            &a,
-                            check::Local {
-                                staging: &mut db.staging,
-                                prepared: self.prepared.take(),
-                            },
-                        ),
-                    )
-                    .await,
-                    c.name.starts_with("mcp__"),
-                )?
+                #[cfg(feature = "probe4")]
+                let snapshot = db.probe.take().filter(|snap| {
+                    calls.len() == 1 && c.name == "run_check" && snap.current(db, s)
+                });
+                let work = tools::execute(
+                    &db.obj,
+                    s,
+                    &opt.policy,
+                    &self.reads,
+                    c,
+                    &a,
+                    check::Local {
+                        staging: &mut db.staging,
+                        prepared: self.prepared.take(),
+                    },
+                );
+                #[cfg(feature = "probe4")]
+                let work = backend::probe4::observe(
+                    snapshot,
+                    Some(budget.work.unwrap_or(budget.end)),
+                    &db.cancel,
+                    work,
+                );
+                outcome(until(budget.work, work).await, c.name.starts_with("mcp__"))?
             };
             if live::switching() && calls.len() == 1 && s.pending.as_deref() == Some(&call_id) {
                 // Execution has finished. Hold its unique receipt across the

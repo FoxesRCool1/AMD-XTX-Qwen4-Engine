@@ -1,5 +1,15 @@
 use super::*;
 impl Gpu {
+    /// Restart allocation peak tracking on an exclusive benchmark device.
+    /// No allocations or counters for live buffers are changed.
+    pub fn reset_allocation_peaks(&self) {
+        let mut h = self.held.get();
+        for held in &mut h {
+            held.peak = held.bytes;
+        }
+        self.held.set(h);
+    }
+
     pub(crate) fn report_heaps(&self) {
         let p = &self.mem_props;
         for (i, h) in p.memory_heaps[..p.memory_heap_count as usize]

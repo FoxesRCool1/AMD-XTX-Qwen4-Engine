@@ -52,6 +52,16 @@ impl Backend {
         checkpoint: Option<(PathBuf, fs::File)>,
         worker: &mut Option<std::thread::JoinHandle<()>>,
     ) -> Result<Self> {
+        #[cfg(feature = "probe4")]
+        if checkpoint.is_none() && std::env::var("CRIMSON_PROBE4").as_deref() == Ok("shadow") {
+            let (app, thread) = server::startup::start_probe_lab(args).context("engine startup")?;
+            *worker = Some(thread);
+            let mut backend = Self::native(server::api::router(app.clone()));
+            if app.private_scores() {
+                backend.observer = Some(probe4::Observer::new(PrivateChannel(app)));
+            }
+            return Ok(backend);
+        }
         let (_, router, thread) =
             server::startup::start_native(args, checkpoint).context("engine startup")?;
         *worker = Some(thread);
@@ -79,5 +89,73 @@ impl Backend {
         })
         .await
         .unwrap_or(Value::Null)
+    }
+}
+
+#[cfg(feature = "probe4")]
+pub(super) use private::{PrivateChannel, PrivateTicket};
+
+#[cfg(feature = "probe4")]
+mod private {
+    use super::*;
+    use server::api::{
+        App, prepare,
+        probe4::{Binding, Ticket},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    #[derive(Clone)]
+    pub(crate) struct PrivateChannel(pub(super) Arc<App>);
+
+    pub(crate) struct PrivateTicket {
+        ticket: Ticket,
+        binding: Binding,
+    }
+
+    impl PrivateChannel {
+        pub(crate) fn bind(&self, req: &Value, until: Instant) -> Option<PrivateTicket> {
+            let meta = &req["metadata"];
+            let binding = Binding::from_snapshot(req);
+            let ticket = self.0.probe_ticket(
+                meta["session_id"].as_str()?,
+                meta["branch_id"].as_str()?,
+                binding,
+                until,
+            )?;
+            Some(PrivateTicket { ticket, binding })
+        }
+
+        pub(crate) fn render(&self, req: &Value) -> Option<String> {
+            let prepared = prepare(&self.0, req).ok()?;
+            if !prepared.images.is_empty()
+                || prepared.thinking
+                || prepared.call_seed.is_some()
+                || self.0.tok.encode(&prepared.prompt, true) != prepared.ids
+            {
+                return None;
+            }
+            Some(prepared.prompt)
+        }
+
+        pub(crate) fn score(
+            &self,
+            token: PrivateTicket,
+            views: [&str; 4],
+            stop: Arc<AtomicBool>,
+        ) -> Option<()> {
+            let value = tokio::runtime::Handle::current()
+                .block_on(
+                    self.0
+                        .probe_four(token.ticket, token.binding, views, stop.clone()),
+                )
+                .ok()?;
+            (value.binding == token.binding
+                && !stop.load(Ordering::Acquire)
+                && value.scores.iter().flatten().all(|v| v.is_finite()))
+            .then_some(())
+        }
     }
 }

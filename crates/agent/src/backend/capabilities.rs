@@ -320,6 +320,8 @@ impl Capabilities {
                 ABSENT
             },
         );
+        #[cfg(feature = "probe4")]
+        private::scores(config, local && !replay && !estimated, declared, &mut add)?;
         // Only our private worker owns both seats and their scheduler.
         let pair = local && config["seqs"] == 2 && config["isolated_swarm"] == true;
         add(
@@ -390,3 +392,6 @@ impl Capabilities {
 mod report;
 
 mod output;
+
+#[cfg(feature = "probe4")]
+mod private;
