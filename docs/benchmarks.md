@@ -1,16 +1,65 @@
 # Benchmarks and tests
 
-[Performance overview](../README.md#performance) · [128K and 256K](#how-to-read-the-results) · [512K and 1M](#xtx-prefill-and-long-context) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
+[Performance overview](../README.md#performance) · [Current profiles](#decode-speed-and-prompt-length) · [Long inputs](#xtx-prefill-and-long-context) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
 
-The README combines two RX 7900 XTX benchmark series. Both measure cold prefill
-after model load. For **first output**, the 128K and 256K tests time the first
-token on the server. The 512K and 1M tests time the first visible text at the
-client. The prompts, builds, clock settings and expert placement vary between
-series, so the rows cannot isolate the effect of window size on speed.
+## Decode speed and prompt length
+
+The [README tables](../README.md#performance) group results by where the model
+weights live. Crimson defaults to 131,072 positions. With the expert weights on
+the GPU, a user can get fast decode even when there is too little free VRAM
+for the largest prefill batch. Putting expert weights in system RAM frees GPU
+memory for prompt processing. During generation the GPU then has to fetch
+some expert weights over PCIe for each step.
+
+Window capacity counts the prompt and the answer together. Only the rendered
+input has to be processed at the start of a cold request. A larger window alone
+does not make a short prompt faster. Reasoning (407 tokens) and Copy (1,307)
+fit in a single 2,048-token chunk. Code guide (19,505) can use several full
+8,192-token expert batches when V7 is active.
+
+### Same prompts across profiles
+
+Each task column shows **prefill / decode in tokens per second**. Each number is
+the median of five cold requests with seeds 1–5 on December 19. All rows used
+one release binary, one RX 7900 XTX, Q8 KV, F16 prefill, speculation depth 2,
+temperature 1, top-p 0.95 and top-k 20. The answers were 512 tokens each.
+“Host layers” counts layers whose routed expert weights are in system RAM.
+“KV on GPU” counts the attention cache positions held on the card.
+
+| Window | Host layers | GPU clocks | KV on GPU | Chunk / batch | Reasoning | Copy | Code guide |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 128K | 0 | high | 131,072 | 1,024 / 1,024 | 3,723 / 304.1 | 4,389 / 290.6 | 4,628 / 322.5 |
+| 128K | 0 | high | 131,072 | 2,048 / 2,048 | 3,700 / 301.4 | 5,211 / 285.3 | 5,143 / 323.5 |
+| 256K | 0 | high | 61,440 | 2,048 / 8,192 | 3,986 / 306.7 | 5,729 / 289.1 | 6,463 / 319.0 |
+| 256K | 0 | auto | 61,440 | 2,048 / 8,192 | 4,049 / 309.6 | 5,846 / 300.2 | 6,637 / 332.1 |
+| 256K | 8 | auto | 61,440 | 2,048 / 8,192 | 1,669 / 146.2 | 3,070 / 144.2 | 6,102 / 157.5 |
+| 512K | 8 | auto | 61,440 | 2,048 / 8,192 | 1,683 / 143.9 | 3,027 / 141.3 | 5,997 / 156.2 |
+
+The two 128K launches ran the prompts in opposite orders. The server selected
+different chunk sizes after checking the available memory at load time. The
+README shows the 2,048-token run. Neither 128K launch had room for the full
+8,192-token batch. Check the loaded server's `prefill_chunk_tokens`,
+`prefill_batch_tokens` and `xtx_prefill` in the model metadata.
+
+The 256K rows let you compare clock settings with the same placement, then
+placement at the same clock setting. The final two rows change only the
+window size among these settings. All six profiles produced the same output
+text hashes, draft counts, accepted draft counts and round counts for each
+prompt and seed. Each profile was measured in a separate process.
+
+The 128K and 256K README results used high clocks. To reproduce the 256K
+placement, use `--ctx 262144 --kv q8 --kv-hot 61440` with no host expert layers.
+The 249,978-token test measured prefill and first output on the first cold
+request. The decode median covers all five replies, including four requests
+that reused 249,977 prompt tokens.
+
+For Reasoning, Copy, Code guide and Source code, first output is the server's
+time to the first token. The remaining rows use the time to the first visible
+text at the client. Both measures exclude model loading.
 
 ## XTX prefill and long context
 
-The 512K and 1M rows come from December 19 measurements on one 24 GB RX 7900 XTX
+The 16K, 500K and 1M inputs were measured on December 19 on one 24 GB RX 7900 XTX
 with automatic clocks. The text-only server ran Qwen4-35B-A3B
 UD-IQ4_XS with Q8 KV, one sequence, eight host expert layers and speculation depth 2.
 V7 used 2,048-token F16 chunks and 8,192-token expert batches. The
@@ -57,7 +106,7 @@ of that same follow-up with V7 off first, the median paired change was −0.41%.
 
 ## How to read the results
 
-The README's 128K and 256K rows use the default decode column below. The
+The following table preserves the December 12 results for comparison. The
 19,505-token prompt asks for a developer guide to a C++ source file. The
 249,978-token prompt includes several source files. See the [workloads](../bench/workloads/README.md).
 

@@ -25,29 +25,54 @@ coding harness, or call the API directly.
 <details open>
 <summary><strong>Qwen4-35B-A3B</strong> · UD-IQ4_XS · Radeon RX 7900 XTX (24 GB)</summary>
 
+### Everyday use · 128K default and 256K
+
+Crimson starts with a **128K window**. On these tasks the XTX generated **about 300 tokens/s**
+with all expert weights in VRAM. Both setups below used high GPU clocks.
+The optional 256K setup kept 61,440 positions of the attention cache on the GPU.
+
 | Workload | Window | Input tokens | Output tokens | Prefill | First output | Decode |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Reasoning | 128K | 407 | 512 | 3,574 tok/s | 121 ms | 311.5 tok/s |
-| Copy | 128K | 1,307 | 512 | 5,244 tok/s | 257 ms | 298.6 tok/s |
-| Code guide | 128K | 19,505 | 512 | 5,155 tok/s | 3.79 s | **331.9 tok/s** |
-| Source code | 256K | 249,978 | 512 | 4,651 tok/s | 53.76 s | 267.6 tok/s |
+| Reasoning | 128K | 407 | 512 | 3,700 tok/s | 118 ms | 301.4 tok/s |
+| Copy | 128K | 1,307 | 512 | 5,211 tok/s | 259 ms | 285.3 tok/s |
+| Code guide | 128K | 19,505 | 512 | 5,143 tok/s | 3.80 s | **323.5 tok/s** |
+| Reasoning | 256K | 407 | 512 | 3,986 tok/s | 110 ms | 306.7 tok/s |
+| Copy | 256K | 1,307 | 512 | 5,729 tok/s | 236 ms | 289.1 tok/s |
+| Code guide | 256K | 19,505 | 512 | 6,463 tok/s | 3.03 s | **319.0 tok/s** |
+| Source code | 256K | 249,978 | 512 | 5,354 tok/s | 46.70 s | 258.0 tok/s |
+
+**Prefill** is how fast Crimson reads your prompt. **Decode** is how fast it writes
+the answer. The window includes both. These results use 2,048-token chunks.
+When less VRAM was available, the 128K server selected smaller chunks. Code guide
+prefill fell to 4,628 tok/s while decode stayed at 322.5 tok/s.
+
+### Experimental long context · 512K and 1M
+
+These [optional profiles](docs/xtx-context-checks.md) move eight expert layers to
+system RAM and use automatic GPU clocks. On the same three tasks, the 512K profile
+generated **141–156 tokens/s**. The first three rows use the same prompts and
+output lengths as the 128K rows above.
+
+| Workload | Window | Input tokens | Output tokens | Prefill | First output | Decode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reasoning | 512K | 407 | 512 | 1,683 tok/s | 256 ms | 143.9 tok/s |
+| Copy | 512K | 1,307 | 512 | 3,027 tok/s | 447 ms | 141.3 tok/s |
+| Code guide | 512K | 19,505 | 512 | 5,997 tok/s | 3.27 s | 156.2 tok/s |
 | Code | 512K | 16,385 | 30–34 | **6,442 tok/s** | 2.73 s | 181.6 tok/s |
 | Prose | 512K | 16,385 | 26 | **6,451 tok/s** | 2.66 s | 162.6 tok/s |
 | Code | 512K | 500,000 | 68 | 5,101 tok/s | 98.18 s | 115.3 tok/s |
 | Retrieval | 512K | 500,000 | 41 | 5,148 tok/s | 97.43 s | 159.2 tok/s |
 | Retrieval | 1M | 1,000,000 | 41 | 3,557 tok/s | 281.53 s | 135.4 tok/s |
 
-**128K is the default window.** The window holds both the prompt and the reply.
-Prefill measures how fast Crimson reads the prompt. Decode measures how fast it writes the reply.
+**Why does decode slow down?** The GPU reads some expert weights over PCIe on
+every step. In a [controlled 256K test](docs/benchmarks.md#same-prompts-across-profiles),
+moving eight layers to RAM reduced Code guide decode from 332.1 to 157.5 tok/s.
+Extending the same setup to 512K gave 156.2 tok/s. Prefill can still be fast
+because V7 processes long prompts in batches of up to 8,192 tokens.
 
-- **[128K and 256K](docs/benchmarks.md#how-to-read-the-results)** · An earlier build used high GPU clocks.
-  Decode medians include requests with cached prompts.
-- **[512K and 1M](docs/benchmarks.md#xtx-prefill-and-long-context)** · Experimental profiles used automatic
-  clocks, eight expert layers in host RAM and uncached prompts. Each row with 500,000 or more
-  input tokens shows one run.
-
-Retrieval can be unreliable with [larger windows](docs/xtx-context-checks.md).
-The model found **3 of 5** current records in the 1M test.
+Each input of 500,000 tokens or more shows one cold request.
+Retrieval remains unreliable at these lengths. The model found **3 of 5** current
+records in the 1M test.
 
 </details>
 

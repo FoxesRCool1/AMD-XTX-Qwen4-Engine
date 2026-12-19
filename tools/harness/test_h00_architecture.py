@@ -73,7 +73,7 @@ assert tokens(quote + ('a\\n'*5000), False)
         verify(source)
         with self.assertRaises(AssertionError):
             verify(source.replace("262_144", "32_768"))
-        for file in ("invocation.rs", "control.rs", "control/native.rs", "route/native.rs"):
+        for file in ("invocation/validate.rs", "control.rs", "control/native.rs", "route/native.rs"):
             text = (ROOT / "crates/agent/src" / file).read_text()
             self.assertIn("budget::MAX_OUTPUT", text, file)
 
