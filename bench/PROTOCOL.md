@@ -252,6 +252,49 @@ and check time to first token, cache reuse, peak VRAM and GTT. The script covers
 and relies on recorded metadata. It cannot certify GPU identity, warm-cache performance or
 the correctness of a new quant. Validate that quant against its own reference and logit gate.
 
+### Expert batches
+
+Compatible XTX loads now default to joining the routed expert work for successive
+2,048-token F16 chunks. Set `PF_XTX_PREFILL=0` for both arms when reproducing
+the original batching comparison. For a V7 comparison, keep the same admitted
+8,192-token batch in both arms and vary only `PF_XTX_PREFILL=0` or `1`. An explicit `4096` or `8192` also allows
+1,024-token chunks on compatible discrete cards. A limit still requires fused F16
+experts, at least 6,208 KV cells beyond the batch, and room for device scratch,
+BAR inputs and host gathers. The server tries smaller batches down to a single
+chunk. Check the planned `batch` in `--print-plan` and the effective
+`meta.engine.prefill_batch_tokens` after load. The latter is null before load.
+
+For V7, compare each workload on the same binary and device. Match identical
+rendered prompt IDs, cache state, sampling, output IDs and MTP counts. Check
+the actual run order. Report control-first and V7-first measurements separately.
+For each prompt pair, compute `100 * (decode_tps_v7 / decode_tps_control - 1)`
+before taking the median. Keep repeat counts distinct from unique prompt counts.
+Report rendered input length, cache hits, newly processed positions, output
+length, configured window and hot ring separately.
+
+Show borderline results in a table with paired prefill and decode changes,
+sample sizes and ordering. A decode loss around 2% warrants discussion.
+A 50% prefill gain alongside a 4% decode loss illustrates a possible trade-off.
+Neither figure defines an automatic cutoff. Keep tuning data separate from
+integrated results. Always enforce the VRAM reserve including live staging.
+
+Run the GPU parity test with the same model and clock checks as above.
+
+```sh
+export PF_F16=1 PF_MAX_TOK=2048 PF_BATCH_TOK=8192
+PF_CTX=131072 KV_Q8=1 KV_HOT=15360 cargo test --release -p engine --test prefill batch_equals_chunks -- --ignored --nocapture --test-threads=1
+env -u KV_HOT PF_CTX=65536 KV_Q8=0 cargo test --release -p engine --test prefill batch_equals_chunks -- --ignored --nocapture --test-threads=1
+unset PF_F16 PF_MAX_TOK PF_BATCH_TOK
+```
+
+Compare uncached runs of the same binary with `PF_BATCH_TOK=0` and `auto` via
+`python3 tools/compare-xtx.py --expert-batch PLAIN.jsonl BATCH.jsonl`.
+Only the effective width and corresponding prefill allocations may vary.
+Check residuals, drafts and resumes at each inner checkpoint before timing.
+Images, pending forks and a waiting generation keep single chunks. Editable
+headers remain boundaries. A cancellation can wait for the rest of the batch.
+Measure this delay and check warm prefix reuse separately before changing defaults.
+
 ### Release check with a vision projector
 
 Use separate Cargo target directories so neither build overwrites the service binary. The

@@ -29,3 +29,8 @@ bench/results/NR*/llama/
 # Local controller assets, development data and checkpoints
 /runs/decision/
 /runs/tool-routing/
+
+# Private CPU measurements and local host details
+/bench/results/cpu/
+# Private local sweep captures include reversible answer IDs and device logs.
+/bench/results/kv-sweep-*/

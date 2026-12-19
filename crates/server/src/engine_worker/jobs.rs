@@ -59,7 +59,12 @@ pub(super) fn serve_jobs(
                         Err(_) => return Ok(()),
                     },
                 },
-                1 if live || shop.dec.seq_count() >= 2 => rx.try_recv().ok(),
+                1 if live
+                    || shop.dec.seq_count() >= 2
+                    || engine::decode::pf_batch() > engine::decode::pf_max() =>
+                {
+                    rx.try_recv().ok()
+                }
                 _ => None,
             };
         }
@@ -178,7 +183,10 @@ pub(super) fn serve_jobs(
                 paired.map(|_| ())
             }
             (Some(x), None) | (None, Some(x)) => {
-                x.with(|g, h, cold| duo.step_one(shop.dec, cold.unwrap_or(&mut *shop.sess), g, h))
+                let waiting = matches!(next.as_ref(), Some(Command::Gen(_)));
+                x.with(|g, h, cold| {
+                    duo.step_pending(shop.dec, cold.unwrap_or(&mut *shop.sess), g, h, waiting)
+                })
             }
             (None, None) => continue,
         };

@@ -163,6 +163,9 @@ impl<'g> Decoder<'g> {
         self.cmd_mtp = None;
         self.cmd_win = [None, None, None, None];
         self.cmd_winq = [None, None, None, None];
+        if let Some(wide) = &mut self.wide {
+            wide.invalidate();
+        }
         if let Some(sp) = &mut self.split {
             sp.cmds.clear();
             sp.drafts.clear();
@@ -251,7 +254,15 @@ impl<'g> Decoder<'g> {
 
     /// (dispatches, barriers) of the recorded verify window of `cols` columns, if it was recorded.
     pub fn window_launches(&self, cols: usize) -> Option<(usize, usize)> {
-        let c = &self.cmd_win[cols - 1].as_ref()?.0;
+        let c = if cols > MAX_COLS {
+            self.wide
+                .as_ref()?
+                .windows
+                .get(cols - MAX_COLS - 1)?
+                .as_ref()?
+        } else {
+            &self.cmd_win.get(cols.checked_sub(1)?)?.as_ref()?.0
+        };
         Some((c.dispatches(), c.barriers()))
     }
 }

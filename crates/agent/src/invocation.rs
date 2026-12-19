@@ -103,7 +103,11 @@ pub(super) fn parse(args: &[String]) -> Result<Invocation<'_>> {
             "--feature" if matches!(command, "swarm" | "swarm2") => task.insert(0, a),
             "--session" => session = val()?,
             "--ctx"
+            | "--confirm-context"
+            | "--kv-hot"
             | "--kv"
+            | "--round-log"
+            | "--test-token-log"
             | "--host-expert-layers"
             | "--mmproj"
             | "--host-cache-budget"
@@ -113,7 +117,7 @@ pub(super) fn parse(args: &[String]) -> Result<Invocation<'_>> {
             | "--device"
             | "--park"
             | "--park-budget" => native.extend([a.clone(), val()?.into()]),
-            "--hash-weights" => native.push(a.clone()),
+            "--hash-weights" | "--experimental-context" => native.push(a.clone()),
             "--backend" => kind = val()?,
             "--no-tools" => no_tools = true,
             "--calibrate" if command == "doctor" && models.is_none() => calibrate = true,
@@ -153,6 +157,21 @@ pub(super) fn parse(args: &[String]) -> Result<Invocation<'_>> {
                 json_mode = true;
             }
             "--checkpoint" => opts.experiments.checkpoint = true,
+            "--checkpoint-replay-ms" => {
+                opts.experiments.checkpoint_replay_ms =
+                    Some(val()?.parse::<std::num::NonZeroU32>()?.get())
+            }
+            "--checkpoint-min" | "--checkpoint-read-only" => {
+                ensure!(
+                    opts.experiments.checkpoint_min == 0,
+                    "choose one checkpoint write policy"
+                );
+                opts.experiments.checkpoint_min = if a == "--checkpoint-min" {
+                    val()?.parse::<std::num::NonZeroUsize>()?.get()
+                } else {
+                    usize::MAX
+                };
+            }
             "--tool-overlap" => opts.experiments.overlap = true,
             "--edit-handles" => opts.policy.edit_handles = true,
             "--repo-tools" => opts.policy.repo_tools = true,
@@ -248,42 +267,8 @@ pub(super) fn parse(args: &[String]) -> Result<Invocation<'_>> {
     })
 }
 
-fn validate(command: &str, opts: &Options, target: &Target<'_>) -> Result<()> {
-    let kind = target.kind;
-    ensure!(
-        kind == "http" || target.adapter.is_none(),
-        "--adapter requires --backend http"
-    );
-    let native = &target.native;
-    ensure!(
-        opts.tokens > 0
-            && opts.per_call > 0
-            && opts.per_call <= budget::MAX_OUTPUT
-            && (1..=86400).contains(&opts.seconds)
-            && opts.rounds <= 1024,
-        "invalid budget"
-    );
-    ensure!(
-        native.is_empty() || kind == "native",
-        "pass engine options to the HTTP server"
-    );
-    ensure!(
-        !opts.experiments.checkpoint
-            || (kind == "native"
-                && !opts.policy.remote
-                && matches!(command, "run" | "chat" | "resume")),
-        "--checkpoint needs local native run, chat or resume"
-    );
-    ensure!(
-        !opts.policy.remote || opts.attachments.is_empty(),
-        "no task attachments"
-    );
-    ensure!(
-        opts.attachments.is_empty() || matches!(command, "run" | "chat" | "resume"),
-        "--attach needs run, chat or resume"
-    );
-    Ok(())
-}
+mod validate;
+use validate::validate;
 
 impl Action<'_> {
     pub fn status_only(&self, opts: &Options) -> bool {

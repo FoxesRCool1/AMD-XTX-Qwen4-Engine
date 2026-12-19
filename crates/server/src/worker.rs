@@ -83,6 +83,8 @@ impl GenRequest {
 pub struct GenRequest {
     pub scope: Option<Box<Scope>>,
     pub checkpoint: bool,
+    pub checkpoint_read_only: bool,
+    pub checkpoint_interval: u32,
     pub swarm_pair: Option<Box<SwarmPair>>,
     pub swarm: Option<Box<engine::spec::swarm::Hint>>,
     pub cache_prompt: bool,
@@ -133,6 +135,11 @@ pub struct GenStats {
     pub host_us: Vec<(&'static str, f64)>,
     /// Rejected drafts whose target token was outside the draft shortlist (TODO B6).
     pub short_miss: usize,
+    pub mtp_short: usize,
+    pub mtp_probes: usize,
+    pub bridge_rounds: usize,
+    pub bridge_drafted: usize,
+    pub bridge_accepted: usize,
     /// Images in the prompt, how many of them the vision tower encoded for this request (the others
     /// came from its cache), and the seconds that took (part of `total_s`, not of `prompt_s`).
     pub image_n: usize,

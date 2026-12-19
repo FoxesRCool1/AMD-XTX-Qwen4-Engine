@@ -76,6 +76,19 @@ impl Resolved {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs()),
         });
+        app.config["prefill_batch_tokens"] = serde_json::Value::Null;
+        if ctx_class > 262144 {
+            app.config["experimental_context"] = serde_json::json!(true);
+            app.config["trained_context"] = serde_json::json!(w.cfg.context_train);
+            app.config["capacity_test"] = serde_json::json!(ctx_class > 524288);
+        }
+        if std::env::var("CRIMSON_DRAFT_BRIDGE").as_deref() == Ok("1") {
+            app.config["draft_bridge"] = serde_json::json!(n > 0 && opt.suffix.is_some());
+        }
+        if std::env::var("CRIMSON_ADAPTIVE_MTP").as_deref() == Ok("1") {
+            app.config["adaptive_mtp"] =
+                serde_json::json!(n > 1 && opt.suffix.is_some_and(|p| p.marks.is_some()));
+        }
         app.config["isolated_swarm"] = serde_json::json!(opt.seqs == 2);
         app.config["identity"] =
             profile::identity(w, app, arg("--mmproj").as_deref(), flag("--hash-weights"));

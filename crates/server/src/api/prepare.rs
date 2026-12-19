@@ -266,7 +266,7 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
             status: StatusCode::BAD_REQUEST,
             kind: "exceed_context_size_error",
             msg: format!(
-                "the request ({np} tokens) exceeds the available context size ({} tokens)",
+                "the prompt ({np} tokens) leaves no room for output in a context of {} tokens",
                 app.ctx
             ),
         });
@@ -282,12 +282,17 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
                 return Err(ApiError::bad(format!("\"{key}\" must be at least 1")));
             }
             if n > 0.0 {
-                // Side leases must cover the entire explicit decode reserve.
-                if req.get("h20_side").is_some() && n as usize > room {
+                // Keep best-effort limits for ordinary clients. An experimental
+                // capacity run or side lease must fit its entire declared output.
+                // Compare with the remainder so an oversized request cannot wrap.
+                if (app.ctx > 262144 || req.get("h20_side").is_some()) && n > room as f64 {
                     return Err(ApiError {
                         status: StatusCode::BAD_REQUEST,
                         kind: "exceed_context_size_error",
-                        msg: format!("side requested {n} output tokens, only {room} fit"),
+                        msg: format!(
+                            "prompt uses {np} of {} tokens, requested {n} output tokens, only {room} fit",
+                            app.ctx
+                        ),
                     });
                 }
                 max_tokens = room.min(n as usize);

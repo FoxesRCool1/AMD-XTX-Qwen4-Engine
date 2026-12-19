@@ -547,3 +547,171 @@ fn hc_plain_switch() {
     assert!(worst <= TOL, "worst rel-L2 {worst:.1e}");
     assert_eq!(bad, 0);
 }
+
+/// KV_Q8=1, optionally KV_HOT=4096 KV_SLOTS=2048 to exercise the smallest promotion table.
+#[test]
+#[ignore = "needs the local XTX and model"]
+fn wide_verify_vs_steps() {
+    use engine::decode::{MAX_COLS, MAX_VERIFY_COLS, pf_max};
+    let mp = gguf::locate::model_path();
+    let w = model::Weights::open(&mp).unwrap();
+    let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
+    let ids = tok.encode(&gguf::locate::prompt("long128k"), true);
+    let mut g = Gpu::new().unwrap();
+    let (dw, _) = placement::load(&mut g, &w.model);
+    let mut dec = Decoder::with_kv(
+        &g,
+        &dw,
+        CTX,
+        w.cfg.rms_eps,
+        w.cfg.rope_freq_base as f32,
+        false,
+        true,
+    )
+    .unwrap();
+    let ple = |pos: usize, tokens: &[u32]| {
+        let mut out = vec![0.0; tokens.len() * model::ple::WIDTH];
+        model::ple::window_into(&w, &ids[..pos], tokens, &mut out);
+        out
+    };
+    let params = |pos: usize| {
+        let mut p = SampleParams::bench();
+        p.rnd = ((pos * 127 + 46) % 997) as f64 / 997.0;
+        p.n_hist = 1;
+        p.hist[0] = ids[pos];
+        p.present = 0.25;
+        p
+    };
+    let step = |d: &mut Decoder, pos: usize| {
+        let o = d
+            .step(
+                ids[pos],
+                pos as u32,
+                &ple(pos, &ids[pos..=pos]),
+                &params(pos),
+            )
+            .unwrap()
+            .0;
+        (
+            o.token,
+            hash(&d.logits().unwrap()),
+            hash(&d.residual().unwrap()),
+        )
+    };
+    let cols = |d: &mut Decoder, c: usize| {
+        let i = c as u32;
+        (
+            d.window_out(i).token,
+            hash(&d.window_logits(i).unwrap()),
+            hash(&d.window_residual(i).unwrap()),
+        )
+    };
+    assert_eq!(dec.verify_cols(), MAX_COLS);
+    dec.prefill_alloc().unwrap();
+    dec.try_wide_verify(u64::MAX).unwrap();
+    assert_eq!(
+        dec.verify_cols(),
+        MAX_COLS,
+        "no room for wider verification"
+    );
+    dec.try_wide_verify(0).unwrap();
+    assert_eq!(dec.verify_cols(), MAX_VERIFY_COLS);
+    dec.set_expert_log(1).unwrap();
+    assert_eq!(dec.verify_cols(), MAX_COLS);
+    dec.set_expert_log(0).unwrap();
+    assert_eq!(dec.verify_cols(), MAX_VERIFY_COLS);
+
+    let cases: Vec<_> = (1..=MAX_VERIFY_COLS)
+        .flat_map(|n| (0..=n).map(move |keep| (n, keep)))
+        .collect();
+    let total: usize = cases.iter().map(|(_, keep)| keep + 1).sum();
+    let want: Vec<_> = (0..total).map(|pos| step(&mut dec, pos)).collect();
+    dec.reset().unwrap();
+    let mut pos = 0;
+    for &(n, keep) in &cases {
+        let mut toks = ids[pos..pos + n].to_vec();
+        for token in &mut toks[keep..] {
+            *token = (*token + 1) % N_VOCAB;
+        }
+        let p: Vec<_> = (pos..pos + n).map(params).collect();
+        let picks = dec
+            .window(&toks, pos as u32, &ple(pos, &toks), &p)
+            .unwrap()
+            .0;
+        assert_eq!(picks.len(), n);
+        for (c, pick) in picks.iter().enumerate().take(keep) {
+            assert_eq!(pick.token, want[pos + c].0);
+            assert_eq!(
+                cols(&mut dec, c),
+                want[pos + c],
+                "width {n}, kept {keep}, column {c}"
+            );
+        }
+        dec.accept(keep as u32);
+        pos += keep;
+        assert_eq!(
+            step(&mut dec, pos),
+            want[pos],
+            "after width {n}, kept {keep}"
+        );
+        pos += 1;
+    }
+    println!(
+        "{} width/rejection cases, {pos} compared positions",
+        cases.len()
+    );
+
+    // Fill the last positions with a W12, a maximum-depth catch-up and a
+    // second W12. Compare both generations to token-at-a-time MTP, then
+    // restore a checkpoint made immediately after the first wide window.
+    dec.reset().unwrap();
+    let start = CTX as usize - 2 * MAX_VERIFY_COLS;
+    let chunk = pf_max() as usize;
+    for at in (0..start).step_by(chunk) {
+        let toks = &ids[at..start.min(at + chunk)];
+        dec.prefill(toks, at as u32, &ple(at, toks), true).unwrap();
+    }
+    dec.checkpoint(start as u32, Some(ids[start])).unwrap();
+    let draft = |d: &mut Decoder, pos: usize| {
+        d.draft(
+            ids[pos],
+            pos as u32,
+            (CTX as usize - pos).min(engine::decode::MAX_DRAFT),
+        )
+        .unwrap()
+        .0
+    };
+    let plain: Vec<_> = (start..CTX as usize)
+        .map(|pos| (draft(&mut dec, pos), step(&mut dec, pos)))
+        .collect();
+    let middle = start + MAX_VERIFY_COLS;
+    for checkpoint in [false, true] {
+        dec.restore(start as u32).unwrap();
+        for at in [start, middle] {
+            if checkpoint && at == middle {
+                dec.checkpoint(at as u32, Some(ids[at])).unwrap();
+                dec.restore(at as u32).unwrap();
+            }
+            assert_eq!(draft(&mut dec, at), plain[at - start].0);
+            let toks = &ids[at..at + MAX_VERIFY_COLS];
+            let p: Vec<_> = (at..at + MAX_VERIFY_COLS).map(params).collect();
+            dec.window(toks, at as u32, &ple(at, toks), &p).unwrap();
+            for c in 0..MAX_VERIFY_COLS {
+                assert_eq!(
+                    cols(&mut dec, c),
+                    plain[at - start + c].1,
+                    "position {}",
+                    at + c
+                );
+            }
+            dec.accept(MAX_VERIFY_COLS as u32);
+        }
+        dec.flush().unwrap();
+    }
+    println!(
+        "W12 matched through position {} including MTP catch-up and restore",
+        CTX - 1
+    );
+    dec.destroy();
+    dw.free(&g);
+}

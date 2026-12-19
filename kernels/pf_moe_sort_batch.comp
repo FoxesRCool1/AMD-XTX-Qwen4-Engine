@@ -1,0 +1,88 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// pf_moe_sort for an expert batch, the same lists: there every one of 256 threads reads all slots, which
+// past the caches costs more than the products save. Here a counting sort in three dispatches (STAGE)
+// over blocks of 1,024 slots:
+//   0  grid: blocks   counts[block][expert]
+//   1  grid: 1        counts -> first pair of (block, expert); padding pairs and the work items
+//   2  grid: blocks   pair_of_slot and slot_of_pair, in slot order within an expert
+#include "common.glsl"
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const uint STAGE = 0;
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer UV4 { uvec4 v[]; };
+layout(push_constant, scalar) uniform P {
+    UV4 ids;             // u32[slots], slots a multiple of 16
+    U32Buf pair_of_slot;
+    U32Buf slot_of_pair; // u32[max_pairs]
+    U32Buf items;        // u32[max_items][4]
+    U32Buf counts;       // u32[blocks][256]
+    uint slots;
+    uint max_pairs;      // multiple of 256
+    uint max_items;
+    uint pad;
+} p;
+shared uint h[256];
+shared uvec4 id[256];
+void count() {
+    uint L = gl_LocalInvocationIndex, b = gl_WorkGroupID.x, s = 256u * b + L;
+    h[L] = 0u;
+    barrier();
+    if (s < p.slots / 4u) {
+        uvec4 e = p.ids.v[s];
+        [[unroll]] for (uint j = 0u; j < 4u; j++) atomicAdd(h[e[j]], 1u);
+    }
+    barrier();
+    p.counts.v[256u * b + L] = h[L];
+}
+void place() {
+    uint e = gl_LocalInvocationIndex, blocks = (p.slots + 1023u) / 1024u, c = 0u;
+    for (uint b = 0u; b < blocks; b++) c += p.counts.v[256u * b + e];
+    h[e] = c;
+    barrier();
+    uint off = 0u, ib = 0u, pairs = 0u, work = 0u;
+    for (uint i = 0u; i < 256u; i++) {
+        if (i == e) { off = pairs; ib = work; }
+        pairs += (h[i] + 15u) & ~15u;
+        work += (h[i] + 127u) >> 7;
+    }
+    uint at = off;
+    for (uint b = 0u; b < blocks; b++) {
+        uint n = p.counts.v[256u * b + e];
+        p.counts.v[256u * b + e] = at;
+        at += n;
+    }
+    uint padded = (c + 15u) & ~15u;
+    for (uint i = at; i < off + padded; i++) p.slot_of_pair.v[i] = 0xFFFFFFFFu;
+    for (uint i = pairs + e; i < p.max_pairs; i += 256u) p.slot_of_pair.v[i] = 0xFFFFFFFFu;
+    for (uint i = work + e; i < p.max_items; i += 256u) p.items.v[4u * i + 2u] = 0u;
+    for (uint q = 0u; 128u * q < padded; q++) {
+        p.items.v[4u * (ib + q)] = e;
+        p.items.v[4u * (ib + q) + 1u] = off + 128u * q;
+        p.items.v[4u * (ib + q) + 2u] = min(128u, padded - 128u * q);
+    }
+}
+void scatter() {
+    uint L = gl_LocalInvocationIndex, b = gl_WorkGroupID.x, s = 256u * b + L;
+    bool live = s < p.slots / 4u;
+    uvec4 e = live ? p.ids.v[s] : uvec4(0xFFFFFFFFu);
+    id[L] = e;
+    barrier();
+    if (!live) return;
+    // slots of the same expert before this one in the block
+    uvec4 n = uvec4(0u, uint(e.x == e.y), uint(e.x == e.z) + uint(e.y == e.z),
+                    uint(e.x == e.w) + uint(e.y == e.w) + uint(e.z == e.w));
+    for (uint i = 0u; i < L; i++) {
+        uvec4 q = id[i];
+        n += uvec4(equal(q.xxxx, e)) + uvec4(equal(q.yyyy, e)) + uvec4(equal(q.zzzz, e)) + uvec4(equal(q.wwww, e));
+    }
+    [[unroll]] for (uint j = 0u; j < 4u; j++) {
+        uint pair = p.counts.v[256u * b + e[j]] + n[j];
+        p.pair_of_slot.v[4u * s + j] = pair;
+        p.slot_of_pair.v[pair] = 4u * s + j;
+    }
+}
+void main() {
+    if (STAGE == 0u) count();
+    else if (STAGE == 1u) place();
+    else scatter();
+}

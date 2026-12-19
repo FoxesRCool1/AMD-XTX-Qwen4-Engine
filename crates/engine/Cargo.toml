@@ -11,6 +11,9 @@ publish.workspace = true
 probe4 = []
 # Record selected matrix pipelines in the standalone column diagnostic.
 moe-trace = []
+# Opt-in cold K/V placement. The page replay uses the same serial queue.
+kv-sweep = ["gpu/kv-sweep"]
+kv-replay = ["kv-sweep"]
 # LQ3 readbacks for the standalone forced-token diagnostic only.
 qsa-trace = []
 # Opt-in RX 7900 XTX Q8 decode pipeline. The tuning harness takes precedence.

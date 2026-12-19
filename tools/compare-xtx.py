@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import re
 import json
 import math
 from pathlib import Path
@@ -81,6 +82,22 @@ def read(path, power="high", digest=None, *, with_mmproj=False, warm=False):
     })
     for key in ("binary", "binary_mtime"):
         config.pop(key, None)
+    # The binary revision is the comparison variable. Keep the engine
+    # version, model, tokenizer, RoPE, template, hardware and driver checks.
+    if "identity" in config and "backend" in config["identity"]:
+        ident = dict(config["identity"])
+        ident["backend"] = re.sub(r" \((?:[0-9a-f]{12}|unknown)\)$", "", ident["backend"])
+        config["identity"] = ident
+    if "resources" in config:
+        # Live free memory includes other applications. Compare held pools.
+        from copy import deepcopy
+        config["resources"] = deepcopy(config["resources"])
+        for key in ("vram_used", "device_free", "ram_available"):
+            config["resources"].pop(key, None)
+    if "resources" in config and "device_keep" in config["resources"]:
+        config.setdefault("device_keep_bytes", config["resources"]["device_keep"])
+    if "prefill_chunk_tokens" in config:
+        config.setdefault("prefill_batch_tokens", config["prefill_chunk_tokens"])
     # Older servers did not report these single-sequence defaults.
     require(
         config.pop("host_expert_layers", 0) == 0
@@ -181,11 +198,34 @@ def cloud_runs(path):
     return results
 
 
-def compare(before, after, *, cloud=False, with_mmproj=False):
+def batch_signature(signature):
+    """Allow only the experiment's scratch delta, keeping all other pools fixed."""
+    config = signature["engine"]
+    chunk = config["prefill_chunk_tokens"]
+    batch = config.pop("prefill_batch_tokens", chunk)
+    require(chunk in (1024, 2048) and batch in (chunk, 4096, 8192),
+            "unknown effective chunk or batch")
+    memory = config["resources"]
+    scratch = config.pop("prefill_scratch_bytes")
+    require(scratch == memory["pools"]["device"]["prefill scratch"],
+            "reported prefill scratch disagrees with allocator")
+    for heap, pool in [("device", "prefill scratch"), ("bar", "prefill step + PLE")]:
+        size = memory["pools"][heap].pop(pool)
+        for key in ["bytes", "peak"]:
+            memory[heap][key] -= size
+    return batch
+
+
+def compare(before, after, *, cloud=False, with_mmproj=False, expert_batch=False):
     require(not (cloud and with_mmproj), "projector comparisons require pinned clocks")
     refs = cloud_runs(before) if cloud else [read(before, with_mmproj=with_mmproj)]
     left, a = refs[0]
     right, b = read(after, "auto" if cloud else "high", with_mmproj=with_mmproj)
+    if expert_batch:
+        require(not cloud and not with_mmproj, "local text runs only")
+        old, new = batch_signature(left), batch_signature(right)
+        require(old != new, "both runs used the same effective expert batch")
+        print(f"Expert batch {old} -> {new}")
     matched(left, a, right, b)
     if cloud:
         print("Cloud only. Brackets show the range of baseline run medians.")
@@ -223,6 +263,8 @@ if __name__ == "__main__":
         action="store_true",
         help="require both local servers to have a vision projector loaded for text requests",
     )
+    mode.add_argument("--expert-batch", action="store_true",
+                      help="compare two effective batch sizes, accounting for scratch bytes")
     mode.add_argument(
         "--cloud",
         action="store_true",
@@ -237,6 +279,7 @@ if __name__ == "__main__":
                 args.baseline,
                 args.candidate,
                 cloud=args.cloud,
+                expert_batch=args.expert_batch,
                 with_mmproj=args.with_mmproj,
             )
         )

@@ -282,3 +282,17 @@ fn ring_and_host_hold_what_the_kernels_read() {
         println!("ring {hot}: {:?}, handed over {handed:?}", m.seen);
     }
 }
+
+#[test]
+fn restored_ring_mirrors_through_the_last_wide_tile() {
+    // At an exact grain the first tile reads only cells 0..1024 from
+    // host memory. Later tiles read through 1032 before any new mirror.
+    for n in 5..=15 {
+        let mut t = Tier::restored_ring(3072);
+        let (refill, mirror) = t.before(4096, 3072, n);
+        assert_eq!(refill, None);
+        let (from, to) = mirror.unwrap();
+        assert_eq!(from, 0);
+        assert!(to >= 1024 + n - 1 && to <= 3072);
+    }
+}

@@ -24,6 +24,13 @@ layout(push_constant, scalar) uniform P {
     uint64_t sv;
     uint slots;
     uint ring_end;
+#ifdef DC3_DIRECT
+    U32Buf direct;
+#endif
+#ifdef KV_SWEEP
+    uint pin;
+    uint layer;
+#endif
 } p;
 // Tiered cache (TODO T2), as in attn_sparse.comp: 0 = every cell at kc / vc; otherwise those are rings of
 // HOT cells and a cell below ring_end − HOT is read from kh / vh — or from the
@@ -34,11 +41,20 @@ uint64_t cell_at(uint64_t card, uint64_t host, uint64_t stage, uint cell, uint j
         if (cell + HOT < p.ring_end) {
             uint s = p.slots != 0u ? p.smap.v[cell >> 2] : 0xFFFFFFFFu;
             if (s < p.slots) return stage + uint64_t(((s * 4u + (cell & 3u)) * 2u + j) * 272u);
+#ifdef DC3_DIRECT
+            // Record every host address branch per head. The K phase uses two
+            // lanes per cell. In V all eight waves use two lanes per cell.
+            uint calls = subgroupAdd(1u);
+            if (subgroupElect()) atomicAdd(p.direct.v[(host == p.kh ? 0u : 2u) + j], calls);
+#endif
             card = host;
         } else cell = cell % HOT;
     }
     return card + uint64_t(cell * 2u + j) * 272ul;
 }
+#ifdef KV_SWEEP
+#include "kv_sweep.glsl"
+#endif
 const uint NONE = 0xFFFFFFFFu;
 #ifndef CAUSAL_PAIRS
 const uint USTRIDE = 1028u;
@@ -161,6 +177,9 @@ void main() {
 #endif
             if (mk == 0u) cell = NONE;
         }
+#ifdef KV_SWEEP
+        if (cell != NONE) cell = physical_cell(cell,p.pin,p.layer);
+#endif
         cells[L] = cell;
         cmask[L] = mk;
     }

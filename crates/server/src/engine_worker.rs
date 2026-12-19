@@ -203,7 +203,7 @@ fn session(
         w.cfg.rope_freq_base as f32,
         false,
         opt.kv_q8,
-        opt.hot,
+        setup.hot,
         opt.vision.is_some(),
         opt.seqs,
     ) {
@@ -228,9 +228,16 @@ fn session(
     } else {
         0
     };
-    let _chunk = bulk.then(|| dec.select_with_headroom(setup.chunk, private));
+    let _chunk = bulk.then(|| dec.select_with_batch(setup.chunk, setup.batch, private));
     if bulk {
         result = dec.prefill_alloc().map_err(failure);
+    }
+    if result.is_ok() && std::env::var("CRIMSON_W12").as_deref() == Ok("1") {
+        // Never expand a fixed admission plan after it has passed.
+        if bulk && !opt.placement.enabled() && opt.depth.drafts() > 0 && opt.suffix.is_some() {
+            result = dec.try_wide_verify(private).map_err(failure);
+        }
+        eprintln!("engine: solo verify width {}", dec.verify_cols());
     }
     // the tower's scratch is the prefill scratch: after it exists
     let mut tower: Option<Tower> = None;
@@ -253,13 +260,20 @@ fn session(
     if result.is_ok() {
         if bulk {
             opt.chunk.store(engine::decode::pf_max(), Ordering::Relaxed);
+            opt.batch
+                .store(engine::decode::pf_batch(), Ordering::Relaxed);
         }
         #[cfg(feature = "transfer-profile")]
         g.report_transfers("load");
         setup.commit(&opt.placement);
         opt.load_refused.store(false, Ordering::Release);
         let memory = dec.memory_report(&dw);
-        *opt.resources.lock().unwrap() = Some(resources::Resources::from_load(g, &memory, private));
+        *opt.resources.lock().unwrap() = Some(resources::Resources::from_load(
+            g,
+            &memory,
+            private,
+            dec.verify_cols(),
+        ));
         loaded.store(true, Ordering::Release);
         eprintln!("engine: model loaded in {load_s:.2} s");
         if !waited {

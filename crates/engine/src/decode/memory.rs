@@ -156,6 +156,10 @@ impl<'g> Decoder<'g> {
             add("K/V slots", b);
         }
         add("window scratch", &self.wscratch.buffer);
+        if let Some(w) = &self.wide {
+            add("wide verification", &w.buf);
+            add("wide verification", &w.step);
+        }
         if let Some(sl) = &self.short {
             add("draft shortlist", &sl.head);
             add("draft shortlist", &sl.map);
@@ -187,10 +191,15 @@ impl<'g> Decoder<'g> {
             budget: HEAPS.map(|h| (h, self.gpu.budget(h).ok())),
             park_per_token: self.park_bytes_per_token(),
             checkpoints: self.slots.len(),
-            prefill: self
-                .pf
-                .as_ref()
-                .map(|_| prefill::Prefill::plan_for(self.ctx, pf_max())),
+            prefill: self.pf.as_ref().map(|_| {
+                Self::prefill_batch_plan_on(
+                    Some(&self.gpu.name),
+                    self.ctx,
+                    self.kv_hot,
+                    pf_max(),
+                    pf_batch(),
+                )
+            }),
         }
     }
 }

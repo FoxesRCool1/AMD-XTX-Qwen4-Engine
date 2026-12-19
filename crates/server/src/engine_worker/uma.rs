@@ -78,7 +78,9 @@ pub(super) fn check(
             0
         } else {
             let n = Decoder::prefill_chunk().unwrap_or(1024);
-            Decoder::prefill_plan(opt.ctx, n).bytes() + Decoder::prefill_bar_bytes(n)
+            Decoder::prefill_plan_for_ring(opt.ctx, opt.hot, n).bytes()
+                + Decoder::prefill_bar_bytes(n).next_multiple_of(gpu::ALIGN)
+                + Decoder::prefill_gather_bytes(n, opt.seqs)
         },
         checkpoints: cap.min(engine::decode::checkpoint_capacity(opt.seqs)),
         reserve: opt.reserve.max(engine::decode::HOST_KEEP),

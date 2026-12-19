@@ -7,21 +7,25 @@ pub const PF_MAX: u32 = if cfg!(feature = "kernel-tuning") {
     2048
 };
 
+/// Most tokens of an expert batch (`batch.rs`).
+pub const BATCH_MAX: u32 = 8192;
+
 // A worker owns one decoder and its scratch for the lifetime of a load.
 // Other threads must never change the layout under a recorded dispatch.
 thread_local! {
-    static SERVING: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    // (chunk, batch)
+    static SERVING: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
 }
 static CONFIGURED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
 
 pub(super) struct Load(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Load {
-    pub(super) fn start(n: u32) -> Self {
+    pub(super) fn start(n: u32, batch: u32) -> Self {
         assert!(
             SERVING.get().is_none(),
             "a server decoder is already active on this thread"
         );
-        SERVING.set(Some(n));
+        SERVING.set(Some((n, batch)));
         Self(std::marker::PhantomData)
     }
 }
@@ -34,8 +38,8 @@ impl Drop for Load {
 #[test]
 fn reload_can_shrink_and_grow() {
     for n in [2048, 1024, 2048] {
-        let _load = Load::start(n);
-        assert_eq!(pf_max(), n);
+        let _load = Load::start(n, 2 * n);
+        assert_eq!((pf_max(), pf_batch()), (n, 2 * n));
     }
     assert_eq!(SERVING.get(), None);
 }
@@ -55,8 +59,53 @@ pub(super) fn configured_chunk() -> Option<u32> {
 pub fn pf_max() -> u32 {
     SERVING
         .get()
+        .map(|s| s.0)
         .or_else(|| *CONFIGURED.get_or_init(configured_chunk))
         .unwrap_or(1024)
+}
+
+/// Tokens one [`crate::decode::Decoder::prefill`] call takes at most: an expert batch, or [`pf_max`]
+/// without batches. The server selects it at load; library users get batches with `PF_BATCH_TOK`.
+pub fn pf_batch() -> u32 {
+    static SET: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    SERVING.get().map(|s| s.1).unwrap_or_else(|| {
+        let n = *SET.get_or_init(configured_batch);
+        batch_for(n.unwrap_or(0), pf_max())
+    })
+}
+
+/// Auto is resolved against the actual device in batch_candidates.
+/// Standalone, unplanned library calls stay within one chunk.
+pub(super) fn configured_batch() -> Option<u32> {
+    match std::env::var("PF_BATCH_TOK").as_deref() {
+        Ok("auto") => None,
+        Err(std::env::VarError::NotPresent) if super::xtx::eligible(None, 2048, BATCH_MAX) => None,
+        Ok("4096") => Some(4096),
+        Ok("8192") => Some(BATCH_MAX),
+        _ => Some(0),
+    }
+}
+
+/// The batch that chunks of `chunk` tokens can have within `n` tokens: whole chunks, and one chunk
+/// (no batches) where the routed experts do not run on the fused single-f16 kernels.
+pub(super) fn batch_for(n: u32, chunk: u32) -> u32 {
+    let set = |key: &str, v: &str| std::env::var(key).is_ok_and(|x| x == v);
+    let fused = prefill_format() == PrefillFormat::F16
+        && super::exp_fuse(false)
+        && !set("PF_EXP_GU", "0")
+        && !set("PF_MOE_MV", "1")
+        && !set("PF_EXACT", "1");
+    // These passes inspect a single chunk after its submission. A batch
+    // reuses the same scratch for several chunks before that fence.
+    let single = (set("PF_STAGE_EXTEND", "1") && !cfg!(feature = "kv-sweep"))
+        || (super::trace::rf_gather() && !super::survey::enabled())
+        || super::profile::enabled()
+        || super::stage_stats::enabled();
+    if fused && !single && matches!(chunk, 1024 | 2048) && std::env::var_os("PF_LAYERS").is_none() {
+        (n / chunk * chunk).max(chunk)
+    } else {
+        chunk
+    }
 }
 
 /// Number format of the prefill products (TODO F7).
@@ -141,4 +190,21 @@ pub(super) fn check_experiments(t: u64, split: bool, hot: u32, family: u64) -> g
 fn large_chunks_must_fit_ring_and_use_single_f16() {
     assert!(check_experiments(4096, false, 2048, u64::MAX).is_err());
     assert!(check_experiments(4096, true, 0, u64::MAX).is_err());
+}
+
+/// Operands of the routed experts in two f16 parts ([`prefill_format`] split or dense). The scratch is
+/// laid out for this form.
+pub(super) fn split() -> bool {
+    prefill_format() != PrefillFormat::F16
+}
+
+/// Operands of the dense products in two f16 parts ([`prefill_format`] split only).
+pub(super) fn dense_split() -> bool {
+    prefill_format() == PrefillFormat::Split
+}
+
+/// The MTP block's input of a tile in one dispatch (`pf_mtp_in`), the default since TODO F5;
+/// `PF_MTP_BATCH=0` = one `mtp_in` dispatch per token.
+pub(super) fn mtp_batch() -> bool {
+    std::env::var("PF_MTP_BATCH").map_or(true, |v| v == "1")
 }

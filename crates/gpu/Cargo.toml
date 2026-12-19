@@ -10,6 +10,8 @@ publish.workspace = true
 # For CPU-quota-limited hosts. The normal XTX build keeps the polling loop.
 blocking-wait = []
 transfer-profile = []
+queue-probe = []
+kv-sweep = []
 
 [dependencies]
 stdio = { path = "../stdio" }

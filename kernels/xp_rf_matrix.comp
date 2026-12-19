@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#include "common.glsl"
+// RF05. Four independent 16x16x16 products per subgroup. The subgroup-uniform
+// dyadic operands give an exact reference for every result in the tile.
+layout(local_size_x = 256) in;
+layout(push_constant, scalar) uniform P { U32Buf dst; uint iters; uint seed; } p;
+#define MA coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>
+#define MB coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB>
+#define ACC coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>
+void main() {
+    uint wave = gl_WorkGroupID.x * 8u + gl_SubgroupID;
+    float q = float(1u + ((wave + p.seed) & 7u));
+    MA a = MA(float16_t(q / 16.0)), a2 = MA(float16_t(0.25));
+    MB b = MB(float16_t(0.5)), b2 = MB(float16_t(q / 32.0));
+    ACC x = ACC(0.0), y = ACC(0.0), z = ACC(0.0), w = ACC(0.0);
+    [[dont_unroll]] for (uint it = 0u; it < p.iters; ++it) {
+        x = coopMatMulAdd(a, b, x);
+        y = coopMatMulAdd(a2, b, y);
+        z = coopMatMulAdd(a, b2, z);
+        w = coopMatMulAdd(a2, b2, w);
+    }
+    float sum = 0.0;
+    for (int i = 0; i < x.length(); ++i) sum += x[i] + y[i] + z[i] + w[i];
+    p.dst.v[wave * 32u + gl_SubgroupInvocationID] = floatBitsToUint(sum);
+}

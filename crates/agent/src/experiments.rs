@@ -5,6 +5,8 @@ use session::State;
 #[derive(Clone, Default)]
 pub struct Experiments {
     pub checkpoint: bool,
+    pub checkpoint_min: usize,
+    pub checkpoint_replay_ms: Option<u32>,
     pub overlap: bool,
     pub draft_context: bool,
     pub draft_prefill: bool,

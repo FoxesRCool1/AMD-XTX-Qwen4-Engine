@@ -90,6 +90,8 @@ impl Gpu {
     }
 
     pub(super) fn admit_buffer(&self, heap: Heap, bytes: u64) -> Result<()> {
+        #[cfg(feature = "kv-sweep")]
+        self.sweep_budget(if heap == Heap::Host { 0 } else { bytes }, false)?;
         let local = heap == Heap::Device
             || (heap == Heap::Bar && self.heap_index(heap)? == self.heap_index(Heap::Device)?);
         if let Some(reserve) = self.admission.reserve(local) {

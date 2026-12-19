@@ -174,7 +174,7 @@ pub struct Config<'a> {
     pub round_log: bool,
     /// Suffix drafts (TODO C3 / C4): when the sequence's last k tokens occurred earlier in it and k
     /// reaches the policy's minimum for the current region, a round verifies the tokens that followed (up
-    /// to `MAX_COLS - 1`) instead of MTP drafts. Only with speculation on; `None` = off. Like any draft
+    /// to the active verify width minus one) instead of MTP drafts. Only with speculation on; `None` = off. Like any draft
     /// source it cannot change the tokens.
     pub suffix: Option<suffix::SuffixPolicy>,
     /// The prompt's images (TODO V6), in order; their cells hold `<|image_pad|>` in the prompt. Needs a

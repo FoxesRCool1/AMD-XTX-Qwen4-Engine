@@ -54,6 +54,13 @@ SOFTWARE.
 The design draws on Strata (MIT) and hipfire (Apache-2.0): ideas and measurements, described in
 `research/` and `TODO-history.md`. No code of either project is part of this repository.
 
+## scoria
+
+Adapted from [FoxesRCool1’s PR #17](https://github.com/Maggus407/Crimson/pull/17).
+Expert batches in the prefill (`crates/engine/src/decode/prefill/batch.rs`) follow the macro batches of
+scoria (<https://github.com/thiefyzheng/scoria>, MIT, Copyright (c) 2026 WeiZheng Huang),
+`docs/EXP-PREFILL-UB.md`: an idea and measurements. No code of scoria is part of this repository.
+
 ## MAD-Engine
 
 MAD-Engine (github.com/sxiii/MAD-Engine) is a fork of this repository under the same MIT licence. Taken

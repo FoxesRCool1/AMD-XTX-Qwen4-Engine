@@ -103,10 +103,14 @@ pub struct Cost {
     pub keep: gpu::DeviceKeep,
     pub decoder: u64,
     pub slots: u32,
+    /// Includes both ring planes, pooled keys and the eight raw indexer keys.
     pub kv: u64,
+    pub ring_planes: u64,
+    pub pooled_keys: u64,
     pub slot_bytes: u64,
     pub host_kv: u64,
     pub prefill: u64,
+    pub gather_ram: u64,
     pub bar: u64,
     pub checkpoints: u64,
     pub park_target: u64,
@@ -124,6 +128,17 @@ fn aligned(n: u64) -> u64 {
 
 impl Runtime {
     pub fn cost(&self) -> Result<Cost, String> {
+        self.cost_with_batch(self.chunk)
+    }
+
+    /// The batch replaces the old scratch layout. Charge it and its BAR
+    /// staging once, with a single device reserve in Cost::price.
+    pub fn cost_with_batch(&self, batch: u32) -> Result<Cost, String> {
+        self.cost_on(None, batch)
+    }
+
+    /// Match the device-specific scratch that the admitted worker will allocate.
+    pub fn cost_on(&self, name: Option<&str>, batch: u32) -> Result<Cost, String> {
         let Self {
             ctx,
             hot,
@@ -132,19 +147,23 @@ impl Runtime {
             chunk,
             ..
         } = *self;
-        if !(1..=2).contains(&seqs)
-            || !(4096..=262144).contains(&ctx)
-            || !(attn::HOT_MIN..=ctx).contains(&hot)
+        // The sliced indexer needs whole 32768-block slices. The four larger
+        // layouts are planning targets, not a list of enabled server modes.
+        if !attn::valid_layout(ctx, hot, q8, seqs)
+            || ctx < attn::HOT_MIN
             || !hot.is_multiple_of(1024)
             || chunk > decode::PF_MAX
             || !chunk.is_multiple_of(64)
             || chunk > hot
+            || !decode::Decoder::batch_fits_ring(chunk, batch, hot)
             || (self.vision.is_some() && chunk == 0)
             || self.shortlist > 248320
             || self.row > 8192
         {
             return Err("invalid context, KV ring, seats, prefill or shortlist geometry".into());
         }
+        #[cfg(feature = "kv-sweep")]
+        decode::Decoder::check_sweep_layout(self).map_err(|e| e.to_string())?;
         let host_kv = decode::resident_host_bytes(ctx, hot, q8, seqs);
         let mut decoder = decode::text_buffers(ctx, hot, q8, seqs).map_err(|e| e.to_string())?
             - host_kv
@@ -152,13 +171,21 @@ impl Runtime {
             + aligned(self.shortlist * self.row);
         let slots = attn::seq_slots(ctx, hot, seqs);
         let count = 11 * seqs as u64;
-        let kv = count * attn::AttnCache::bytes_hot(ctx, q8, hot);
-        let slot_bytes = count * attn::AttnCache::slot_bytes(ctx, q8, slots);
+        let block = attn::AttnCache::bytes_hot(ctx, q8, hot);
+        let slot = attn::AttnCache::slot_bytes(ctx, q8, slots);
+        if block.max(slot).max(host_kv / count) > gpu::ARENA_MAX {
+            return Err("KV buffer exceeds allocation limit".into());
+        }
+        let kv = count * block;
+        let slot_bytes = count * slot;
         let mut bar = decode::STEP_BYTES + aligned(4 * self.shortlist);
         let mut prefill = 0;
         if chunk > 0 {
-            prefill = decode::Decoder::prefill_plan(ctx, chunk).bytes();
-            bar += aligned(decode::Decoder::prefill_bar_bytes(chunk));
+            prefill = decode::Decoder::prefill_batch_plan_on(name, ctx, hot, chunk, batch).bytes();
+            if prefill > gpu::ARENA_MAX {
+                return Err("prefill scratch exceeds allocation limit".into());
+            }
+            bar += aligned(decode::Decoder::prefill_bar_bytes(batch));
         }
         let mut vision_host = 0;
         let mut vision_device = 0;
@@ -190,9 +217,12 @@ impl Runtime {
             decoder,
             slots,
             kv,
+            ring_planes: count * attn::AttnCache::host_bytes(hot, q8),
+            pooled_keys: count * u64::from(ctx / 4) * 256,
             slot_bytes,
             host_kv,
             prefill,
+            gather_ram: decode::Decoder::prefill_gather_bytes(batch, seqs),
             bar,
             checkpoints,
             park_target,
@@ -256,6 +286,12 @@ impl Admission {
         model: &Model,
         cancelled: &dyn Fn() -> bool,
     ) -> gpu::Result<(weights::DeviceWeights, weights::LoadReport)> {
+        #[cfg(feature = "kv-sweep")]
+        {
+            crate::decode::Decoder::check_sweep_options()?;
+            // price() includes DEVICE_KEEP and charges a shared BAR only once.
+            gpu.sweep_budget(self.need[0] - self.cost.keep.bytes() + self.need[1], true)?;
+        }
         weights::upload_plan(gpu, model, self.plan, cancelled)
     }
 }
@@ -296,6 +332,7 @@ impl Cost {
         let ram_room = s
             .ram
             .saturating_sub(self.ple)
+            .saturating_sub(self.gather_ram)
             .saturating_sub(host_weights + live + self.vision_ram + self.host_keep);
         let room = heap_room.min(ram_room);
         let slot = decode::checkpoint_capacity(1) / decode::CKPT_SLOTS as u64;
@@ -317,7 +354,7 @@ impl Cost {
             .checked_add(upload.max(serving))
             .ok_or("host size overflow")?;
         let system = host_weights
-            .checked_add(staging.max(live + tower.max(cache + self.vision_ram)))
+            .checked_add(staging.max(live + tower.max(cache + self.vision_ram + self.gather_ram)))
             .and_then(|v| v.checked_add(self.ple))
             .and_then(|v| v.checked_add(self.host_keep))
             .ok_or("system RAM size overflow")?;
@@ -329,50 +366,6 @@ impl Cost {
             cost,
         })
     }
-
-    /// None selects the smallest feasible spill. An explicit count never changes.
-    pub fn choose(
-        &self,
-        model: &Model,
-        s: &Snapshot,
-        count: Option<usize>,
-        order: &SpillOrder,
-    ) -> Result<Admission, String> {
-        self.choose_serving(model, s, count, order, true)
-    }
-
-    pub fn choose_serving(
-        &self,
-        model: &Model,
-        s: &Snapshot,
-        count: Option<usize>,
-        order: &SpillOrder,
-        mtp: bool,
-    ) -> Result<Admission, String> {
-        s.validate()?;
-        let max = count.unwrap_or(decode::N_LAYER);
-        if max > decode::N_LAYER {
-            return Err("host expert layers must be 0 to 40".into());
-        }
-        let shared = s.indices[0] == s.indices[1];
-        let mut last = String::new();
-        for n in count.unwrap_or(0)..=max {
-            let mut p = order.serving_plan(model, true, n, mtp);
-            if !shared
-                && p.bytes(Heap::Bar) + self.bar.max(weights::BAR_KEEP) > s.effective(1).free()
-            {
-                p = order.serving_plan(model, false, n, mtp);
-            }
-            let a = self.price(p, order.layers(n), s)?;
-            if let Err(e) = a.check(s) {
-                if a.need[0] <= s.effective(0).free() {
-                    return Err(format!("at {n} host layers: {e}"));
-                }
-                last = e;
-            } else {
-                return Ok(a);
-            }
-        }
-        Err(last)
-    }
 }
+
+mod select;

@@ -11,6 +11,9 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
+mod adaptive;
+mod batch;
+mod finish;
 mod fork;
 mod gather;
 mod pair;
@@ -22,6 +25,7 @@ mod round;
 mod score;
 mod settings;
 mod solo;
+mod tail;
 pub use round::{Columns, Round};
 pub use settings::{Hooks, Settings};
 pub use solo::generate_in;
@@ -55,11 +59,14 @@ pub struct Gen<'a> {
     /// The suffix index: built beside the prompt, joined when the prompt is in.
     index_job: Option<std::thread::JoinHandle<suffix::SuffixIndex>>,
     index: suffix::SuffixIndex,
+    adaptive: adaptive::Controller,
+    bridge: bool,
     region: suffix::Region,
     keep: Vec<usize>,
     hdrs: Vec<usize>,
     ch: Chunks,
     match_prefill: bool,
+    defer_end: bool,
     /// Prompt phase: the next position to decode, the last checkpoint, PLE rows gathered ahead.
     pos: usize,
     last_ck: usize,
@@ -132,11 +139,17 @@ impl<'a> Gen<'a> {
             phase: Phase::Prompt,
             index_job,
             index: Default::default(),
+            adaptive: adaptive::Controller::new(
+                std::env::var("CRIMSON_ADAPTIVE_MTP").as_deref() == Ok("1"),
+                cfg.suffix.is_some_and(|p| p.marks.is_some()),
+            ),
+            bridge: std::env::var("CRIMSON_DRAFT_BRIDGE").as_deref() == Ok("1"),
             region: suffix::Region::Answer,
             keep,
             hdrs,
             ch,
             match_prefill,
+            defer_end: false,
             pos: start,
             last_ck: start,
             ahead: None,
@@ -150,6 +163,7 @@ impl<'a> Gen<'a> {
             t_gen: t0,
             tl: Timeline::default(),
         };
+        g.defer_end = g.defer_append(dec, sess);
         if g.pos >= np - 1 {
             g.prompt_done(dec)?;
         }
@@ -226,16 +240,19 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// The prompt is in: its end checkpoint, the suffix index, the sequence for the rounds.
+    /// Finish the prompt and prepare generation.
     fn prompt_done(&mut self, dec: &mut Decoder) -> Result<()> {
         self.spare = Vec::new();
         self.ahead = None;
         let (np, prompt) = (self.np, self.prompt);
-        // The next request's history will differ from this sequence somewhere after the prompt: keep the
-        // state of this point (unless the request resumed exactly here from a checkpoint).
+        // Preserve the prompt end unless a short append needs its earlier editable boundary.
         if !self.private_side && dec.checkpoint_at(np as u32 - 1) != Some(np as u32 - 1) {
             let tok = self.spec.then(|| prompt[np - 1]);
-            checkpoint(dec, &mut self.st, np - 1, tok, &self.keep)?;
+            if self.defer_end {
+                dec.settle(np as u32 - 1, tok)?;
+            } else {
+                checkpoint(dec, &mut self.st, np - 1, tok, &self.keep)?;
+            }
         }
         // committed tokens are fed before each proposal; the region starts where the prompt ends
         let t_join = Instant::now();
@@ -265,10 +282,22 @@ impl<'a> Gen<'a> {
     /// bit-identical to steps); the rest, and always the last of them, through quiet steps, which leave
     /// the state committed and the MTP cache level with the sequence for the checkpoint below.
     pub fn prompt_step(&mut self, dec: &mut Decoder, sess: &mut Session, cap: usize) -> Result<()> {
+        let result = self.feed_prompt(dec, sess, cap);
+        #[cfg(feature = "kv-sweep")]
+        if result.is_err() && dec.sweeping() {
+            // No checkpoint from an incompletely submitted batch can be resumed.
+            sess.clear();
+            dec.reset()?;
+        }
+        result
+    }
+
+    fn feed_prompt(&mut self, dec: &mut Decoder, sess: &mut Session, cap: usize) -> Result<()> {
         assert_eq!(self.phase, Phase::Prompt);
         let (np, prompt, spec, cfg) = (self.np, self.prompt, self.spec, self.cfg);
         let pos = self.pos;
         if self.gone() {
+            dec.sweep_finish()?;
             // The decoder stands at pos; the next token is kept too (catch-up when parking).
             let ready = dec.prefill_ready(pos as u32);
             self.plan.keep(sess, prompt, pos, spec, ready);
@@ -281,7 +310,11 @@ impl<'a> Gen<'a> {
         let fits = cfg.prefill && dec.prefill_fits(pos as u32, chunk as u32);
         let (rows, want_chunk) = self.plan.chunk(pos, chunk, fits, self.ch.min(pos, chunk));
         if want_chunk && (!spec || dec.prefill_ready(pos as u32)) {
-            self.ch.served(pos, chunk);
+            let (chunk, next) = self.batches(dec, pos, chunk, cap)?;
+            #[cfg(feature = "kv-sweep")]
+            if cfg.images.is_empty() && !self.private_side && self.st.swarm.is_none() {
+                dec.sweep_step(pos as u32, chunk as u32, (np - 1) as u32)?;
+            }
             let ples = match self.ahead.take() {
                 Some((p, n, v)) if p == pos && n == chunk => v,
                 stale => gather::prompt(
@@ -292,7 +325,6 @@ impl<'a> Gen<'a> {
                     stale.map(|(_, _, v)| v).unwrap_or_default(),
                 ),
             };
-            let next = (pos + chunk, self.prompt_chunk(pos + chunk, cap));
             let w = self.w;
             let spare = std::mem::take(&mut self.spare);
             let (r, v) = std::thread::scope(|s| {
@@ -308,18 +340,17 @@ impl<'a> Gen<'a> {
                 self.ahead = Some((next.0, next.1, v));
             }
             self.pos += chunk;
-            sess.marks.chunks.push(pos..self.pos);
+            if self.pos == np - 1 {
+                dec.sweep_finish()?;
+            }
+            batch::remember(&mut sess.marks.chunks, pos, self.pos);
             let pos = self.pos;
-            // Save the last full batch before a partial tail. An append can
-            // still use it even if the usual checkpoint interval is longer.
-            let before_tail = self.match_prefill && self.ch.at(pos, &self.hdrs) == np - 1 - pos;
-            if self.plan.due(cfg.ckpt_every, pos, self.last_ck, np)
-                || (cfg.ckpt_every > 0 && pos < np - 1 && (self.hdrs.contains(&pos) || before_tail))
-            {
+            if self.stops(pos, self.last_ck) {
                 checkpoint(dec, &mut self.st, pos, None, &self.keep)?;
                 self.last_ck = pos;
             }
         } else {
+            dec.sweep_finish()?;
             if spec {
                 dec.draft(prompt[pos], pos as u32, 0)?;
             }
@@ -358,41 +389,5 @@ impl<'a> Gen<'a> {
             self.prompt_done(dec)?;
         }
         Ok(())
-    }
-
-    /// Books the sequence into the session (the decoder must be on this generation's sequence) and
-    /// gives the result.
-    pub fn finish(mut self, sess: &mut Session) -> Generated {
-        if self.phase == Phase::Rounds {
-            // stopped from outside between two rounds
-            self.cancelled = true;
-            self.rounds_done();
-        }
-        if !self.cut && self.phase == Phase::Done {
-            sess.fed = self.pos0;
-            sess.seq = self.seq.clone();
-            self.plan.mark(&mut sess.seq);
-            sess.spec = self.spec;
-            sess.np = self.np;
-            sess.pin(self.np - 1);
-            if !self.cancelled {
-                sess.complete_lease(&mut self.st);
-            }
-            let index = std::mem::take(&mut self.index);
-            sess.keep_index(self.cfg.suffix.map(|_| index));
-        }
-        // The last prompt token is decoded in the first generation round.
-        // On a disconnect, only count prompt work actually submitted.
-        if self.produced() == 0 {
-            self.st.prompt_unread = self.np - self.pos;
-        }
-        Generated {
-            tokens: self.seq.get(self.np..).unwrap_or(&[]).to_vec(),
-            eog: self.eog,
-            stats: self.st,
-            drafts: self.drafts_log,
-            first_logits: self.first_logits,
-            cancelled: self.cancelled,
-        }
     }
 }

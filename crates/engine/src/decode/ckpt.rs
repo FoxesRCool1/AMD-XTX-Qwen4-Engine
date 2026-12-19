@@ -1,7 +1,9 @@
 //! Checkpoints of the sequence state and parking in host memory.
 
 use super::*;
+mod ahead;
 mod park;
+pub(super) use ahead::Saved;
 mod snapshot;
 
 /// Checkpoint slots per sequence ([`Decoder::checkpoint`]; 66 MB of host memory each).
@@ -112,8 +114,11 @@ impl<'g> Decoder<'g> {
             (sc, self.res_final - sc.addr, 8192 * 4),
         ];
         let c = self.cache_layout();
-        for b in &self.caches {
-            v.push((b, c.ring(), 8 * 128 * 2));
+        for (i, b) in self.caches.iter().enumerate() {
+            let (src, offset) = self.sweep_index(i).map_or((b, c.ring()), |(pool, o)| {
+                (pool, o + u64::from(self.ctx) * 64)
+            });
+            v.push((src, offset, 8 * 128 * 2));
         }
         v
     }
@@ -122,7 +127,7 @@ impl<'g> Decoder<'g> {
     /// position `len - 1` in the step's final residual and the accepted window columns committed.
     /// Nothing of it then lives in the window or prefill scratch. `mtp_tok` as for
     /// [`Decoder::checkpoint`].
-    pub(super) fn settle(&mut self, len: u32, mtp_tok: Option<u32>) -> Result<()> {
+    pub(crate) fn settle(&mut self, len: u32, mtp_tok: Option<u32>) -> Result<()> {
         assert_eq!(self.awaiting, 0, "accept() the last window first");
         let sc = &self.scratch.buffer;
         let dst = self.res_final - sc.addr;
@@ -167,28 +172,7 @@ impl<'g> Decoder<'g> {
     /// cell is written as a by-product and rewritten by the next draft), `None` if it is not.
     pub fn checkpoint(&mut self, len: u32, mtp_tok: Option<u32>) -> Result<()> {
         self.settle(len, mtp_tok)?;
-        let buf = match self.slots.iter().position(|s| s.len == len) {
-            Some(i) => self.slots.remove(i).buf,
-            None => {
-                if self.slots.len() >= CKPT_SLOTS {
-                    // the slot whose removal joins the two smallest neighbouring gaps
-                    let l = |i: usize| self.slots[i].len;
-                    let i = (0..self.slots.len() - 1)
-                        .min_by_key(|&i| l(i + 1) - if i == 0 { 0 } else { l(i - 1) })
-                        .unwrap();
-                    let b = self.slots.remove(i).buf;
-                    self.slot_free.push(b);
-                }
-                match self.slot_free.pop() {
-                    Some(b) => b,
-                    None => {
-                        let n = self.checkpoint_bytes();
-                        self.cache_room(n, HOST_KEEP, false)?;
-                        self.cache_buffer(n)?
-                    }
-                }
-            }
-        };
+        let buf = self.ckpt_buffer(len)?;
         let parts = self.ckpt_parts();
         let r = self.gpu.once(|r| {
             let mut o = 0;
@@ -210,6 +194,32 @@ impl<'g> Decoder<'g> {
         let at = self.slots.partition_point(|x| x.len < len);
         self.slots.insert(at, s);
         Ok(())
+    }
+
+    /// The buffer for a checkpoint at `len`: that of the one it replaces, a free one or a new one.
+    fn ckpt_buffer(&mut self, len: u32) -> Result<Buffer> {
+        Ok(match self.slots.iter().position(|s| s.len == len) {
+            Some(i) => self.slots.remove(i).buf,
+            None => {
+                if self.slots.len() >= CKPT_SLOTS {
+                    // the slot whose removal joins the two smallest neighbouring gaps
+                    let l = |i: usize| self.slots[i].len;
+                    let i = (0..self.slots.len() - 1)
+                        .min_by_key(|&i| l(i + 1) - if i == 0 { 0 } else { l(i - 1) })
+                        .unwrap();
+                    let b = self.slots.remove(i).buf;
+                    self.slot_free.push(b);
+                }
+                match self.slot_free.pop() {
+                    Some(b) => b,
+                    None => {
+                        let n = self.checkpoint_bytes();
+                        self.cache_room(n, HOST_KEEP, false)?;
+                        self.cache_buffer(n)?
+                    }
+                }
+            }
+        })
     }
 
     /// Sequence length of the latest checkpoint at or before `max`, if any.

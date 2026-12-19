@@ -60,6 +60,13 @@ fn prefill_decode_topk_at_depth() {
         (81920, 32768),
         (131072, 32768),
         (262144, 65536),
+        (524289, 196608),
+        (573440, 196608),
+        (573504, 196608),
+        (655360, 196608),
+        (786432, BLOCKS),
+        (917504, BLOCKS),
+        (1000000, BLOCKS),
         (1048576, BLOCKS),
     ] {
         // The deep decode kernel handles up to four positions at once.

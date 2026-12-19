@@ -164,12 +164,9 @@ pub(super) fn gdn_s(base: u64, t: u64, wbig: u64, split: bool) -> (GdnS, u64) {
     };
     (s, b.0 - base)
 }
-/// Whether chunks at context `ctx` may stage cold cells (TODO DC3): the cache is tiered. Then `sel`
-/// holds every column's selection, not only a round's.
-pub(super) fn staged(ctx: u32) -> bool {
-    crate::attn::kv_hot(ctx, true) < ctx
-}
-pub(super) fn attn_s(base: u64, t: u64, ctx: u32) -> (AttnS, u64) {
+/// A tiered cache retains all selections until the layer can stage its cold
+/// blocks together. Plain attention reuses the region after every round.
+pub(super) fn attn_s(base: u64, t: u64, ctx: u32, tiered: bool) -> (AttnS, u64) {
     let mut b = Bump(base);
     let rb = ATT_ROUND as u64;
     let qf = b.take(t * 8192 * 4);
@@ -191,7 +188,7 @@ pub(super) fn attn_s(base: u64, t: u64, ctx: u32) -> (AttnS, u64) {
         q: b.take(t * 4096 * 4),
         iq: b.take(t * 512 * 4),
         score: round,
-        sel: b.take(if staged(ctx) { t } else { rb } * (TOP_BLOCKS as u64 + 4) * 4),
+        sel: b.take(if tiered { t } else { rb } * (TOP_BLOCKS as u64 + 4) * 4),
         uni: if cfg!(feature = "causal-prefill") {
             0
         } else {
@@ -292,14 +289,6 @@ pub(super) fn ple_s(base: u64, t: u64) -> (PleS, u64) {
     (s, b.0 - base)
 }
 
-impl Prefill {
-    /// The scratch at this context for chunks of `t` tokens (no allocation; `PF_F16` as in this
-    /// process).
-    pub(in crate::decode) fn plan_for(ctx: u32, t: u32) -> PrefillPlan {
-        Self::plan(ctx, t).1
-    }
-}
-
 // Both stable sorts scan 16 slots at a time. Only the dense products need
 // a 64-column tile. Keep at most one dummy token after the real hits.
 pub(super) fn routed_tokens(real: u32) -> u32 {
@@ -316,5 +305,85 @@ fn tail_sort_fits_dense_scratch() {
         assert_eq!(gemm::pad(n), padded);
         assert!(max_pairs(n) <= max_pairs(padded));
         assert!(max_items(n) <= max_items(padded));
+    }
+}
+
+#[test]
+fn explicit_ring_controls_prefill_scratch() {
+    // At 128K the ordinary Q8 policy is plain. At 256K it is tiered.
+    // Exercise both geometries at both capacities without mutating KV_HOT.
+    for ctx in [131072, 262144] {
+        for n in [128, 2048] {
+            let (ring, tiered) = Prefill::plan(ctx, 8192, n, n);
+            let (resident, plain) = Prefill::plan(ctx, ctx, n, n);
+            let (kernel, zero) = Prefill::plan(ctx, 0, n, n);
+            assert!(resident.stage.is_none() && kernel.stage.is_none());
+            assert_eq!(zero.families, plain.families);
+            assert_eq!(zero.bytes(), plain.bytes());
+            let attention =
+                |plan: &PrefillPlan| plan.families.iter().find(|f| f.0 == "attention").unwrap().1;
+            let extra = u64::from(n - ATT_ROUND) * u64::from(TOP_BLOCKS + 4) * 4;
+            assert_eq!(attention(&tiered), attention(&plain) + extra);
+            assert_eq!(attention(&tiered), attn_s(0, n.into(), ctx, true).1);
+            assert_eq!(attention(&plain), attn_s(0, n.into(), ctx, false).1);
+            if n == 128 {
+                // Here attention determines the whole family allocation.
+                assert_eq!(tiered.bytes(), plain.bytes() + extra);
+            }
+            if n == 2048
+                && prefill_format() == PrefillFormat::F16
+                && std::env::var_os("PF_STAGE_SLOTS").is_none()
+            {
+                let st = ring.stage.expect("the tiered F16 layout has room to stage");
+                assert_eq!(st.map, ring.fam + attention(&tiered));
+                assert!(st.sv + (st.sv - st.sk) <= ring.fam + ring.fam_bytes);
+            }
+            assert_eq!(
+                Decoder::prefill_plan_for_ring(ctx, 8192, n).bytes(),
+                tiered.bytes()
+            );
+            assert_eq!(
+                Decoder::prefill_plan_for_ring(ctx, ctx, n).bytes(),
+                plain.bytes()
+            );
+            let hot = crate::attn::kv_hot(ctx, true);
+            let policy = if hot != 0 && hot < ctx { tiered } else { plain };
+            assert_eq!(Decoder::prefill_plan(ctx, n).families, policy.families);
+        }
+    }
+}
+
+impl Decoder<'_> {
+    /// Device bytes the prefill scratch takes at context `ctx` once it is allocated (`PF_MAX_TOK` and
+    /// `PF_F16` as in this process).
+    pub fn prefill_plan_bytes(ctx: u32) -> u64 {
+        Self::prefill_batch_plan(ctx, pf_max(), pf_batch()).bytes()
+    }
+
+    /// Scratch for the default Q8 ring policy. A decoder with an explicit ring
+    /// must use [`Self::prefill_plan_for_ring`] with its resolved dimensions.
+    pub fn prefill_plan(ctx: u32, tokens: u32) -> PrefillPlan {
+        Self::prefill_plan_for_ring(ctx, crate::attn::kv_hot(ctx, true), tokens)
+    }
+
+    /// Scratch for an admitted ring, in cells per sequence. Both a fully
+    /// resident cache (`hot == ctx`) and the kernel sentinel (`hot == 0`) are plain.
+    pub fn prefill_plan_for_ring(ctx: u32, hot: u32, tokens: u32) -> PrefillPlan {
+        Self::prefill_batch_plan_for_ring(ctx, hot, tokens, tokens)
+    }
+
+    /// Scratch for an expert batch with the default Q8 ring policy.
+    pub fn prefill_batch_plan(ctx: u32, tokens: u32, batch: u32) -> PrefillPlan {
+        Self::prefill_batch_plan_for_ring(ctx, crate::attn::kv_hot(ctx, true), tokens, batch)
+    }
+
+    /// Scratch shared by placement, live allocation and memory reports.
+    pub fn prefill_batch_plan_for_ring(ctx: u32, hot: u32, tokens: u32, batch: u32) -> PrefillPlan {
+        Prefill::plan(ctx, hot, tokens, batch).1
+    }
+
+    /// Device bytes of the prefill scratch (0 before the first chunk).
+    pub fn prefill_bytes(&self) -> u64 {
+        self.pf.as_ref().map_or(0, |p| p.bytes().0)
     }
 }

@@ -10,7 +10,7 @@
 //!
 //! The client this is checked against is Qwen Code (0.29.5, OpenAI-compatible provider). What it
 //! needs beyond the plain protocol: `chat_template_kwargs.enable_thinking` / `reasoning.effort`;
-//! `max_tokens` beyond the room left is clamped, not refused (it never asks for fewer than 4,000);
+//! Ordinary contexts clamp `max_tokens` to the remaining room. Experimental contexts and side leases reject overflow.
 //! `tool_choice: "required"` for its non-streaming JSON side queries; a streaming answer starts within
 //! seconds and is kept alive while the request waits in the queue (its request timeout is 120 s and
 //! every timeout is retried); the first content deltas are merged, because its stream reader takes a
@@ -55,7 +55,6 @@ mod health;
 mod routing;
 use health::{health, unload};
 mod json_mode;
-use chat::*;
 mod report;
 mod slots;
 use slots::slots;
@@ -121,6 +120,7 @@ pub struct App {
     pub load_refused: Arc<AtomicBool>,
     pub placement: Option<crate::engine_worker::placement::Report>,
     pub chunk: Arc<std::sync::atomic::AtomicU32>,
+    pub batch: Arc<std::sync::atomic::AtomicU32>,
     pub resources: crate::engine_worker::resources::Shared,
     pub worker_epoch: Arc<std::sync::atomic::AtomicU64>,
     /// Permanent failure, independent of lazy loading and idle unload.
@@ -195,6 +195,7 @@ impl App {
             load_refused: Default::default(),
             placement: None,
             chunk: Default::default(),
+            batch: Default::default(),
             resources: Default::default(),
             worker_epoch: Default::default(),
             stopped: Arc::default(),
@@ -249,6 +250,14 @@ async fn admit(
     let response = next.run(request).await;
     drop(slot);
     response
+}
+
+async fn chat(
+    State(app): State<Arc<App>>,
+    Extension(slot): Extension<Admission>,
+    body: Bytes,
+) -> Response {
+    chat::respond(app, slot, body, false).await
 }
 
 pub fn router(app: Arc<App>) -> Router {
@@ -361,20 +370,10 @@ async fn models(State(app): State<Arc<App>>) -> Json<Value> {
         if config["park_budget_bytes"] == 0 {
             config["park"] = json!(0);
         }
+        config["kv_hot"] = plan["hot"].clone();
         config["placement"] = plan;
     }
-    let active = app
-        .loaded
-        .load(Ordering::Acquire)
-        .then(|| app.chunk.load(Ordering::Relaxed))
-        .filter(|n| *n > 0);
-    if config.get("prefill_chunk_tokens").is_some()
-        && let Some(n) = active.or_else(engine::decode::Decoder::prefill_chunk)
-    {
-        config["prefill_chunk_tokens"] = json!(n);
-        config["prefill_scratch_bytes"] =
-            json!(engine::decode::Decoder::prefill_plan(app.ctx as u32, n).bytes());
-    }
+    prefill_layout(&app, &mut config);
     Json(json!({
         "object": "list",
         "data": [{

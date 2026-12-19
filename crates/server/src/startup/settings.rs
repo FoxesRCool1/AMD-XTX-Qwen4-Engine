@@ -54,6 +54,7 @@ pub(super) fn sources(flag: impl Fn(&str) -> bool, depth: usize) -> Value {
         "shortlist":source(&["--shortlist"],"default"),
         "prefill_format":if windows {"AMD_ENGINE_NO_WMMA"}else{source(&["--prefill","PF_F16"],"default")},
         "prefill_chunk_tokens":if windows {"AMD_ENGINE_NO_WMMA"}else{source(&["PF_MAX_TOK"],"auto at load")},
+        "prefill_batch_tokens":if windows {"AMD_ENGINE_NO_WMMA"}else{source(&["PF_BATCH_TOK","PF_XTX_PREFILL"],"auto on compatible XTX")},
         "prefill_dense_correction":source(&["PF_DENSE_CORRECTION"],"default"),
         "prefill_expert_correction":source(&["PF_EXPERT_CORRECTION"],"default"),
         "park":source(&["--park"],"default"),

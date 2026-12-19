@@ -1,0 +1,67 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Diagnostic replay of the actual independent-query selection and final stage map.
+// One workgroup per real query. Wrapped attention never merges query pairs.
+#include "common.glsl"
+#extension GL_KHR_shader_subgroup_basic : require
+layout(local_size_x = 256) in;
+layout(push_constant, scalar) uniform P {
+    U32Buf sel;
+    U32Buf smap;
+    U32Buf seen;        // one bit per context block, cleared for each layer
+    U32Buf totals;
+    uint pos0;
+    uint cutoff;        // first cell in the ring
+    uint slots;
+    uint blocks;
+} p;
+
+void add_total(uint i, uint n) {
+    uint sum = subgroupAdd(n);
+    if (subgroupElect() && sum != 0u) atomicAdd(p.totals.v[i], sum);
+}
+
+void main() {
+    uint col = gl_WorkGroupID.x, pa = p.pos0 + col, so = col * 516u;
+    uint n = p.sel.v[so + 512u], L = gl_LocalInvocationIndex;
+    uint bad = uint(L == 0u && n > 512u);
+    n = min(n, 512u);
+    uint requests = 0u, unique_count = 0u, misses = 0u, unique_miss = 0u;
+    uint mixed = 0u, mixed_cells = 0u;
+    // Independent attention adds the visible part of the unfinished block.
+    // For an unaligned chunk as large as the ring this can include evicted cells.
+    uint count = n + uint((pa & 3u) != 3u);
+    for (uint i = L; i < count; i += 256u) {
+        uint b = i < n ? p.sel.v[so + i] : pa / 4u;
+        if (b >= p.blocks || (i < n && b * 4u + 3u > pa)) {
+            bad++;
+            continue;
+        }
+        uint first = b * 4u;
+        if (first >= p.cutoff) continue;
+        uint cells = min(4u, min(pa + 1u, p.cutoff) - first);
+        uint s = p.slots > 0u ? p.smap.v[b] : 0xFFFFFFFFu;
+        if (cells < 4u) {
+            // pf_stage skips mixed blocks. No promotion of an incomplete block.
+            bad += uint(s < p.slots);
+            mixed++;
+            mixed_cells += cells;
+            continue;
+        }
+        uint bit = 1u << (b & 31u);
+        bool fresh = (atomicOr(p.seen.v[b >> 5], bit) & bit) == 0u;
+        bool miss = s >= p.slots;
+        bad += uint(p.slots > 0u && miss && s != 0xFFFFFFFDu); // OVER
+        requests++;
+        unique_count += uint(fresh);
+        misses += uint(miss);
+        unique_miss += uint(fresh && miss);
+    }
+    add_total(0u, requests);
+    add_total(1u, unique_count);
+    add_total(2u, misses);
+    add_total(3u, unique_miss);
+    add_total(4u, mixed);
+    add_total(5u, mixed_cells);
+    add_total(6u, bad);
+}

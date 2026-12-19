@@ -15,6 +15,11 @@ crimson agent models list|inspect|doctor|calibrate [--json]
   --diagnostics (JSON on stderr)
   --spec N (native draft depth, 0 disables MTP)
   --checkpoint (native main branch, local run/chat/resume)
+  --checkpoint-min N (skip saves below N input tokens) or --checkpoint-read-only (restore only)
+  --checkpoint-replay-ms N (opt-in incremental saves for batched greedy tool prompts)
+  --ctx N --kv q8 --seqs 1 --experimental-context (native extended context)
+  --confirm-context N (repeat --ctx for 786432 or 1048576) --kv-hot N (GPU ring positions)
+  --round-log FILE --test-token-log FILE (native tests only, records private output IDs)
   --attach FILE (repeatable) --reference --tool-overlap
   --stable-tool-results (omit tool timing from new model messages)
   --repo-tools (local paged search, byte-limited reads and artifact ranges)

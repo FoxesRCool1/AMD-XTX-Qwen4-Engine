@@ -5,14 +5,6 @@ use super::*;
 mod sink;
 use sink::{CancelOnDrop, ChatSink, Msg};
 
-pub(super) async fn chat(
-    State(app): State<Arc<App>>,
-    Extension(slot): Extension<Admission>,
-    body: Bytes,
-) -> Response {
-    respond(app, slot, body, false).await
-}
-
 pub(super) async fn respond(
     app: Arc<App>,
     slot: Admission,
@@ -129,6 +121,11 @@ async fn chat_inner(
                         tool_start: side.and(tool_id),
                     })
                 }),
+                checkpoint_read_only: req["checkpoint_read_only"] == true,
+                checkpoint_interval: req["checkpoint_interval"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .min(u32::MAX as u64) as u32,
                 checkpoint: app.config.get("native_checkpoint").is_some()
                     && req["native_checkpoint"] == true,
                 swarm_pair: swarm::pair(&req["swarm_pair"]).map(Box::new),

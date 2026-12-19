@@ -1,6 +1,6 @@
 //! PLE storage belongs to one generation. A prompt and its weights are immutable
 //! for that lifetime, so position and count identify a prefetched slice.
-use crate::decode::MAX_COLS;
+use crate::decode::{MAX_COLS, MAX_VERIFY_COLS, trace};
 use model::{Weights, ple};
 use rayon::prelude::*;
 
@@ -14,6 +14,9 @@ pub(super) fn prompt(
     n: usize,
     mut dst: Vec<f32>,
 ) -> Vec<f32> {
+    // This can run concurrently with the previous chunk. Use an independent
+    // host interval so gathering cannot advance the submission trace's gap.
+    let started = trace::rf_gather().then(trace::mono);
     // Growing from a short header chunk must not double the configured budget.
     let len = n * ple::WIDTH;
     dst.reserve_exact(len.saturating_sub(dst.len()));
@@ -25,14 +28,21 @@ pub(super) fn prompt(
             let end = start + part.len() / ple::WIDTH;
             ple::prompt_into(w, &ids[..start], &ids[start..end], part);
         });
+    if let Some(t) = started {
+        let end = trace::mono();
+        let bytes = len * size_of::<f32>();
+        eprintln!(
+            "pf_trace rf_gather pos={pos} n={n} t={t:.9} end={end:.9} cpu_us={:.3} bytes={bytes}",
+            (end - t) * 1e6,
+        );
+    }
     dst
 }
 
 pub(super) fn window(w: &Weights, history: &[u32], ids: &[u32], dst: &mut Vec<f32>) {
-    assert!(ids.len() <= MAX_COLS);
-    if dst.capacity() == 0 {
-        dst.reserve_exact(MAX_COLS * ple::WIDTH);
-    }
+    assert!(ids.len() <= MAX_VERIFY_COLS);
+    let len = ids.len().max(MAX_COLS) * ple::WIDTH;
+    dst.reserve_exact(len.saturating_sub(dst.len()));
     dst.resize(ids.len() * ple::WIDTH, 0.0);
     ple::window_into(w, history, ids, dst);
 }
@@ -74,10 +84,16 @@ fn parallel_tiles_resumes_and_rejected_drafts_match_original_gathers() {
         );
     }
     let mut win = Vec::new();
-    window(&w, &ids[..127], &[7, 8, 9, 10], &mut win);
+    window(&w, &ids[..127], &[7; MAX_VERIFY_COLS], &mut win);
     let ptr = win.as_ptr();
     // The rejected suffix and any old bytes in the larger window are discarded.
-    for (pos, n) in [(127, 1), (128, 3), (0, 2), (1025, 4)] {
+    for (pos, n) in [
+        (127, 1),
+        (128, 3),
+        (0, 2),
+        (1025, 4),
+        (121, MAX_VERIFY_COLS),
+    ] {
         window(&w, &ids[..pos], &ids[pos..pos + n], &mut win);
         assert_eq!(ptr, win.as_ptr());
         assert!(

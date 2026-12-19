@@ -1,0 +1,25 @@
+id,status,revision,command,configuration,observation,evidence
+KV00,PASS,443de12a2,git diff --binary HEAD,original pinned release,archived working tree and build including two model hashes,target/kv440/reference
+KV01,PASS,443de12a2,bash target/kv440/plan.sh,RADV auto 3072 MiB reserve plus 64 MiB allowance,eight host expert layers and no BAR weights for both candidate arms,target/kv440/reference/plan-8.json
+KV02,PASS,443de12a2,cargo test --locked --offline --release -p engine --features kv-replay --lib,Q8 280 and 440,same owner and packed indexer offset plus strict request checks,target/kv440/replay/cpu.log
+KV03,PASS,443de12a2,bash target/kv440/reduce.sh OUT --partial,real serial sweep commands on XTX,all 124 windows and 10 layers agree. 20878458880 fewer H2D bytes for 440,docs/kv440/sweep-ledger.csv
+KV04,PASS,443de12a2,bash target/kv440/planner.sh,CPU NumPy 499999 and 524288,all layer chunks checked plus both independent fixtures,target/kv440/diagnostics/verify.log
+KV05,PASS,443de12a2,bash target/kv440/run.sh handoff,RF deep layer and checkpoint replay,all four variants match snapshots and forced logits. Ten HTTP cuts and two warm continuations verified via interruptions.csv,bench/results/kv-sweep-440-20261218-111631-0-rf-handoff
+KV06,PASS,443de12a2,bash target/kv440/pre.sh,4096 32768 98591 127998,three binaries or layouts per length plus original binary at 500k,target/kv440/smoke
+KV07,PASS,443de12a2,bash target/kv440/pair.sh PAIR WORK,paired alternating 500k on both workloads,20 accepted runs in first block,bench/results/kv-sweep-440-block1/pairs.csv
+KV08,PASS,443de12a2,bash target/kv440/report_all.sh OUT,two blocks,7 of 10 each below 8 so 280 retained,bench/results/kv-sweep-440-report/selected-baseline.json
+RL00,PASS,443de12a2,bash target/kv440/pass.sh control WORK 499999,unmarked profiling build e35f352f,verified uncached digests and 245 checkpoints. RF +0.147% Code -0.229% versus 280 medians,target/kv440/profile-v2
+RL01,PASS,443de12a2,bash target/kv440/all-profiles.sh OUT,A endpoint B depth C groups D detail,all modes complete and within 3 percent of reference including tail and output parity,bench/results/kv-sweep-profile-report/profiles.csv
+RL02,PASS,443de12a2,bash target/kv440/pass.sh depth WORK 499999,pinned 280 and 8192 batches,62 batches and 245 submissions including the last 287 prefill positions for both prompts,bench/results/kv-sweep-profile-report/depth.csv
+RL03,PASS,443de12a2,bash target/kv440/pass.sh groups WORK 499999,disjoint range sums and serial handoff,MoE GDN Attention lead on both and indexer has highest depth growth. Sub-dispatch waits remain ambiguous,bench/results/kv-sweep-profile-report/groups.csv
+RL04,PASS,443de12a2,bash target/kv440/calibrate.sh,auto 26 isolated probes,234 checked samples. Exclude high apparent D2H payload rate from physical bus calibration,bench/results/kv-sweep-profile-report/ceilings.csv
+RL05,PASS,443de12a2,python3 -IB tools/roofline/kv_kernels.py --out OUT DETAILS,four sampled windows per workload,flagged implausible FP16 command times. 1078 grouped intervals per prompt below nominal. No external traffic inferred,bench/results/kv-sweep-profile-report/kernel-summary.csv
+RL06,PASS,443de12a2,bash target/kv440/reduce.sh OUT --partial,one full group run per prompt,serial timing and exclusive budget before any kernel experiment,docs/kv440/sub60-report.md
+OP00,PASS,443de12a2,bash target/kv440/trial.sh,RF 280 at 0 245760 491520,two rounds of 30 conditions with parity on both placements and ordered IDs. Seven alternating pairs each,target/kv440/replays
+OP01,REJECTED,443de12a2,bash target/kv440/trial.sh,Gate Up 128 and 64 vs 256 threads,host layer slower in all 42 comparisons per round. Device result fails noise and repeat checks,docs/kv440/replay.csv
+OP02,REJECTED,443de12a2,bash target/kv440/trial.sh,GDN 64 and 256 vs 128 threads,identical layer bytes. No reliable whole-layer gain,docs/kv440/replay.csv
+OP03,REJECTED,443de12a2,bash target/kv440/trial.sh,score KT 2 and 4 vs 1 on layer 39,scores and ordered selections match. No gain including selection,docs/kv440/replay.csv
+OP04,REJECTED,443de12a2,PYTHONPATH=tools/roofline python3 -B -m unittest tools/roofline/test_kv_ledger.py,CPU simulation plus measured unmerged tail,repeated history costs 0.190 s per prompt. Low ceiling and added scratch. No merged GPU path,tools/roofline/test_kv_ledger.py
+AB00,BLOCKED,443de12a2,bash target/kv440/report_all.sh OUT --operational PASS,two endpoint blocks on af0ae3e3,no qualified new candidate for independent confirmation. Both layouts fail strict time target on RF and code,docs/kv440/pairs.csv
+AB01,FAIL,443de12a2,bash target/kv440/gate.sh ID and coldgate.sh for 6 and 7,plain solo plus disabled and pinned MTP,RF 3 of 5. G10 exact 0 of 4 all three modes. Cold Needle 24 of 24 found. Five-seed zero-host regression blocked by 1243.752 MiB shortfall,docs/kv440/sub60-report.md
+AB02,PASS,443de12a2,bash target/kv440/deliver.sh,local artifacts only,reports and replay reproducible. Checksums for local package. No change to serving defaults,bench/results/kv-sweep-final

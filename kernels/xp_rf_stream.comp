@@ -1,0 +1,39 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// RF05. Read, write, copy, FP32 triad. Each vector is a 16-byte request.
+// Generated finite inputs have pseudorandom signs, exponents and mantissas.
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const uint OP = 0u;
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer In4 { uvec4 v[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) writeonly buffer Out4 { uvec4 v[]; };
+layout(push_constant, scalar) uniform P {
+    In4 a; In4 b; Out4 dst;
+    uint steps; uint mask; uint stride; uint seed; uint shift; uint pad;
+} p;
+uvec4 values(uint i) {
+    uvec4 x = uvec4(i * 4u + p.seed) + uvec4(0u, 1u, 2u, 3u);
+    x = (x ^ (x >> 16u)) * 0x7feb352du;
+    x = (x ^ (x >> 15u)) * 0x846ca68bu;
+    x ^= x >> 16u;
+    return (x & 0x87ffffffu) | 0x38000000u;
+}
+void main() {
+    uint id = gl_GlobalInvocationID.x, grid = gl_NumWorkGroups.x * 256u;
+    uvec4 sum = uvec4(0u);
+    // Each sweep visits every vector once, rotating its origin on the next
+    // sweep to prevent repeated loads from being loop invariant.
+    for (uint k = 0u; k < p.steps; ++k) {
+        uint j = id + k * grid;
+        uint i = (j * p.stride + (j >> p.shift)) & p.mask;
+        if (OP == 0u) sum += p.a.v[i];
+        if (OP == 1u) p.dst.v[j] = values(j);
+        if (OP == 2u) p.dst.v[j] = p.a.v[j];
+        if (OP == 3u) {
+            vec4 x = uintBitsToFloat(p.a.v[j]), y = uintBitsToFloat(p.b.v[j]);
+            precise vec4 result = fma(y, vec4(0.375), x);
+            p.dst.v[j] = floatBitsToUint(result);
+        }
+    }
+    if (OP == 0u) p.dst.v[id] = sum;
+}

@@ -75,6 +75,8 @@ impl Mat {
 /// Device addresses and types of one MoE layer's weights.
 #[derive(Clone, Copy, Debug)]
 pub struct MoeW {
+    pub(crate) gu_host: bool,
+    pub(crate) down_host: bool,
     /// f32 256 × 2048.
     pub router: Mat,
     /// 256 experts × 512 × 2048.
@@ -104,6 +106,17 @@ impl MoeW {
         let router = get("ffn_gate_inp", &[2048, 256]);
         assert_eq!(router.ty, GgmlType::F32);
         MoeW {
+            down_host: w
+                .get(&format!("{prefix}.ffn_down_exps.weight"))
+                .unwrap()
+                .heap
+                == gpu::Heap::Host,
+            gu_host: ["gate", "up"].iter().all(|kind| {
+                w.get(&format!("{prefix}.ffn_{kind}_exps.weight"))
+                    .unwrap()
+                    .heap
+                    == gpu::Heap::Host
+            }),
             router,
             gate: get("ffn_gate_exps", &[2048, 512, 256]),
             up: get("ffn_up_exps", &[2048, 512, 256]),

@@ -15,6 +15,9 @@ use super::*;
 /// PLE rows).
 pub const STEP_SEQ_B: u64 = 49152;
 
+mod capacity;
+use capacity::{SPLIT_DEPTH, SPLIT_POSITIONS, check_split_source};
+
 /// The second sequence of [`Decoder::window_split`].
 pub(super) struct Split<'g> {
     /// GDN state blocks (the layout of `Decoder::states`), then the PLE conv history and the stores.
@@ -64,6 +67,7 @@ impl<'g> Decoder<'g> {
     pub fn split_on(&mut self) -> Result<()> {
         assert_eq!(self.kv_hot, self.ctx, "split windows: untiered caches only");
         assert!(self.mpos.is_none(), "split windows: text only");
+        check_split_source(self.h_src)?;
         self.flush()?;
         if self.split.is_none() {
             let g = self.gpu;
@@ -279,7 +283,7 @@ impl<'g> Decoder<'g> {
         b: (u32, u32),
         depth: usize,
     ) -> Result<([Vec<Pick>; 2], Option<gpu::Timings>)> {
-        assert!(depth <= 2, "at most 2 drafts per sequence");
+        assert!(depth <= SPLIT_DEPTH, "at most 2 drafts per sequence");
         assert_eq!(self.awaiting, 0, "accept() the last window first");
         let sp = self.split.as_ref().expect("split_on() first");
         assert_eq!(sp.awaiting, 0, "accept_split() the last window first");
@@ -310,7 +314,7 @@ impl<'g> Decoder<'g> {
         ];
         let st = self.step.addr;
         // step-buffer slots of sequence q: positions 8 q .., its token at word 4 q, outputs 2 q ..
-        let slot = |q: u64, i: u64| st + STEP_MTP_POS + 16 * (8 * q + i);
+        let slot = |q: u64, i: u64| st + STEP_MTP_POS + 16 * (SPLIT_POSITIONS * q + i);
         let out = |q: u64, i: u64| st + STEP_MTP_OUT + (2 * q + i) * STEP_MTP_OUT_STRIDE;
         if !sp.drafts.contains_key(&key) {
             let mut r: Recorder<'g> = if self.span && !self.timed {
@@ -359,7 +363,8 @@ impl<'g> Decoder<'g> {
             buf[o..o + 4].copy_from_slice(&tok.to_le_bytes());
             let first = pos - n_catch;
             for i in 0..n_catch + depth.max(1) as u32 {
-                let o = (STEP_MTP_POS + 16 * (8 * q as u64 + i as u64)) as usize;
+                let slot = SPLIT_POSITIONS * q as u64 + i as u64;
+                let o = (STEP_MTP_POS + 16 * slot) as usize;
                 buf[o..o + 4].copy_from_slice(&(first + i).to_le_bytes());
             }
         }

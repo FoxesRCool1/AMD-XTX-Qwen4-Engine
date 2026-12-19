@@ -124,6 +124,9 @@ impl Inventory {
                 }
                 let mut kind = match (sub, name.as_ref()) {
                     ("", "native.ckpt") => "persistent_snapshot",
+                    ("", "native.ckpt.1" | "native.ckpt.2" | "native.ckpt.3" | "native.ckpt.4") => {
+                        "persistent_snapshot"
+                    }
                     ("objects", id) if docs.contains(id) => "attachment",
                     ("read-cache", _) => "cache",
                     ("", "cancel" | "history.sqlite-wal" | "history.sqlite-shm") => "transient",

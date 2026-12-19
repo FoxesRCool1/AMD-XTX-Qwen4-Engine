@@ -40,3 +40,58 @@ fn mutating_maintenance_and_switching_require_explicit_apply() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn long_native_checkpoint_flags_reach_the_worker() -> Result<()> {
+    let args = [
+        "chat",
+        "--backend",
+        "native",
+        "--checkpoint",
+        "--checkpoint-read-only",
+        "--ctx",
+        "524288",
+        "--experimental-context",
+        "--kv",
+        "q8",
+        "--seqs",
+        "1",
+    ]
+    .map(String::from);
+    let invocation = parse(&args)?;
+    assert_eq!(invocation.opts.experiments.checkpoint_min, usize::MAX);
+    assert!(
+        invocation
+            .target
+            .native
+            .contains(&"--experimental-context".into())
+    );
+    assert!(parse(&["chat".into(), "--checkpoint-read-only".into()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn native_million_context_forwards_confirmation_and_ring() -> Result<()> {
+    let args = [
+        "chat",
+        "--backend",
+        "native",
+        "--ctx",
+        "1048576",
+        "--experimental-context",
+        "--confirm-context",
+        "1048576",
+        "--kv-hot",
+        "65536",
+    ]
+    .map(String::from);
+    let native = parse(&args)?.target.native;
+    assert!(
+        native
+            .windows(2)
+            .any(|p| p == ["--confirm-context", "1048576"])
+    );
+    assert!(native.windows(2).any(|p| p == ["--kv-hot", "65536"]));
+    assert!(parse(&args[..args.len() - 1]).is_err());
+    Ok(())
+}

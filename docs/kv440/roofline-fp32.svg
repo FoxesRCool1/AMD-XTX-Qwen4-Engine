@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 770" width="1160" height="770" role="img">
+<title>FP32   /   Gemessene Rechenleistung und Modellwerte</title><desc>RX 7900 XTX   ·   lokale Gewichte   ·   Zeitmarken je Dispatch   ·   Punktfläche nach gemessener Dauer</desc>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="44.00" y="49.00" font-size="26" fill="#192f45" font-weight="700" text-anchor="start">FP32   /   Gemessene Rechenleistung und Modellwerte</text>
+<text x="45.00" y="80.00" font-size="15" fill="#50697e" font-weight="400" text-anchor="start">RX 7900 XTX   ·   lokale Gewichte   ·   Zeitmarken je Dispatch   ·   Punktfläche nach gemessener Dauer</text>
+<line x1="105.00" y1="150.00" x2="105.00" y2="590.00" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="105.00" y="614.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="middle">0.1</text>
+<line x1="280.00" y1="150.00" x2="280.00" y2="590.00" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="280.00" y="614.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="middle">1</text>
+<line x1="455.00" y1="150.00" x2="455.00" y2="590.00" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="455.00" y="614.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="middle">10</text>
+<line x1="630.00" y1="150.00" x2="630.00" y2="590.00" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="630.00" y="614.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="middle">100</text>
+<line x1="805.00" y1="150.00" x2="805.00" y2="590.00" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="805.00" y="614.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="middle">1000</text>
+<line x1="105.00" y1="590.00" x2="805.00" y2="590.00" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="88.00" y="595.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="end">0.1</text>
+<line x1="105.00" y1="443.33" x2="805.00" y2="443.33" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="88.00" y="448.33" font-size="14" fill="#50697e" font-weight="400" text-anchor="end">1</text>
+<line x1="105.00" y1="296.67" x2="805.00" y2="296.67" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="88.00" y="301.67" font-size="14" fill="#50697e" font-weight="400" text-anchor="end">10</text>
+<line x1="105.00" y1="150.00" x2="805.00" y2="150.00" stroke="#d9e3ea" stroke-width="1" stroke-dasharray="none"/>
+<text x="88.00" y="155.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="end">100</text>
+<text x="50.00" y="125.00" font-size="15" fill="#192f45" font-weight="400" text-anchor="start">TFLOP/s</text>
+<text x="447.00" y="649.00" font-size="15" fill="#192f45" font-weight="400" text-anchor="middle">Ausgeführte FLOP je logischem Byte</text>
+<line x1="129.49" y1="590.00" x2="559.80" y2="229.36" stroke="#192f45" stroke-width="2" stroke-dasharray="none"/>
+<line x1="559.80" y1="229.36" x2="805.00" y2="229.36" stroke="#192f45" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="604.32" cy="363.79" r="18.00" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 245760 · gdn_scan · pf_gdn_delta · 3.49 TFLOP/s · 259 ms</title></circle>
+<circle cx="604.32" cy="363.06" r="17.90" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 0 · gdn_scan · pf_gdn_delta · 3.53 TFLOP/s · 256 ms</title></circle>
+<circle cx="604.32" cy="362.05" r="17.76" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 245760 · gdn_scan · pf_gdn_delta · 3.58 TFLOP/s · 252 ms</title></circle>
+<circle cx="604.32" cy="361.57" r="17.69" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 0 · gdn_scan · pf_gdn_delta · 3.61 TFLOP/s · 250 ms</title></circle>
+<circle cx="604.32" cy="359.59" r="17.42" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 491520 · gdn_scan · pf_gdn_delta · 3.72 TFLOP/s · 242 ms</title></circle>
+<circle cx="604.32" cy="359.30" r="17.38" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 491520 · gdn_scan · pf_gdn_delta · 3.74 TFLOP/s · 241 ms</title></circle>
+<circle cx="279.87" cy="481.73" r="6.07" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 0 · gdn_conv · pf_gdn_conv · 0.547 TFLOP/s · 29.4 ms</title></circle>
+<circle cx="279.87" cy="477.54" r="5.87" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 245760 · gdn_conv · pf_gdn_conv · 0.584 TFLOP/s · 27.6 ms</title></circle>
+<circle cx="279.87" cy="473.68" r="5.70" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 0 · gdn_conv · pf_gdn_conv · 0.621 TFLOP/s · 25.9 ms</title></circle>
+<circle cx="279.87" cy="472.83" r="5.66" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 245760 · gdn_conv · pf_gdn_conv · 0.629 TFLOP/s · 25.6 ms</title></circle>
+<circle cx="279.87" cy="471.01" r="5.58" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 491520 · gdn_conv · pf_gdn_conv · 0.648 TFLOP/s · 24.9 ms</title></circle>
+<circle cx="279.87" cy="468.34" r="5.47" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 491520 · gdn_conv · pf_gdn_conv · 0.675 TFLOP/s · 23.9 ms</title></circle>
+<circle cx="585.50" cy="351.53" r="3.06" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 499712 · gdn_scan · pf_gdn_delta · 4.23 TFLOP/s · 7.48 ms</title></circle>
+<circle cx="585.50" cy="350.00" r="3.02" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 499712 · gdn_scan · pf_gdn_delta · 4.33 TFLOP/s · 7.3 ms</title></circle>
+<circle cx="279.17" cy="470.93" r="1.60" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>rf · 499712 · gdn_conv · pf_gdn_conv · 0.648 TFLOP/s · 0.97 ms</title></circle>
+<circle cx="279.17" cy="446.80" r="1.60" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title>code · 499712 · gdn_conv · pf_gdn_conv · 0.947 TFLOP/s · 0.664 ms</title></circle>
+<text x="852.00" y="155.00" font-size="16" fill="#192f45" font-weight="700" text-anchor="start">Lokale Messgrenzen</text>
+<text x="852.00" y="189.00" font-size="20" fill="#007d76" font-weight="700" text-anchor="start">28.77 TFLOP/s</text>
+<text x="852.00" y="217.00" font-size="16" fill="#007d76" font-weight="400" text-anchor="start">724.6 GB/s  ·  Kopie</text>
+<text x="852.00" y="249.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="start">Knick bei 39.7 FLOP/B</text>
+<circle cx="861.00" cy="310.00" r="5.00" fill="white" stroke="#007d76" stroke-width="1.8" opacity=".82"><title></title></circle>
+<text x="881.00" y="315.00" font-size="15" fill="#192f45" font-weight="400" text-anchor="start">GDN</text>
+<text x="852.00" y="533.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="start">Größter Punkt</text>
+<text x="852.00" y="559.00" font-size="19" fill="#192f45" font-weight="700" text-anchor="start">258.7 ms</text>
+<text x="52.00" y="690.00" font-size="14" fill="#a22130" font-weight="400" text-anchor="start">Kreuze markieren Werte über der lokalen Rechenlinie. Zeitmarken können Arbeit benachbarter Dispatches enthalten.</text>
+<text x="52.00" y="719.00" font-size="14" fill="#50697e" font-weight="400" text-anchor="start">Je Workload, Batch, Phase und Variante über Schichten und Wiederholungen summiert. Externe VRAM- und PCIe-Bytes sind unbekannt.</text>
+</g></svg>

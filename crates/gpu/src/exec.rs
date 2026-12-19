@@ -1,6 +1,8 @@
 //! Kernel creation, recording, running and host transfers on [`Gpu`].
 
 use super::*;
+#[cfg(feature = "queue-probe")]
+mod probe;
 
 impl Gpu {
     /// Creates a compute pipeline. `subgroup` is 32 or 64 (wave size, required and full);
@@ -52,7 +54,11 @@ impl Gpu {
                 .create_compute_pipelines(vk::PipelineCache::null(), &ci, None);
             self.device.destroy_shader_module(module, None);
             let pipeline = r.map_err(|(_, e)| vk_error("vkCreateComputePipelines", e))?[0];
-            Ok(Kernel { pipeline, name })
+            Ok(Kernel {
+                pipeline,
+                name,
+                shader: roofline::Shader::capture(spv, &code, subgroup, spec),
+            })
         }
     }
 
@@ -67,6 +73,7 @@ impl Gpu {
     /// Like [`Gpu::record`] with timestamps only at the start and the end: the GPU time of the whole
     /// recording without the serialising effect of a timestamp after every dispatch.
     pub fn record_span(&self) -> Result<Recorder<'_>> {
+        self.timestamp_mask()?;
         let mut r = self.record(false)?;
         if r.span {
             return Ok(r);
@@ -80,7 +87,18 @@ impl Gpu {
         Ok(r)
     }
 
+    /// Timestamp selected ranges only, leaving untimed dispatches undisturbed.
+    /// The final span closes the recording and includes any remaining work.
+    pub fn record_sections(&self) -> Result<Recorder<'_>> {
+        let mut r = self.record_span()?;
+        r.sections = true;
+        Ok(r)
+    }
+
     pub fn record(&self, timed: bool) -> Result<Recorder<'_>> {
+        if timed || cfg!(feature = "transfer-profile") {
+            self.timestamp_mask()?;
+        }
         unsafe {
             let cb = self
                 .device
@@ -104,6 +122,8 @@ impl Gpu {
                 n_dispatch: 0,
                 n_barrier: 0,
                 marks: Vec::new(),
+                sections: false,
+                rf: None,
                 span: cfg!(feature = "transfer-profile") && !timed,
             };
             if timed || r.span {
@@ -121,6 +141,22 @@ impl Gpu {
     /// ([`lost`]); and after the run if anything of this process has page-faulted on the card, which a
     /// completed fence does not tell.
     pub fn run(&self, c: &Commands<'_>) -> Result<Option<Timings>> {
+        self.run_with(c, |fence| unsafe {
+            self.device
+                .queue_submit(
+                    self.queue,
+                    &[vk::SubmitInfo::default().command_buffers(&[c.cb])],
+                    fence,
+                )
+                .ctx("vkQueueSubmit")
+        })
+    }
+
+    fn run_with(
+        &self,
+        c: &Commands<'_>,
+        submit: impl FnOnce(vk::Fence) -> Result<()>,
+    ) -> Result<Option<Timings>> {
         check_lost()?;
         let t0 = std::time::Instant::now();
         let mut t_wait = t0;
@@ -130,15 +166,7 @@ impl Gpu {
                 .device
                 .create_fence(&vk::FenceCreateInfo::default(), None)
                 .ctx("vkCreateFence")?;
-            let cbs = [c.cb];
-            let r = self
-                .device
-                .queue_submit(
-                    self.queue,
-                    &[vk::SubmitInfo::default().command_buffers(&cbs)],
-                    fence,
-                )
-                .ctx("vkQueueSubmit");
+            let r = submit(fence);
             let w = r.and_then(|_| {
                 t_wait = std::time::Instant::now();
                 // Polling can exhaust a fractional CPU quota before the next submission.
@@ -172,7 +200,9 @@ impl Gpu {
             return Ok(None);
         }
         let n = c.labels.len() + 1;
-        let mut ts = vec![0u64; n];
+        let mask = self.timestamp_mask()?;
+        check_span(mask, self.ts_period_ns, t0.elapsed().as_secs_f64() * 1e9)?;
+        let mut ts = vec![[0u64; 2]; n];
         let t_stamps = std::time::Instant::now();
         unsafe {
             self.device
@@ -180,14 +210,16 @@ impl Gpu {
                     self.query_pool,
                     0,
                     &mut ts,
-                    vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
+                    vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY,
                 )
                 .ctx("vkGetQueryPoolResults")?;
         }
         let mut k = self.clock.get();
         k.stamps_s += t_stamps.elapsed().as_secs_f64();
         self.clock.set(k);
-        let us = |a: u64, b: u64| b.wrapping_sub(a) as f64 * self.ts_period_ns / 1000.0;
+        validate_stamps(&ts, mask)?;
+        let us =
+            |a: [u64; 2], b: [u64; 2]| ticks(a[0], b[0], mask) as f64 * self.ts_period_ns / 1000.0;
         #[cfg(feature = "transfer-profile")]
         self.completed(c, us(ts[0], ts[n - 1]));
         Ok(Some(Timings {
@@ -251,4 +283,68 @@ impl Gpu {
         self.free(st);
         r
     }
+}
+
+impl Gpu {
+    fn timestamp_mask(&self) -> Result<u64> {
+        mask_for(self.ts_valid_bits, self.ts_period_ns)
+    }
+}
+
+fn mask_for(bits: u32, period_ns: f64) -> Result<u64> {
+    if !(1..=64).contains(&bits) || !period_ns.is_finite() || period_ns <= 0.0 {
+        return Err(Error::Missing(format!(
+            "unsupported queue timestamps bits={bits} period_ns={period_ns}"
+        )));
+    }
+    Ok(u64::MAX >> (64 - bits))
+}
+
+fn check_span(mask: u64, period_ns: f64, bound_ns: f64) -> Result<()> {
+    // The host interval encloses queue submission through fence completion.
+    // Once a full modulus can fit, the two end stamps are ambiguous.
+    if bound_ns >= (mask as f64 + 1.) * period_ns {
+        return Err(Error::Missing(
+            "ambiguous timestamp wrap in submission".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn ticks(start: u64, end: u64, mask: u64) -> u64 {
+    end.wrapping_sub(start) & mask
+}
+
+fn validate_stamps(ts: &[[u64; 2]], mask: u64) -> Result<()> {
+    if ts.iter().any(|q| q[1] == 0) {
+        return Err(Error::Missing(
+            "timestamp unavailable after submission fence".into(),
+        ));
+    }
+    let elapsed = ts
+        .windows(2)
+        .map(|w| u128::from(ticks(w[0][0], w[1][0], mask)))
+        .sum::<u128>();
+    if elapsed > u128::from(mask) {
+        return Err(Error::Missing("ambiguous or unordered timestamps".into()));
+    }
+    Ok(())
+}
+
+#[test]
+fn timestamp_width_wrap_and_availability() {
+    for bits in [0, 65] {
+        assert!(mask_for(bits, 1.).is_err());
+    }
+    for p in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(mask_for(64, p).is_err());
+    }
+    let mask = mask_for(36, 10.).unwrap();
+    assert_eq!(ticks(mask - 2, (1 << 63) | 3, mask), 6);
+    assert_eq!(ticks(u64::MAX, 0, mask_for(64, 1.).unwrap()), 1);
+    assert!(check_span(mask, 10., (mask + 1) as f64 * 10.).is_err());
+    assert!(check_span(mask, 10., mask as f64 * 10.).is_ok());
+    assert!(validate_stamps(&[[0, 1], [9, 0]], mask).is_err());
+    assert!(validate_stamps(&[[mask, 1], [2, 1], [9, 1]], mask).is_ok());
+    assert!(validate_stamps(&[[0, 1], [mask, 1], [0, 1]], mask).is_err());
 }

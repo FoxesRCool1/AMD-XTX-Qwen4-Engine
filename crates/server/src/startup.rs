@@ -91,8 +91,14 @@ fn start_app(
     if let Some(d) = arg("--device") {
         gpu::select_device(&d);
     }
-    engine_worker::placement::configure(&mut opt, arg, flag).unwrap_or_else(|e| die(e));
     let ctx_class = flags.cache(&mut opt);
+    if ctx_class > 262144 && ctx_class as usize > w.cfg.context_train {
+        die(format!(
+            "--ctx {ctx_class} exceeds the model's trained context of {}",
+            w.cfg.context_train
+        ));
+    }
+    engine_worker::placement::configure(&mut opt, arg, flag).unwrap_or_else(|e| die(e));
     let spec = flags.speculation(&mut opt);
     opt.shutdown = shutdown.clone();
     let resident = flags.resources(&mut opt);

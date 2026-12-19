@@ -22,7 +22,8 @@ use gpu::{Arena, Args, Buffer, Commands, Gpu, Heap, Kernel, Recorder, Result, ke
 use std::collections::HashMap;
 
 mod prefill;
-pub use prefill::{PF_MAX, PrefillFormat, PrefillPlan, pf_max, prefill_format, set_prefill_format};
+pub use prefill::{BATCH_MAX, PF_MAX, PrefillFormat, PrefillPlan};
+pub use prefill::{pf_batch, pf_max, prefill_format, set_prefill_format};
 
 mod cache;
 pub use cache::{HostCacheMemory, resident_host_bytes};
@@ -57,7 +58,9 @@ mod step;
 mod tier;
 pub mod trace;
 mod vision;
+mod wide;
 mod window;
+pub use wide::{MAX_VERIFY_COLS, wide_verify_bytes};
 
 pub const N_LAYER: usize = 40;
 mod layout;
@@ -176,9 +179,7 @@ pub struct Decoder<'g> {
     pub ctx: u32,
     /// K/V cache format: Q8_0 cells instead of F16.
     pub kv_q8: bool,
-    /// Cells per K/V plane on the card: `ctx`, or the ring of a tiered cache ([`Decoder::kv_hot`]).
     kv_hot: u32,
-    /// Tiered cache: the host block of every cache (as `caches`); empty otherwise.
     hosts: Vec<Buffer>,
     /// A second set of host blocks without a sequence (TODO T5, [`Decoder::park`]); mostly empty.
     host_spare: Vec<Buffer>,
@@ -204,6 +205,7 @@ pub struct Decoder<'g> {
     scratch: Arena,
     states: Arena,
     caches: Vec<Buffer>,
+    sweep: Option<prefill::sweep::Pool>,
     cmd: Option<Commands<'g>>,
     timed: bool,
     /// Timestamps only around the whole step ([`Decoder::set_span`]).
@@ -226,6 +228,7 @@ pub struct Decoder<'g> {
     /// Verify window: scratch with [`MAX_COLS`] copies of every per-token buffer, back to back.
     ws: Scratch,
     wscratch: Arena,
+    wide: Option<wide::Wide<'g>>,
     /// Per layer (GDN layers only): the inputs of the last window, for the lazy commit.
     gdn_stores: Vec<Option<GdnStore>>,
     ple_store: u64,
@@ -262,6 +265,8 @@ pub struct Decoder<'g> {
     pf: Option<Box<prefill::Prefill>>,
     /// (tokens, h_nextn buffer) of the last prefill chunk.
     pf_last: (u32, u64),
+    /// Checkpoints the next expert batch takes on its way ([`Decoder::checkpoint_ahead`]).
+    ahead: Vec<u32>,
     /// Host time of the step-buffer writes and shortlist syncs so far ([`Decoder::host_times`]).
     host: HostTimes,
     /// Expert-overlap telemetry ([`Decoder::set_expert_log`]); `None` = off.
@@ -360,6 +365,9 @@ impl<'g> Decoder<'g> {
         if let Some(b) = self.mpos.take() {
             g.free(b);
         }
+        if let Some(wide) = self.wide.take() {
+            wide.destroy(g);
+        }
         g.free(self.wscratch.buffer);
         for s in self.slots.drain(..) {
             g.free(s.buf);
@@ -376,8 +384,9 @@ impl<'g> Decoder<'g> {
         }
         g.free(self.scratch.buffer);
         g.free(self.states.buffer);
-        for b in self.caches {
-            g.free(b);
+        self.caches.into_iter().for_each(|b| g.free(b));
+        if let Some(pool) = self.sweep {
+            g.free(pool.buf);
         }
         for b in (self.hosts.into_iter())
             .chain(self.host_spare)

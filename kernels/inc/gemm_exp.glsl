@@ -25,6 +25,9 @@ layout(constant_id = 1) const uint AHEAD = 0;
 // after the barrier — F28: the wait for those loads at the start of a block is 9-16 % of a wave slot.
 // After the last block the last one is loaded again (read, not used). The same values: the same bits.
 layout(constant_id = 2) const uint WAHEAD = 0;
+// ITEM_FIRST (spec constant 3): grid (row tile, item) instead of (item, row tile), so that the row tiles of an
+// item run together and share its pair tiles in the cache: an expert batch's do not fit there as a whole.
+layout(constant_id = 3) const uint ITEM_FIRST = 0;
 const bool WEIGHT_LO = SPLIT == 1u || SPLIT == 2u;
 const bool ACTIVATION_LO = SPLIT == 1u || SPLIT == 3u;
 // k-steps (16 columns each) per decoded block, and groups of 16 columns a thread decodes per block
@@ -41,7 +44,16 @@ layout(push_constant, scalar) uniform P {
     uint c_stride;
     uint pad;
     uint64_t b_lo;     // lo pair tiles (SPLIT)
+#ifdef DOWN_STREAM
+    uint64_t host;
+    uint64_t next;
+    uint copy_tile;
+    uint reserved;
+#endif
 } p;
+#ifdef DOWN_STREAM
+#include "stream_down.glsl"
+#endif
 layout(buffer_reference, scalar, buffer_reference_align = 2) readonly buffer A16 { float16_t v[]; };
 shared float16_t lds[KS * 64 * 16];
 shared float16_t lds_lo[WEIGHT_LO ? KS * 64u * 16u : 1u];
@@ -134,9 +146,18 @@ void w16_from(uint r[1], uint g) {}
     return; \
 }
 void main() {
-    uint item = gl_WorkGroupID.x, mt = gl_WorkGroupID.y;
+    uint item = ITEM_FIRST != 0u ? gl_WorkGroupID.y : gl_WorkGroupID.x;
+    uint mt = ITEM_FIRST != 0u ? gl_WorkGroupID.x : gl_WorkGroupID.y;
     uint e = p.items.v[4u * item], first = p.items.v[4u * item + 1u], cnt = p.items.v[4u * item + 2u];
     if (cnt == 0u) return;                      // uniform per workgroup
+#ifdef DOWN_STREAM
+    const uint compute = 4u;
+    if (mt >= compute) {
+        if (item == 0u || p.items.v[4u * item - 4u] != e)
+            fetch_down(p.host, p.next, p.copy_tile, e, mt - compute);
+        return;
+    }
+#endif
     uint L = gl_LocalInvocationIndex, wave = L / 32u;
     // Jobs = (pair tile of 16, row tile of 16); wave w takes row tile w % 4 and the pair tiles w / 4,
     // w / 4 + 2, .. of the item, so an item of 16 pairs keeps 4 waves busy and one of 32 all 8 (one wave

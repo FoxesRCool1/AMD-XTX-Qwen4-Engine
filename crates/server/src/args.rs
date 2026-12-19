@@ -24,6 +24,9 @@ Model and endpoint
   --port N             port to listen on (8090)
   --ctx N              context in tokens: 65536, 98304, 131072 or 262144 (131072); 16384 and 32768
                        leave more VRAM to the desktop and have not been measured yet
+  --experimental-context  allow 393216, 524288, 786432 or 1048576 with Q8 and one sequence.
+  --confirm-context N  required for 786432 and 1048576 unless planning. Must match --ctx.
+                       Validate 524288 before 786432 and 786432 before 1048576.
   --seqs N             conversations kept on the card side by side, 1 or 2 (1). With 2 a request
                        that continues either of them starts without a copy, and two requests are
                        served at once (a long answer and the request behind it share the card;
@@ -38,7 +41,7 @@ Model and endpoint
   --auto-host-experts  choose once on successful load, keep the count across reloads
   --spill-order IDS    measured permutation of all 40 layer IDs, comma separated
   --vram-cap-mib MIB   testing only, lower each physical local heap budget
-  --print-plan         print admission JSON, no model upload
+  --print-plan         print admission JSON without uploading weights or serving requests.
   --heap-snapshot FILE use a saved heap snapshot with --print-plan, no Vulkan access
   --list-devices       print the cards the Vulkan loader offers, and exit
   --mmproj FILE        vision projector: accept images in requests
@@ -72,8 +75,8 @@ Requests (both off by default)
 Generation (the defaults are the measured configuration)
   --kv q8|f16          K/V format. Defaults to f16 through --ctx 65536, q8 above it,
                        before dividing the context between sequences. Pin for comparisons.
-  --kv-hot N           GPU ring tokens per sequence at --ctx 262144. Multiple of 1024
-                       from 4096 to 261120. Larger rings require more VRAM.
+  --kv-hot N           GPU ring tokens per sequence above 131072. Multiple of 1024
+                       from 4096 to context minus 1024. Larger rings require more VRAM.
   --spec N             draft tokens per round, 0 to 3 (2)
   --margins A,B[,C]    finite values matching --spec 2 or 3 (default 0.5,1). --no-margins disables the gate
   --call-margins A,B,C inside tool calls: 3 MTP drafts verified by these margins (0.5,1,2 with --suffix
@@ -95,15 +98,22 @@ Environment
   AMD_ENGINE_DEVICE    the card to open (see --device)
   AMD_ENGINE_VRAM_CAP_MIB  test ceiling in MiB, overridden by --vram-cap-mib
   AMD_ENGINE_DEVICE_KEEP_MIB  allocator headroom in MiB (default 256, minimum 64)
+  CRIMSON_W12          1 requests up to 12 solo verify columns on an XTX (experimental, Q8).
+  CRIMSON_DRAFT_BRIDGE  1 extends verified-by-target MTP proposals from unambiguous suffixes.
+  CRIMSON_ADAPTIVE_MTP  1 shortens repeated unsuccessful solo MTP rounds outside tool calls.
   PF_F16               prefill format when --prefill is omitted
   PF_MAX_TOK           prompt tokens per prefill chunk, a multiple of 64 up to 2048.
                        Default 2048 on RX 7900 XTX with f16 and enough VRAM, otherwise 1024.
+  PF_BATCH_TOK         routed expert batch limit (auto, 0, 4096 or 8192). Auto on compatible XTX F16 loads.
+  PF_XTX_PREFILL       V7 on the RX 7900 XTX (default 1). Set 0 to disable and restore the old batch default.
+                       Auto tries 8192, then 4096 on RX 7900 XTX with 2048-token f16 chunks.
 
 The model is opened at start and loaded into VRAM by the first chat request (--preload: at start).
 ";
 
 /// Options that take a value.
-const VALUES: [&str; 36] = [
+const VALUES: [&str; 37] = [
+    "--confirm-context",
     "--heap-snapshot",
     "--spill-order",
     "--vram-cap-mib",
@@ -142,7 +152,8 @@ const VALUES: [&str; 36] = [
     "--presence-penalty",
 ];
 /// Options without one.
-const FLAGS: [&str; 13] = [
+const FLAGS: [&str; 14] = [
+    "--experimental-context",
     "--offline",
     "--diagnostics",
     "--auto-host-experts",
@@ -244,11 +255,23 @@ pub fn address(host: &str, port: &str) -> String {
 /// Check the prefill and cache overrides before decoder construction to report errors at
 /// start and not a panic at the first request.
 pub fn check_prefill_chunk() -> Result<(), String> {
-    if let Ok(v) = std::env::var("KV_HOT")
-        && !matches!(v.parse::<u32>(),Ok(n) if (engine::attn::HOT_MIN..=262144).contains(&n) && n.is_multiple_of(1024))
+    if let Ok(v) = std::env::var("PF_XTX_PREFILL")
+        && !matches!(v.as_str(), "0" | "1")
+    {
+        return Err(format!("PF_XTX_PREFILL = {v}: expected 0 or 1"));
+    }
+    if let Ok(v) = std::env::var("PF_BATCH_TOK")
+        && !matches!(v.as_str(), "auto" | "0" | "4096" | "8192")
     {
         return Err(format!(
-            "KV_HOT = {v}: expected a multiple of 1024 from 4096 to 262144"
+            "PF_BATCH_TOK = {v}: expected auto, 0, 4096 or 8192"
+        ));
+    }
+    if let Ok(v) = std::env::var("KV_HOT")
+        && !matches!(v.parse::<u32>(),Ok(n) if (engine::attn::HOT_MIN..=1047552).contains(&n) && n.is_multiple_of(1024))
+    {
+        return Err(format!(
+            "KV_HOT = {v}: expected a multiple of 1024 from 4096 to 1047552"
         ));
     }
     if let Ok(v) = std::env::var("KV_SLOTS")
@@ -266,6 +289,32 @@ pub fn check_prefill_chunk() -> Result<(), String> {
         Ok(n) if n.is_multiple_of(64) && (64..=max).contains(&n) => Ok(()),
         _ => Err(format!(
             "PF_MAX_TOK = {v}: a multiple of 64 from 64 to {max}"
+        )),
+    }
+}
+
+/// Keep unverified capacities out of normal serving. Check before opening the device.
+pub fn check_context(
+    ctx: u32,
+    q8: bool,
+    seqs: usize,
+    experiment: bool,
+    plan_or_confirmed: bool,
+) -> Result<(), String> {
+    match ctx {
+        16384 | 32768 | 65536 | 98304 | 131072 | 262144 => Ok(()),
+        393216 | 524288 | 786432 | 1048576 if !q8 || seqs != 1 => {
+            Err(format!("--ctx {ctx} requires --kv q8 and --seqs 1"))
+        }
+        393216 | 524288 | 786432 | 1048576 if !experiment => {
+            Err(format!("--ctx {ctx} requires --experimental-context"))
+        }
+        786432 | 1048576 if !plan_or_confirmed => Err(format!(
+            "--ctx {ctx} requires --confirm-context {ctx} or --print-plan"
+        )),
+        393216 | 524288 | 786432 | 1048576 => Ok(()),
+        _ => Err(format!(
+            "--ctx {ctx}: 16384, 32768, 65536, 98304, 131072, 262144 or experimental 393216, 524288, 786432, 1048576"
         )),
     }
 }
@@ -292,14 +341,19 @@ pub fn kv_format(ctx: u32, explicit: Option<&str>) -> Result<bool, String> {
 }
 
 pub fn kv_hot(ctx: u32, value: &str) -> Result<u32, String> {
-    if ctx != 262144 {
-        return Err("--kv-hot requires --ctx 262144".into());
+    if ctx <= 131072 {
+        return Err("--kv-hot requires a tiered --ctx above 131072".into());
     }
     value
         .parse::<u32>()
         .ok()
         .filter(|&n| (engine::attn::HOT_MIN..ctx).contains(&n) && n.is_multiple_of(1024))
-        .ok_or_else(|| format!("--kv-hot {value}: expected a multiple of 1024 from 4096 to 261120"))
+        .ok_or_else(|| {
+            format!(
+                "--kv-hot {value}: expected a multiple of 1024 from 4096 to {}",
+                ctx - 1024
+            )
+        })
 }
 
 /// Validate against the mandatory resident planes before opening the device.
@@ -320,80 +374,4 @@ pub fn host_cache_budget(gib: &str, resident: u64) -> Result<u64, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn args(s: &str) -> Vec<String> {
-        s.split_whitespace().map(String::from).collect()
-    }
-
-    #[test]
-    fn kv_boundaries() {
-        assert_eq!(kv_format(65536, None), Ok(false));
-        assert_eq!(kv_format(98304, None), Ok(true));
-        for ctx in [65536, 98304, 131072, 262144] {
-            assert_eq!(kv_format(ctx, Some("q8")), Ok(true));
-            assert_eq!(kv_format(ctx, Some("f16")), Ok(false));
-        }
-        assert!(kv_format(65536, Some("q4")).is_err());
-        assert_eq!(
-            check(&args("--ctx 262144 --seqs 2 --kv-hot 98304")),
-            Ok(Early::Serve)
-        );
-        assert!(check(&args("--kv-hot")).is_err());
-        for n in [4096, 41984, 98304, 106496, 131072, 261120] {
-            assert_eq!(kv_hot(262144, &n.to_string()), Ok(n));
-        }
-        for bad in ["0", "3072", "4097", "262144", "-1", "abc"] {
-            assert!(kv_hot(262144, bad).is_err());
-        }
-        assert!(kv_hot(131072, "65536").is_err());
-    }
-
-    #[test]
-    fn host_cache_limits() {
-        assert_eq!(check(&args("--host-cache-budget 8")), Ok(Early::Serve));
-        assert!(check(&args("--host-cache-budget")).is_err());
-        for v in ["0", "-1", "1.5", "junk", "1025", "18446744073709551615"] {
-            assert!(host_cache_budget(v, 0).is_err());
-        }
-        let planes = 5984 << 20;
-        assert!(
-            host_cache_budget("5", planes)
-                .unwrap_err()
-                .contains("5984 MiB")
-        );
-        assert_eq!(host_cache_budget("6", planes), Ok(6 << 30));
-        assert_eq!(host_cache_budget("1024", 0), Ok(1 << 40));
-    }
-
-    #[test]
-    fn known_and_unknown() {
-        assert!(check(&args("--print-config --list-devices")).is_err());
-        for bad in [
-            "--alias --preload",
-            "--port 1 --port 2",
-            "--preload --preload",
-        ] {
-            assert!(check(&args(bad)).is_err(), "{bad}");
-        }
-        assert_eq!(address("::1", "8090"), "[::1]:8090");
-        assert_eq!(budget(Some("-1".into())), Ok(None));
-        assert_eq!(budget(Some("0".into())), Ok(Some(0)));
-        assert!(budget(Some("-2".into())).is_err());
-        assert_eq!(wait_seconds("--idle-unload", Some("0".into())), Ok(None));
-        assert_eq!(check(&args("--ctx 65536 --no-suffix")), Ok(Early::Serve));
-        assert_eq!(check(&args("--port 1 --help")), Ok(Early::Help));
-        assert_eq!(check(&args("--version")), Ok(Early::Version));
-        assert!(
-            check(&args("--context 65536"))
-                .unwrap_err()
-                .contains("--context")
-        );
-        assert!(check(&args("--ctx")).unwrap_err().contains("needs a value"));
-        // every option of the usage text is known, and the other way round
-        for k in VALUES.iter().chain(&FLAGS) {
-            assert!(USAGE.contains(k), "{k} is not in the usage text");
-        }
-    }
-}
+mod tests;

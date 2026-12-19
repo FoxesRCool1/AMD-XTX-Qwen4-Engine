@@ -2,7 +2,7 @@
 //! (Navi31, gfx1100) only.
 //!
 //! Design (see `research/05-memory-plan.md`):
-//! - One compute-only queue, one thread. [`Gpu`] is neither `Send` nor `Sync`.
+//! - One compute-only queue (two for queue-probe), one thread.
 //! - No descriptor sets: every kernel gets its buffers as 64-bit device addresses in a push-constant
 //!   block of at most 256 bytes. All pipelines share one pipeline layout.
 //! - Memory comes from three heaps ([`Heap`]). Big allocations are carved from arenas of ≤ 2 GiB
@@ -37,14 +37,12 @@ mod staging;
 mod transfer;
 pub use staging::*;
 mod record;
+pub mod roofline;
 pub use record::*;
 
 pub fn gib(b: u64) -> f64 {
     b as f64 / (1u64 << 30) as f64
 }
-
-// ---------------------------------------------------------------------------------------------
-// Device
 
 /// Which memory a buffer lives in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +101,7 @@ pub struct Gpu {
     memory_types: [Option<u32>; 3],
     /// Nanoseconds per timestamp tick.
     pub ts_period_ns: f64,
+    pub ts_valid_bits: u32,
     pub name: String,
     pub driver_version: u32,
     priority: bool,
@@ -112,9 +111,7 @@ pub struct Gpu {
     sysfs: Option<std::path::PathBuf>,
     #[cfg(feature = "transfer-profile")]
     transfers: std::cell::Cell<transfer::Transfers>,
-    /// Host time spent in [`Gpu::run`] so far (TODO B4).
     clock: std::cell::Cell<HostClock>,
-    /// Bytes held per heap ([`Gpu::held`], TODO B9).
     held: std::cell::Cell<[Held; 3]>,
     /// `VK_EXT_device_fault`, if the device has it: [`Gpu::run`] asks it for page faults of this process.
     fault: Option<ash::ext::device_fault::Device>,
@@ -247,7 +244,10 @@ impl Gpu {
                 exts.push(FAULT_EXT.as_ptr());
             }
 
-            let prio = [1.0f32];
+            let prio = [1.0f32; 1 + cfg!(feature = "queue-probe") as usize];
+            if qf[queue_family as usize].queue_count < prio.len() as u32 {
+                return Err(Error::Missing("second compute queue for probe".into()));
+            }
             let qci = [vk::DeviceQueueCreateInfo::default()
                 .queue_family_index(queue_family)
                 .queue_priorities(&prio)];
@@ -361,6 +361,7 @@ impl Gpu {
                 integrated: props.device_type == vk::PhysicalDeviceType::INTEGRATED_GPU,
                 memory_types,
                 ts_period_ns: props.limits.timestamp_period as f64,
+                ts_valid_bits: qf[queue_family as usize].timestamp_valid_bits,
                 name,
                 driver_version: props.driver_version,
                 priority,

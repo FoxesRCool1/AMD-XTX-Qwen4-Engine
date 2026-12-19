@@ -31,6 +31,8 @@ layout(local_size_x = 256) in;
 #define GU_TILES 4u
 #define GU_HALF(w) ((w) >> 2)
 #endif
+// Grid (row tile, item) instead of (item, row tile): see gemm_exp.glsl.
+layout(constant_id = 1) const uint ITEM_FIRST = 0;
 layout(push_constant, scalar) uniform P {
     uint64_t wg;       // gate: expert 0, row 0
     uint64_t wu;       // up
@@ -42,6 +44,18 @@ layout(push_constant, scalar) uniform P {
     uint K;            // multiple of 128
     uint rows;         // rows of gate and of up (FF)
     uint pad;
+#ifdef GU_STREAM
+    // p.wg and p.wu hold the current 64-row fragment of each expert.
+    // These disjoint addresses are written only by copy workgroups.
+    uint64_t host_g;
+    uint64_t host_u;
+    uint64_t next_g;
+    uint64_t next_u;
+    uint read_tile;
+    uint copy_tile;
+    uint compute;
+    uint reserved;
+#endif
 } p;
 layout(buffer_reference, scalar, buffer_reference_align = 2) readonly buffer A16 { float16_t v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 16) writeonly buffer D128 { uvec4 v[]; };
@@ -106,16 +120,51 @@ vec4 sw(vec4 g, vec4 u) { return g / (1.0 + exp(-g)) * u; }
     } \
     return; \
 }
+#ifdef GU_STREAM
+// One 64-row fragment has 17 spans of 4096 bytes for each projection.
+// Each of the 17 copy workgroups covers one span of both
+// gate and up. Only the first live job for an expert can launch these writes.
+#include "stream_down.glsl"
+void fetch_rows(uint e, uint work) {
+    // Final GU dispatch reads bank 1. Its companion copies fill the
+    // lower 18 MiB of bank 0 with the first 256 rows of Down.
+    if (p.reserved != 0u) {
+        fetch_down(p.host_g, p.next_g, 0u, e, work);
+        return;
+    }
+    uint64_t to = uint64_t(e) * p.w_stride;
+    uint64_t from = (uint64_t(e) * 8ul + uint64_t(p.copy_tile)) * p.w_stride;
+    W128 gate = W128(p.host_g + from), up = W128(p.host_u + from);
+    D128 dst_g = D128(p.next_g + to), dst_u = D128(p.next_u + to);
+    uint at = work * 256u + gl_LocalInvocationIndex;
+    uvec4 g0 = gate.v[at], u0 = up.v[at];
+    dst_g.v[at] = g0;
+    dst_u.v[at] = u0;
+}
+#endif
 void main() {
-    uint item = gl_WorkGroupID.x, mt = gl_WorkGroupID.y;
+    uint item = ITEM_FIRST != 0u ? gl_WorkGroupID.y : gl_WorkGroupID.x;
+    uint mt = ITEM_FIRST != 0u ? gl_WorkGroupID.x : gl_WorkGroupID.y;
     uint e = p.items.v[4u * item], first = p.items.v[4u * item + 1u], cnt = p.items.v[4u * item + 2u];
     if (cnt == 0u) return;                      // uniform per workgroup
+#ifdef GU_STREAM
+    if (mt >= p.compute) {
+        if (item == 0u || p.items.v[4u * item - 4u] != e)
+            fetch_rows(e, mt - p.compute);
+        return;
+    }
+#endif
     uint L = gl_LocalInvocationIndex, wave = L / 32u, R = L / 2u;
     // Each row tile gets one wave for even pair tiles and another for odd ones.
     uint it = wave & (GU_TILES - 1u), pb = GU_HALF(wave), npt = cnt / 16u;
     uint nacc = npt > pb ? (npt - pb + 1u) / 2u : 0u;   // uniform per wave
     uint64_t ra = (R < GU_ROWS ? p.wg : p.wu) + uint64_t(e) * p.w_stride
         + uint64_t(mt * GU_ROWS + (R & (GU_ROWS - 1u))) * uint64_t(p.row_bytes);
+#ifdef GU_STREAM
+    // Weight loads above are relative to the fragment. Output addresses
+    // must use the absolute 64-row tile in the original 512-row matrix.
+    mt += p.read_tile;
+#endif
     A16 B = A16(p.b);
     uint kg = p.K / 16u;
     uint pq[4], bo[4];

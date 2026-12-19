@@ -83,7 +83,7 @@ impl Tier {
             self.from_ring = false;
         }
         let grain = if self.from_ring {
-            t.next_multiple_of(GRAIN).min(pos)
+            wide::mirror_cutoff(pos, n, hot, t, GRAIN)
         } else {
             (pos / GRAIN * GRAIN).max(t)
         };
@@ -105,6 +105,14 @@ impl Tier {
         (r.0 < r.1).then_some(r)
     }
 
+    pub(super) fn mirrored(n: u32, hot: u32) -> Self {
+        Self {
+            m: n,
+            lo: n.saturating_sub(hot),
+            hi: n,
+            from_ring: false,
+        }
+    }
     /// Host memory holds the cells below `len` of a sequence and the ring nothing of it.
     fn replaced(len: u32) -> Tier {
         Tier {
@@ -159,7 +167,7 @@ impl<'g> Decoder<'g> {
 
     /// Slot cache (TODO T3): empties the maps of the group's caches — no block has a slot then.
     /// Their counters of slots given out so far go into [`super::trace::Acc::promoted`] first.
-    fn slots_clear(&mut self, which: usize) -> Result<()> {
+    pub(super) fn slots_clear(&mut self, which: usize) -> Result<()> {
         let hands = self.slot_hand_sums()?;
         self.trace.promoted[which] += hands[which];
         let c = self.cache_layout();
@@ -175,7 +183,7 @@ impl<'g> Decoder<'g> {
 
     /// Copies the K and V cells `from .. to` (at most a ring) of the group's caches between ring and
     /// host memory.
-    fn tier_copy(&self, which: usize, from: u32, to: u32, to_host: bool) -> Result<()> {
+    pub(super) fn tier_copy(&self, which: usize, from: u32, to: u32, to_host: bool) -> Result<()> {
         self.tier_copy_on(&self.caches, &self.hosts, which, from, to, to_host)
     }
 
@@ -205,21 +213,30 @@ impl<'g> Decoder<'g> {
         }
         let n = caches.len();
         let group = if which == TRUNK { 0..n - 1 } else { n - 1..n };
-        self.gpu.once(|r| {
-            for i in group {
-                let (card, host) = (&caches[i], &hosts[i]);
-                for (co, ho) in [(c.k(), c.hk()), (c.v(), c.hv())] {
-                    for &(at, n) in &pieces {
-                        let (a, b) = (co + u64::from(at % hot) * cell, ho + u64::from(at) * cell);
-                        if to_host {
-                            r.copy(card, a, host, b, u64::from(n) * cell);
-                        } else {
-                            r.copy(host, b, card, a, u64::from(n) * cell);
+        prefill::survey::once(
+            self.gpu,
+            which == TRUNK && self.kv_trace(),
+            "ring",
+            to,
+            |r| {
+                let mut bytes = 0;
+                for i in group {
+                    let (card, host) = (&caches[i], &hosts[i]);
+                    for (co, ho) in [(c.k(), c.hk()), (c.v(), c.hv())] {
+                        for &(at, n) in &pieces {
+                            let (a, b) =
+                                (co + u64::from(at % hot) * cell, ho + u64::from(at) * cell);
+                            if to_host {
+                                r.copy(card, a, host, b, u64::from(n) * cell);
+                            } else {
+                                bytes += r.copy_bytes(host, b, card, a, u64::from(n) * cell);
+                            }
                         }
                     }
                 }
-            }
-        })
+                bytes
+            },
+        )
     }
 
     /// Call before a submission whose attention kernels of group `which` run at positions `pos ..` and
@@ -262,6 +279,9 @@ impl<'g> Decoder<'g> {
             let top = (pos + n + HOT_AHEAD).saturating_sub(self.kv_hot);
             self.slot_top[which] = self.slot_top[which].max(top);
         }
+        if which == TRUNK && self.sweeping() {
+            return Ok(());
+        }
         let mut t = self.tier[which];
         let (refill, mirror) = t.before(self.kv_hot, pos, n);
         if let Some((from, to)) = refill {
@@ -277,8 +297,7 @@ impl<'g> Decoder<'g> {
         Ok(())
     }
 
-    /// The tiered cache's bookkeeping summed over the decoder's life (TODO DC1 / DC2): callers take
-    /// the difference of two readings.
+    /// Cumulative tier bookkeeping (take differences between readings).
     pub fn tier_acc(&self) -> super::trace::Acc {
         self.trace
     }
@@ -313,15 +332,23 @@ impl<'g> Decoder<'g> {
     }
 
     /// Host memory then holds the cells below `len` of every cache (for [`Decoder::park`]).
-    pub(super) fn tier_sync(&mut self, len: u32) -> Result<()> {
+    pub(super) fn tier_sync(&mut self, len: u32) -> Result<u64> {
+        let mut bytes = 0;
         for which in [TRUNK, MTP] {
             let mut t = self.tier[which];
             if let Some((from, to)) = t.sync(len) {
+                let layers = if which == TRUNK {
+                    self.caches.len() - 1
+                } else {
+                    1
+                };
+                bytes +=
+                    u64::from(to - from) * 2 * AttnCache::cell_bytes(self.kv_q8) * layers as u64;
                 self.tier_copy(which, from, to, true)?;
             }
             self.tier[which] = t;
         }
-        Ok(())
+        Ok(bytes)
     }
 
     /// Host memory was given the cells below `len` of another sequence ([`Decoder::unpark`]): the
@@ -360,41 +387,8 @@ impl<'g> Decoder<'g> {
             t.prefix(len);
         }
     }
-
-    /// Puts `set` in place of the host blocks and gives back the old ones. Every cache gets its
-    /// block's address; the recorded command buffers still hold the old ones, so
-    /// [`Decoder::rerecord_all`] has to follow.
-    pub(super) fn hosts_swap(&mut self, set: Vec<Buffer>) -> Vec<Buffer> {
-        assert_eq!(
-            set.len(),
-            self.hosts.len(),
-            "host blocks of another decoder"
-        );
-        let old = std::mem::replace(&mut self.hosts, set);
-        let mut at = self.hosts.iter().map(|b| b.addr);
-        for l in &mut self.layers {
-            if let Mixer::Attn(_, c) = &mut l.mixer {
-                c.host = at.next().unwrap();
-            }
-        }
-        self.mtp.cache.host = at.next().unwrap();
-        assert!(at.next().is_none());
-        old
-    }
-
-    /// Bytes of the spare host blocks: a set that a parked sequence left behind when it came back,
-    /// kept for the next sequence that is handed over.
-    pub fn host_spare_bytes(&self) -> u64 {
-        self.host_spare.iter().map(|b| b.size).sum()
-    }
-
-    /// Releases the spare host blocks.
-    pub fn host_spare_drop(&mut self) {
-        for b in std::mem::take(&mut self.host_spare) {
-            self.free_cache(b);
-        }
-    }
 }
+mod hosts;
 
 #[cfg(test)]
 mod tests;

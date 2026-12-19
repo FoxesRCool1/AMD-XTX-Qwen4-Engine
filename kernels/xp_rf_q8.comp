@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#include "common.glsl"
+// RF05. 4 cells × 2 heads × 272 bytes per plane. Same K then V
+// organization and 16-byte loads as pf_stage, one real block per group.
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer In4 { uvec4 v[]; };
+layout(push_constant, scalar) uniform P {
+    In4 kv; U32Buf ids; U32Buf dst; uint blocks; uint pad;
+} p;
+uvec4 cell(uint block, uint w) {
+    uint i = block * 136u + w;
+    if (w >= 136u) i += (p.blocks - 1u) * 136u;
+    return p.kv.v[i];
+}
+void main() {
+    uint group = gl_WorkGroupID.x, block = p.ids.v[group];
+    uint l = gl_SubgroupID * 32u + gl_SubgroupInvocationID;
+    uvec4 x = cell(block, l);
+    if (l < 16u) x += cell(block, 256u + l);
+    uint sum = subgroupAdd(x.x + x.y + x.z + x.w);
+    if (subgroupElect()) p.dst.v[8u * group + gl_SubgroupID] = sum;
+}

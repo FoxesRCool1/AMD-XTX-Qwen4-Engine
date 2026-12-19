@@ -14,6 +14,14 @@ fn dense_round(end: u32) -> bool {
     end / 4 <= TOP_BLOCKS
 }
 
+/// Only dense rounds run the union. One bitmap needs at most TOP_BLOCKS
+/// complete blocks plus a tail. Preserve existing aligned specializations
+/// while bounding shared storage at 16 KiB + 32 B even at 1M.
+fn union_words(ctx: u32) -> u32 {
+    const { assert!(TOP_BLOCKS < 2048 * 32) };
+    ctx.div_ceil(128).clamp(1, 2048)
+}
+
 /// u32 words per pair in the union scratch (`USTRIDE` of both kernels).
 const USTRIDE: u64 = 1028;
 /// Bytes of the union scratch of a round.
@@ -51,6 +59,21 @@ struct PairArgs {
     ring_end: u32,
 }
 unsafe impl Args for PairArgs {}
+args!(MappedArgs {
+    base: PairArgs,
+    pin: u32,
+    layer: u32
+});
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ProbeArgs {
+    base: PairArgs,
+    direct: u64,
+}
+// Same scalar layout as the production arguments, plus the diagnostic counter pointer.
+const _: () = assert!(size_of::<PairArgs>() == 104 && size_of::<ProbeArgs>() == 112);
+unsafe impl Args for ProbeArgs {}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -69,90 +92,39 @@ struct StageArgs {
 }
 unsafe impl Args for StageArgs {}
 
-/// Where `pf_stage` keeps a layer's cold blocks (TODO DC3): the stage map (u32 per block of the context),
-/// the count of slots given out, and the K and V stage planes of `slots` blocks. It lives in the family
-/// region's room beyond the attention scratch, so it costs no memory.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Stage {
-    pub(super) map: u64,
-    pub(super) map_bytes: u64,
-    pub(super) count: u64,
-    pub(super) sk: u64,
-    pub(super) sv: u64,
-    pub(super) slots: u32,
-}
-
-/// Bytes of a block in one plane (4 cells × 2 kv heads of Q8_0).
-const BLOCK_PLANE: u64 = 4 * 2 * 272;
-/// Fewer slots than this are not worth the pass.
-const STAGE_MIN: u64 = 512;
-
-impl Stage {
-    /// The stage in the `bytes` at `base` for a context of `ctx` cells; `None` if fewer than
-    /// [`STAGE_MIN`] slots fit. `PF_STAGE_SLOTS=n` caps the slots (tests: blocks that find no slot).
-    pub(super) fn place(base: u64, bytes: u64, ctx: u32) -> Option<Stage> {
-        let map_bytes = (ctx as u64 / 4 * 4).next_multiple_of(256);
-        let room = bytes.checked_sub(map_bytes + 256)?;
-        let mut slots = room / (2 * BLOCK_PLANE);
-        if let Some(cap) = std::env::var("PF_STAGE_SLOTS")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-        {
-            slots = slots.min(cap);
-        }
-        let sk = base + map_bytes + 256;
-        (slots >= STAGE_MIN).then_some(Stage {
-            map: base,
-            map_bytes,
-            count: base + map_bytes,
-            sk,
-            sv: sk + slots * BLOCK_PLANE,
-            slots: slots as u32,
-        })
-    }
-
-    /// TODO DC3: the stage in the family region (at `fam`, `fam_bytes`) beyond the attention scratch's
-    /// `used` bytes, on a tiered cache only.
-    pub(super) fn in_family(fam: u64, fam_bytes: u64, used: u64, ctx: u32) -> Option<Stage> {
-        staged(ctx).then(|| Stage::place(fam + used, fam_bytes - used, ctx))?
-    }
-
-    /// The stage `o` bytes on: [`Prefill::plan`] places it by offsets in the scratch, and the scratch
-    /// buffer's address makes them the addresses the kernels get.
-    pub(super) fn at(self, o: u64) -> Stage {
-        Stage {
-            map: self.map + o,
-            count: self.count + o,
-            sk: self.sk + o,
-            sv: self.sv + o,
-            ..self
-        }
-    }
-}
-
 struct Dense {
     union: Option<Kernel>,
     attn: Kernel,
 }
 
+pub(super) struct Local {
+    pub(super) pin: u32,
+    pub(super) dense: Kernel,
+    pub(super) k: u64,
+    pub(super) v: u64,
+    pub(super) prep: Kernel,
+    pub(super) read: Kernel,
+}
+
 pub(super) struct Pair {
+    pub(super) local: Option<Local>,
     dense: Option<Dense>,
     attn: Kernel,
     /// Independent queries for a tiered cache (`HOT` = the ring), used unless the chunk is shallow.
     ring: Option<Kernel>,
     /// `pf_stage` for a tiered cache (TODO DC3).
     stage: Option<Kernel>,
+    pub(super) stats: Option<stage_stats::Stats>,
 }
 
 impl Pair {
     /// `None` with `PF_ATTN_PAIR=0`, `PF_ATTN_WMMA=1` or in exact mode. `hot` as for [`Prefill::new`].
-    pub(super) fn new(gpu: &Gpu, ctx: u32, hot: u32) -> Result<Option<Pair>> {
+    pub(super) fn new(gpu: &Gpu, ctx: u32, hot: u32, xn32: u64) -> Result<Option<Pair>> {
         let is = |n: &str, v: &str| std::env::var(n).is_ok_and(|x| x == v);
         if is("PF_ATTN_PAIR", "0") || is("PF_ATTN_WMMA", "1") || is("PF_EXACT", "1") {
             return Ok(None);
         }
-        // the union's bitmap: one bit per block of the context
-        let words = (ctx / 128).max(1);
+        let words = union_words(ctx);
         let (name, spv) = ("pf_attn_independent", kernels::PF_ATTN_INDEPENDENT);
         let dense = if cfg!(feature = "independent-prefill") {
             None
@@ -168,6 +140,7 @@ impl Pair {
             })
         };
         Ok(Some(Pair {
+            local: None,
             dense,
             attn: gpu.kernel(name, spv, 32, &[0, 0])?,
             ring: (hot != 0)
@@ -176,11 +149,17 @@ impl Pair {
             stage: (hot != 0)
                 .then(|| gpu.kernel("pf_stage", kernels::PF_STAGE, 32, &[hot]))
                 .transpose()?,
+            stats: stage_stats::Stats::new(gpu, ctx, hot, xn32)?,
         }))
     }
 
     pub(super) fn kernels(self) -> impl Iterator<Item = Kernel> {
         std::iter::once(self.attn)
+            .chain(
+                self.local
+                    .into_iter()
+                    .flat_map(|l| [l.prep, l.read, l.dense]),
+            )
             .chain(
                 self.dense
                     .into_iter()
@@ -188,6 +167,7 @@ impl Pair {
             )
             .chain(self.ring)
             .chain(self.stage)
+            .chain(self.stats.into_iter().flat_map(stage_stats::Stats::kernels))
     }
 
     /// `pf_stage` over the selections of the chunk's `cols` columns (`sel`, column stride
@@ -229,6 +209,7 @@ impl Pair {
         &self,
         r: &mut Recorder,
         cache: &AttnCache,
+        ia: usize,
         deep: bool,
         step: u64,
         end: u32,
@@ -241,13 +222,17 @@ impl Pair {
         stage: Option<&Stage>,
     ) {
         const { assert!(TOP_BLOCKS == 512 && PARTIALS <= N_CHUNKS) };
-        let dense = self
-            .dense
-            .as_ref()
-            .filter(|_| dense_round(end) && !(deep && self.ring.is_some()));
+        // Ring selection is stateful (hysteresis, restores and paired
+        // submissions). While all cells are resident at their original
+        // addresses, use the same reduction order on both paths. After
+        // a wrap, only the independent kernel understands cold addresses.
+        let dense = self.dense.as_ref().filter(|_| {
+            dense_round(end) && (!deep || self.ring.is_none() || ring_end <= cache.hot)
+        });
         let (attn, tiles, records, groups) = if let Some(d) = dense {
             let pairs = cols.div_ceil(2);
             if let Some(union) = &d.union {
+                r.phase("union");
                 r.dispatch(
                     union,
                     [pairs, 1, 1],
@@ -271,28 +256,83 @@ impl Pair {
             let kernel = self.ring.as_ref().filter(|_| deep).unwrap_or(&self.attn);
             (kernel, cols, sel, PARTIALS)
         };
-        r.dispatch(
-            attn,
-            [groups, 2 * tiles, 1],
-            &PairArgs {
-                step,
-                u: records,
-                q,
-                kc: cache.k(),
-                vc: cache.v(),
-                part,
-                scale: 1.0 / 16.0,
-                cols,
-                kh: cache.hk(),
-                vh: cache.hv(),
-                smap: stage.map_or(0, |s| s.map),
-                sk: stage.map_or(0, |s| s.sk),
-                sv: stage.map_or(0, |s| s.sv),
-                slots: stage.map_or(0, |s| s.slots),
-                ring_end,
-            },
-        );
+        let (kc, vc) = (cache.k(), cache.v());
+
+        let (attn, kc, vc) = match &self.local {
+            Some(view) => {
+                assert!(stage.is_none() && self.stats.is_none());
+                (
+                    if dense.is_some() {
+                        &view.dense
+                    } else {
+                        &view.read
+                    },
+                    view.k,
+                    view.v,
+                )
+            }
+            None => (attn, kc, vc),
+        };
+        let args = PairArgs {
+            step,
+            u: records,
+            q,
+            kc,
+            vc,
+            part,
+            scale: 1.0 / 16.0,
+            cols,
+            kh: cache.hk(),
+            vh: cache.hv(),
+            smap: stage.map_or(0, |s| s.map),
+            sk: stage.map_or(0, |s| s.sk),
+            sv: stage.map_or(0, |s| s.sv),
+            slots: stage.map_or(0, |s| s.slots),
+            ring_end,
+        };
+        let grid = [groups, 2 * tiles, 1];
+        r.phase(match attn.name {
+            "pf_attn_pair" | "sweep_pair" => "pair",
+            "pf_attn_causal" => "causal",
+            _ => "independent",
+        });
+        r.section("dc3_start");
+        if let Some(local) = &self.local {
+            r.dispatch(
+                attn,
+                grid,
+                &MappedArgs {
+                    base: args,
+                    pin: local.pin,
+                    layer: ia as u32,
+                },
+            );
+        } else if deep
+            && dense.is_none()
+            && let Some((probe, direct)) = self.stats.as_ref().and_then(stage_stats::Stats::probe)
+        {
+            r.dispatch(probe, grid, &ProbeArgs { base: args, direct });
+            r.section("dc3_probe");
+        } else {
+            r.dispatch(attn, grid, &args);
+            r.section(attn.name);
+        }
     }
+}
+
+#[test]
+fn union_covers_dense_tail_within_shared_memory_limit() {
+    // pf_pair_union.comp declares bm[2 * WORDS] and wsum[8].
+    for ctx in [
+        1, 127, 128, 129, 2048, 2051, 131072, 262144, 393216, 524288, 786432, 1048576,
+    ] {
+        let words = union_words(ctx);
+        let last = ctx.min(4 * TOP_BLOCKS + 3);
+        assert!(dense_round(last));
+        assert!(words * 32 >= last.div_ceil(4));
+        assert!((words * 2 + 8) * 4 <= 65536);
+    }
+    assert_eq!(union_words(1048576), 2048);
 }
 
 #[test]

@@ -31,6 +31,9 @@ impl<'g> Decoder<'g> {
         if self.commit == 0 {
             return Ok(());
         }
+        if self.commit as usize > MAX_COLS {
+            return self.flush_wide();
+        }
         if self.cmd_flush.is_none() {
             let (k, s) = (&self.k, &self.ws);
             let step = self.step.addr;
@@ -68,9 +71,10 @@ impl<'g> Decoder<'g> {
     pub fn window_logits(&self, col: u32) -> Result<Vec<f32>> {
         assert!(col < self.win_last.0);
         let mut b = vec![0u8; N_VOCAB as usize * 4];
+        let (buf, logits) = self.verify_logits();
         self.gpu.download(
-            &self.wscratch.buffer,
-            self.ws.logits + col as u64 * N_VOCAB as u64 * 4 - self.wscratch.buffer.addr,
+            buf,
+            logits + col as u64 * N_VOCAB as u64 * 4 - buf.addr,
             &mut b,
         )?;
         Ok(b.chunks_exact(4)

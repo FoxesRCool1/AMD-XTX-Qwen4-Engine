@@ -216,12 +216,14 @@ impl Duo {
             _ => self.since,
         };
         let wait = (phases == (Prompt, Rounds)).then(Instant::now);
+        // Keep a waiting generation's prefill quantum bounded to one normal chunk.
+        let cap = self.chunk.min(crate::decode::pf_max() as usize);
         let result = if a_next {
             Self::turn(dec, sess, a, Some(b))?;
-            Self::alone(dec, sess, a, ha, self.chunk)
+            Self::alone(dec, sess, a, ha, cap)
         } else {
             Self::turn(dec, sess, b, Some(a))?;
-            Self::alone(dec, sess, b, hb, self.chunk)
+            Self::alone(dec, sess, b, hb, cap)
         };
         if let Some(t) = wait {
             let other = if a_next { &mut b.st } else { &mut a.st };
@@ -245,9 +247,27 @@ impl Duo {
         g: &mut Gen<'_>,
         h: &mut Hooks<'_>,
     ) -> Result<()> {
+        self.step_pending(dec, sess, g, h, false)
+    }
+
+    /// Keep a normal chunk quantum when a second job is queued but has
+    /// not yet been admitted to a resident sequence.
+    pub fn step_pending(
+        &mut self,
+        dec: &mut Decoder,
+        sess: &mut Session,
+        g: &mut Gen<'_>,
+        h: &mut Hooks<'_>,
+        waiting: bool,
+    ) -> Result<()> {
         assert!(dec.pair_other().is_none());
         Self::turn(dec, sess, g, None)?;
-        Self::alone(dec, sess, g, h, usize::MAX)
+        let cap = if waiting {
+            crate::decode::pf_max() as usize
+        } else {
+            usize::MAX
+        };
+        Self::alone(dec, sess, g, h, cap)
     }
 
     /// Takes a generation that is over out: its sequence is booked into the session and the result

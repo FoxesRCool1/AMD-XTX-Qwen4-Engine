@@ -1,0 +1,66 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A06: consume QKVZ projection rows in their original order. Neighbouring
+// output windows overlap by three projected channels. Cache them in registers.
+// The incoming BA tile becomes beta/decay after its only reader is finished.
+#include "common.glsl"
+layout(local_size_x = 128) in;
+layout(constant_id = 0) const uint T = 4;
+layout(constant_id = 1) const uint GATES = 1;
+layout(push_constant, scalar) uniform P {
+    F32Buf qkv;
+    F32Buf w;
+    F32Buf win;
+    F32Buf outv;
+    float eps;
+    uint stride;
+    F32Buf ba;
+    F32Buf dt_bias;
+    F32Buf a;
+} p;
+shared float part[4*T];
+float raw(int u, uint c) {
+    return u >= 0 ? p.qkv.v[p.stride * uint(u) + c] : p.win.v[uint(3 + u) * 8192u + c];
+}
+void main() {
+    uint c = gl_GlobalInvocationID.x;
+    int t = int(gl_WorkGroupID.y * T);
+    uint j = gl_LocalInvocationID.x;
+    float x0 = raw(t-3,c), x1 = raw(t-2,c), x2 = raw(t-1,c);
+    float v[T];
+    [[unroll]] for (uint u=0u; u<T; ++u) {
+        float x3=raw(t+int(u),c);
+        float y=0.0;
+        y+=p.w.v[4u*c]*x0;
+        y+=p.w.v[4u*c+1u]*x1;
+        y+=p.w.v[4u*c+2u]*x2;
+        y+=p.w.v[4u*c+3u]*x3;
+        v[u]=y/(1.0+exp(-y));
+        x0=x1; x1=x2; x2=x3;
+    }
+    if (gl_WorkGroupID.x<32u) {
+        [[unroll]] for (uint u=0u; u<T; ++u) {
+            float ss=subgroupAdd(v[u]*v[u]);
+            if (subgroupElect()) part[4u*u+gl_SubgroupID]=ss;
+        }
+        barrier();
+        [[unroll]] for (uint u=0u; u<T; ++u) {
+            uint b=4u*u;
+            float tot=part[b]+part[b+1u]+part[b+2u]+part[b+3u];
+            v[u]*=1.0/sqrt(tot/128.0+p.eps/128.0)/sqrt(128.0);
+        }
+    }
+    [[unroll]] for (uint u=0u; u<T; ++u)
+        p.outv.v[8192u*(uint(t)+u)+c]=v[u];
+    // Exactly one workgroup owns BA for each projected row. Row count
+    // includes padding, never passed to the recurrence as real tokens.
+    if (GATES!=0u && gl_WorkGroupID.x==32u && j<32u) {
+        [[unroll]] for (uint u=0u; u<T; ++u) {
+            uint off=(uint(t)+u)*64u+j;
+            float b=p.ba.v[off], sx=p.ba.v[off+32u]+p.dt_bias.v[j];
+            float sp=sx>20.0 ? sx : log(1.0+exp(sx));
+            p.ba.v[off]=1.0/(1.0+exp(-b));
+            p.ba.v[off+32u]=exp(sp*p.a.v[j]);
+        }
+    }
+}

@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Run Qwen4-35B-A3B on a single Radeon. Work with your code from the terminal.</strong><br>
-  Up to 262,144 tokens of context on the RX 7900 XTX · Linux · Rust · Vulkan
+  Up to 1 million tokens of context on the RX 7900 XTX (experimental) · Linux · Rust · Vulkan
 </p>
 
 <p align="center">
@@ -21,9 +21,35 @@ coding harness, or call the API directly.
 
 ## Performance
 
-**332 tokens/s** median decode on a 19,505-token prompt with the default build on a
-24 GB RX 7900 XTX. [See the setup, cold timings and vision results](docs/benchmarks.md).
-Support for [other Radeon cards](docs/setup.md#smaller-rdna3-cards) is experimental.
+<details open>
+<summary><strong>Qwen4-35B-A3B</strong> · UD-IQ4_XS · Radeon RX 7900 XTX (24 GB)</summary>
+
+| Workload | Window | Input tokens | Output tokens | Prefill | First text | Decode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Code | 512K | 16,385 | 30–34 | **6,442 tok/s** | 2.73 s | 181.6 tok/s |
+| Prose | 512K | 16,385 | 26 | **6,451 tok/s** | 2.66 s | 162.6 tok/s |
+| Code | 512K | 16,385 | 256 | 6,042 tok/s | 2.82 s | 153.9 tok/s |
+| Prose | 512K | 16,385 | 256 | 6,367 tok/s | 2.71 s | 119.1 tok/s |
+| Code | 512K | 500,000 | 68 | 5,101 tok/s | 98.18 s | 115.3 tok/s |
+| Retrieval | 512K | 500,000 | 41 | 5,148 tok/s | 97.43 s | 159.2 tok/s |
+| Retrieval | 1M | 1,000,000 | 41 | 3,557 tok/s | 281.53 s | 135.4 tok/s |
+
+V7 prefill with no prompt cache hits. The 16K rows show medians over seven prompts run
+twice each. The 500K and 1M inputs show one cold request per row. First text measures
+time to the first visible response after model load.
+
+The default window is **131,072 tokens**. The experimental [512K and 1M profiles](docs/xtx-context-checks.md)
+allow 524,288 and 1,048,576 tokens respectively, including the reply. Retrieval remains
+unreliable at these lengths. The model found **3 of 5** current records in the 1M test.
+
+An [earlier default build](docs/benchmarks.md#how-to-read-the-results) reached **332 tok/s**
+median decode on a 19,505-token prompt with cache reuse.
+
+</details>
+
+[Benchmark settings](docs/benchmarks.md#xtx-prefill-and-long-context) ·
+[Vision results](docs/benchmarks.md#vision) ·
+[Other Radeon cards (experimental)](docs/setup.md#smaller-rdna3-cards)
 
 ## Harness
 

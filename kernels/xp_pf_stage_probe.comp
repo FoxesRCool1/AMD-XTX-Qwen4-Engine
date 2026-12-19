@@ -1,0 +1,7 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Untimed cross-check only. Same independent query tile and address selection.
+#extension GL_KHR_shader_subgroup_basic : require
+#define INDEPENDENT
+#define DC3_DIRECT
+#include "pf_attn_tiles.glsl"

@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn end_of_generation_at_each_column() {
-        for depth in 1..MAX_COLS {
+        for depth in 1..crate::decode::MAX_VERIFY_COLS {
             let drafts: Vec<u32> = (1..=depth as u32).collect();
             for c in 0..=depth {
                 // every draft before column c confirmed, column c samples the end of generation
@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn rejection_at_each_column() {
-        for depth in 1..MAX_COLS {
+        for depth in 1..crate::decode::MAX_VERIFY_COLS {
             let drafts: Vec<u32> = (1..=depth as u32).collect();
             let all: Vec<u32> = (1..=depth as u32 + 1).collect();
             let v = verdict(&drafts, &all, &[EOG]);
@@ -209,7 +209,7 @@ mod tests {
         let (mut rounds, mut confirmed, mut produced) = (0, 0, 0);
         for seed in 1..=200 {
             let want = plain(seed, 64);
-            for depth in 1..MAX_COLS {
+            for depth in 1..crate::decode::MAX_VERIFY_COLS {
                 let (got, r, c) = speculative(seed, 64, depth);
                 assert_eq!(got, want, "seed {seed} depth {depth}");
                 rounds += r;

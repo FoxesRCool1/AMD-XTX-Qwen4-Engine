@@ -13,7 +13,7 @@ impl<'a> Gen<'a> {
     /// One round of a generation that has the decoder to itself: drafts, the verify window (or a
     /// plain step when nothing may be drafted), the accept rule.
     pub fn round(&mut self, dec: &mut Decoder, hooks: &mut Hooks<'_>) -> Result<()> {
-        let Some(mut r) = self.round_begin(dec, MAX_COLS - 1, true)? else {
+        let Some(mut r) = self.round_begin(dec, dec.verify_cols() - 1, true)? else {
             return Ok(());
         };
         let us = |tm: Option<gpu::Timings>| tm.map_or(0.0, |t| t.total_us);

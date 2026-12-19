@@ -29,6 +29,7 @@ pub struct Reply {
     pub timings: Value,
     pub finish: String,
     pub visible_ms: Option<u64>,
+    pub tool_ms: Option<u64>,
 }
 #[derive(Default)]
 pub struct Decoder {
@@ -235,6 +236,9 @@ impl Decoder {
             self.event(parse(data.as_bytes())?, true)?;
             if !self.output.reply.text.is_empty() {
                 self.output.reply.visible_ms.get_or_insert(ms);
+            }
+            if !self.output.reply.calls.is_empty() {
+                self.output.reply.tool_ms.get_or_insert(ms);
             }
         }
         Ok(())

@@ -14,6 +14,9 @@
 // handles every column in the y = 0 workgroup, in order: raw key to the ring, then the pooled key if the
 // column closes a block (a block may span columns). Any number of columns (prefill chunks, TODO 7.1).
 #include "common.glsl"
+#ifdef KV_SWEEP
+#include "kv_sweep.glsl"
+#endif
 layout(local_size_x = 256) in;
 layout(push_constant, scalar) uniform P {
     U32Buf step;    // u32[0] = position of this token
@@ -35,6 +38,10 @@ layout(push_constant, scalar) uniform P {
     float eps;
     float rope_scale;
     U32Buf mpos;    // MROPE: u32 [cell][4] = (t, y, x, -) of every cell of the sequence
+#ifdef KV_SWEEP
+    uint pin;
+    uint layer;
+#endif
 } p;
 #include "rope.glsl"
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
@@ -89,11 +96,56 @@ float norm_rope(float x, float gamma, uint n, uint i) {
     return r;
 }
 
+// Each aligned four-column group owns its pooled output. The last eight
+// raw rows own distinct ring slots. Neither path reads the current ring.
+// Exchange packed halves between lanes so no f32 -> f16 -> f32 conversion
+// can be folded through a register. Keep the four adds in their original order.
+shared uvec2 pool_keys[128];
+void parallel_pool(uint pos0, uint col, uint i) {
+    uint nc = gl_NumWorkGroups.y;
+    uint pc = pos0 + col;
+    if (i < 128u && col + 8u >= nc) {
+        p.ring.v[(pc & 7u) * 128u + i] = float16_t(p.ikf.v[128u * col + i]);
+    }
+    if ((col & 3u) != 3u) return;
+    if (i < 128u) {
+        uint j = (i + 1u) & 127u;
+        uint a = 128u * (col - 3u) + j;
+        pool_keys[j] = uvec2(
+            packFloat2x16(f16vec2(p.ikf.v[a], p.ikf.v[a + 128u])),
+            packFloat2x16(f16vec2(p.ikf.v[a + 256u], p.ikf.v[a + 384u])));
+    }
+    barrier();
+    float m = 0.0;
+    if (i < 128u) {
+        uvec2 u = pool_keys[i];
+        vec4 v = vec4(unpackHalf2x16(u.x), unpackHalf2x16(u.y));
+        for (uint j = 0u; j < 4u; j++) m += v[j];
+        m /= 4.0;
+    }
+    uint b = pc >> 2u;
+    rope_at(4u * b);
+    float gm = i < 128u ? p.ikn.v[i] : 0.0;
+    float y = norm_rope(m, gm, 128u, i);
+    if (i < 128u) p.pooled.v[b * 128u + i] = float16_t(y);
+}
+
 void main() {
     uint g = gl_WorkGroupID.x, col = gl_WorkGroupID.y;
     uint i = gl_LocalInvocationIndex;
     uint pos0 = p.step.v[0];
     uint pos = pos0 + col;
+    // 23 is unchanged, 24 enables independent pools. MTP without dead
+    // queries uses three groups with parallel pools on aligned starts.
+    uint grid = gl_NumWorkGroups.x;
+    if (grid == 3u) {
+        g = g < 2u ? g + 16u : 22u;
+    }
+    if (g > 22u) return;
+    if (g == 22u && (grid == 24u || grid == 3u) && (pos0 & 3u) == 0u) {
+        parallel_pool(pos0, col, i);
+        return;
+    }
     if (g < 16u) {
         rope_at(pos);
         float y = norm_rope(p.qf.v[8192u * col + 512u * g + i], p.qn.v[i], 256u, i);
@@ -103,7 +155,11 @@ void main() {
         rope_at(pos);
         float y = norm_rope(p.kf.v[512u * col + 256u * j + i], p.kn.v[i], 256u, i);
         float v = p.vf.v[512u * col + 256u * j + i];
+#ifdef KV_SWEEP
+        uint wp = physical_cell(pos,p.pin,p.layer);
+#else
         uint wp = HOT != 0u ? pos % HOT : pos;
+#endif
         if (KVQ8 == 0u) {
             uint o = (wp * 2u + j) * 256u + i;
             p.kc.v[o] = float16_t(y);

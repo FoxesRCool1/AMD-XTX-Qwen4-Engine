@@ -199,6 +199,9 @@ Explicit `--call-margins` needs three finite values, active drafting and automat
 Conflicting on/off switches and duplicate flags are errors.
 The automatic prefill chunk size stays null until the server can check available VRAM.
 A running server reports its profile and settings under `meta.engine` in `GET /v1/models`.
+After load, `prefill_batch_tokens` gives the effective upper limit for routed experts.
+The `xtx_prefill` field identifies the V7 path in the placement plan and on the loaded server.
+A batch width equal to `prefill_chunk_tokens` means one chunk per call. See the [batch checks](../bench/PROTOCOL.md#expert-batches).
 
 For thinking mode, valid GGUF `general.sampling.temp`, `top_p` and `top_k` hints override
 the model card defaults. Plain answers and forced tool calls keep their own presets.
@@ -218,8 +221,10 @@ most often needed:
 | `--hash-weights` | Read the effective weights at startup to report SHA-256 values for benchmarks. Off by default. |
 | `--print-config` | preview the selected model and settings without loading the GPU |
 | `--ctx 65536 \| 98304 \| 131072 \| 262144` | context size (default 131072). `16384` and `32768` also leave more VRAM to the desktop. |
+| `--experimental-context` | Allow 393,216, 524,288, 786,432 or 1,048,576 positions with Q8, one sequence and a successful memory check. See [capacity and retrieval](context-compression-report.md) and the [guarded XTX launcher](xtx-context-checks.md). |
+| `--confirm-context N` | Required to serve 786,432 or 1,048,576 positions in this experimental build. Supply the exact `--ctx` value without separators. Planning with `--print-plan` needs no confirmation. |
 | `--kv q8 \| f16` | Defaults to F16 through 65,536 tokens and Q8 above that, before dividing the context between sequences. Pin the same format for comparisons. |
-| `--kv-hot N` | With `--ctx 262144`, set the number of GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to 261,120. Leave unset for the shared VRAM budget. |
+| `--kv-hot N` | With a tiered context of 262,144 or more, set the GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to context minus 1,024. Omit for automatic placement. |
 | `--seqs 1 \| 2` | resident conversations (default 1). Experimental two-slot mode can run two text generations together. At 262144 each keeps the full context. Smaller contexts are split in half. |
 | `--host ADDR`, `--port N` | where to listen (127.0.0.1, 8090) |
 | `--device INDEX\|NAME`, `--list-devices` | which card to open, if the default (the RDNA3 card with the most VRAM) is not the right one |
@@ -242,6 +247,8 @@ most often needed:
 | `--temp`, `--top-p`, `--top-k`, `--presence-penalty` | override the profile for requests that leave the field out |
 | `--prefill f16\|dense\|split` | If unset, use `PF_F16` when provided, otherwise `f16` with either cache format. |
 | `PF_MAX_TOK` (environment) | override the automatic prefill chunk size with a multiple of 64 from 64 to 2,048 in the standard build |
+| `PF_XTX_PREFILL` (environment) | V7 defaults to on for the RX 7900 XTX with 2,048-token F16 chunks and an admitted 8,192-token batch. `0` disables the kernels and restores the one-chunk default. An explicit batch setting takes precedence over that default. `1` still respects device, format, ring, tuning and memory checks. |
+| `PF_BATCH_TOK` (environment) | Compatible RX 7900 XTX loads default to `auto` with 2,048-token F16 chunks. The planner tries 8,192, then 4,096 and finally one chunk. `0` keeps one chunk. `4096` and `8192` set explicit limits. Cancellation takes effect at the next batch boundary. |
 | `--mmproj FILE` | Enables `image_url` parts with base64 data URIs. The server keeps as many projector weights as fit on the card while leaving `--vision-reserve` MiB (default 256) free. It streams the rest from host memory. |
 | `--image-min-tokens N`, `--image-max-tokens N` | Per-image resize targets from 8 to 4,096. Both default to 1,024. The default llama.cpp rounding can cross either target. |
 | `--image-strict-max` | Enforce the upper target on each image. Off by default. See [image token counts](#image-token-counts). |

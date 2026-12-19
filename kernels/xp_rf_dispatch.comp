@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// RF05. The independent chain writes disjoint slices. The dependent
+// chain consumes the preceding slice behind a recorder barrier.
+layout(local_size_x = 32) in;
+layout(push_constant, scalar) uniform P { U32Buf dst; uint index; uint chain; } p;
+void main() {
+    uint id = gl_GlobalInvocationID.x, width = gl_NumWorkGroups.x * 32u;
+    uint i = p.index * width + id;
+    uint x = id;
+    if (p.chain != 0u && p.index > 0u) x = p.dst.v[i - width];
+    p.dst.v[i] = (x * 0x9e3779b9u) ^ p.index;
+}

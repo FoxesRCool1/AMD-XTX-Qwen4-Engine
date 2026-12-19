@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 
+mod bridge;
+
 /// Shortest and longest gram looked up.
 pub const KMIN: usize = 3;
 pub const KMAX: usize = 8;

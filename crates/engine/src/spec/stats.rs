@@ -15,8 +15,8 @@ pub struct Stats {
     pub drafted: usize,
     pub accepted: usize,
     /// accepted_at[i] / drafted_at[i] = acceptance of draft position i + 1.
-    pub drafted_at: [usize; MAX_COLS],
-    pub accepted_at: [usize; MAX_COLS],
+    pub drafted_at: [usize; crate::decode::MAX_VERIFY_COLS],
+    pub accepted_at: [usize; crate::decode::MAX_VERIFY_COLS],
     /// Wall seconds: prompt, generation (from the first round), and inside it the draft calls, the
     /// windows / steps and the host-side PLE gather.
     pub prompt_s: f64,
@@ -70,6 +70,13 @@ pub struct Stats {
     /// (TODO C3; included in `rounds`, `drafted`, `accepted`).
     pub suffix_rounds: usize,
     pub suffix_accepted: usize,
+    /// Rounds that extend MTP drafts, and the extra continuation tokens only.
+    /// Accepted counts follow the same committed-column convention as suffix rounds.
+    pub mtp_short: usize,
+    pub mtp_probes: usize,
+    pub bridge_rounds: usize,
+    pub bridge_drafted: usize,
+    pub bridge_accepted: usize,
     /// Every round and plain step of the generation phase, with [`Config::round_log`] (TODO B6).
     pub log: Vec<RoundLog>,
     /// Where the prompt started (TODO DC2).
@@ -119,6 +126,8 @@ pub enum DraftSource {
     Mtp,
     /// The request-local suffix index (TODO C3).
     Suffix,
+    /// MTP drafts followed by a matched continuation from the suffix index.
+    Bridge,
 }
 
 impl DraftSource {
@@ -127,6 +136,7 @@ impl DraftSource {
             DraftSource::None => "none",
             DraftSource::Mtp => "mtp",
             DraftSource::Suffix => "suffix",
+            DraftSource::Bridge => "bridge",
         }
     }
 }
@@ -142,11 +152,11 @@ pub struct RoundLog {
     pub drafted: u8,
     pub verified: u8,
     pub accepted: u8,
-    /// Suffix rounds: length of the matched gram (3 … 8, 8 = 8 or longer); 0 otherwise (TODO M2).
+    /// Suffix and bridge rounds: length of the matched gram (3 … 8, 8 = 8 or longer); 0 otherwise (TODO M2).
     pub match_k: u8,
     /// Where the round started, when a suffix policy tracks it (also on its MTP rounds).
     pub region: Option<suffix::Region>,
-    /// Top-2 logit margin of each draft made, in order.
+    /// Top-2 logit margin of each MTP draft made, in order.
     pub margins: Vec<f32>,
     /// The first rejected draft's target token was outside the draft shortlist.
     pub short_miss: bool,
@@ -180,6 +190,33 @@ pub fn check_log(g: &Generated, np: usize) -> std::result::Result<(), String> {
         ("tokens", sum(|r| r.accepted as usize + 1), g.tokens.len()),
         ("verified", sum(|r| r.verified as usize), s.drafted),
         ("accepted", sum(|r| r.accepted as usize), s.accepted),
+        (
+            "bridge rounds",
+            sum(|r| usize::from(r.source == DraftSource::Bridge)),
+            s.bridge_rounds,
+        ),
+        (
+            "bridge drafts",
+            sum(|r| {
+                if r.source == DraftSource::Bridge {
+                    (r.verified as usize).saturating_sub(r.margins.len())
+                } else {
+                    0
+                }
+            }),
+            s.bridge_drafted,
+        ),
+        (
+            "bridge accepted",
+            sum(|r| {
+                if r.source == DraftSource::Bridge {
+                    (r.accepted as usize).saturating_sub(r.margins.len())
+                } else {
+                    0
+                }
+            }),
+            s.bridge_accepted,
+        ),
         ("short_miss", sum(|r| r.short_miss as usize), s.short_miss),
         (
             "plain steps",
@@ -199,6 +236,10 @@ pub fn check_log(g: &Generated, np: usize) -> std::result::Result<(), String> {
             || r.verified > r.drafted
             || (r.source == DraftSource::Mtp && r.margins.len() != r.drafted as usize)
             || (r.source == DraftSource::Suffix && !r.margins.is_empty())
+            || (r.source == DraftSource::Bridge
+                && (r.margins.is_empty()
+                    || r.margins.len() >= r.verified as usize
+                    || r.drafted != r.verified))
             || (r.short_miss && r.accepted == r.verified)
         {
             return Err(format!(

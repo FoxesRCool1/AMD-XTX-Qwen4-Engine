@@ -1,7 +1,10 @@
 //! What the decoder holds between requests: the live sequence, its checkpoints, parked sequences.
 
 use super::*;
+mod reservations;
 mod snapshot;
+pub(super) use reservations::checkpoint_ahead;
+use reservations::replaced;
 
 /// What the decoder still holds from the last requests (TODO 7.0 / 7.6): give the same one to every
 /// [`generate_in`] call on a decoder and a request whose prompt starts like an earlier one only decodes
@@ -356,11 +359,7 @@ pub(super) fn checkpoint(
     mtp_tok: Option<u32>,
     keep: &[usize],
 ) -> Result<()> {
-    let l = dec.checkpoints();
-    let mut replace = None;
-    if l.len() >= CKPT_SLOTS && !l.contains(&(len as u32)) {
-        replace = shelf::checkpoint_victim(&l, |p| keep.contains(&(p as usize))).map(|i| l[i]);
-    }
+    let replace = replaced(dec, len, keep);
     allow_host_refusal(take_checkpoint(dec, st, len, mtp_tok, replace))?;
     Ok(())
 }

@@ -253,6 +253,7 @@ pub fn score_win(ctx: u32) -> (bool, bool) {
 }
 
 mod room;
+pub(crate) use room::valid_layout;
 pub use room::{HOT_MIN, kv_hot, seq_room, seq_slots};
 
 /// Fixed decode lookahead in cells. Prefill extends it to cover the whole chunk.

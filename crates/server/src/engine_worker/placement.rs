@@ -15,6 +15,8 @@ pub type Report = Arc<Mutex<Value>>;
 #[derive(Default)]
 pub struct Placement {
     pub auto: bool,
+    long: bool,
+    fixed_hot: bool,
     committed: std::sync::OnceLock<usize>,
     pub cap: Option<u64>,
     keep: gpu::DeviceKeep,
@@ -28,6 +30,10 @@ pub(crate) fn configure(
     flag: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
     opt.placement.keep = limits::keep()?;
+    // Extended contexts always have to pass pre-upload placement, including
+    // a default server with no explicit cap or expert placement options.
+    opt.placement.long = opt.ctx > 262144;
+    opt.placement.fixed_hot = flag("--kv-hot") || std::env::var_os("KV_HOT").is_some();
     opt.host_expert_layers = opt.placement.configure(
         flag("--auto-host-experts"),
         arg("--host-expert-layers"),
@@ -61,7 +67,7 @@ impl Placement {
     }
 
     pub fn enabled(&self) -> bool {
-        self.auto || self.cap.is_some() || self.order.is_some()
+        self.long || self.auto || self.cap.is_some() || self.order.is_some()
     }
     pub fn configure(
         &mut self,
@@ -103,6 +109,9 @@ impl Placement {
 fn read_snapshot(path: &str, cap: Option<u64>) -> Result<(String, Snapshot), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let v: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if v.get("version").is_some_and(|version| version != 1) {
+        return Err("unsupported heap snapshot version".into());
+    }
     let num = |field: &Value, k: &str| {
         field[k]
             .as_u64()
@@ -141,7 +150,7 @@ fn describe(name: &str, s: &Snapshot) -> Value {
         json!({"index":s.indices[i],"size":b.size,"budget":b.budget,"usage":b.usage,
             "effective_budget":e.budget,"free":e.free()})
     };
-    json!({"name":name,"device":heap(0),"bar":heap(1),"host":heap(2),
+    json!({"version":1,"name":name,"device":heap(0),"bar":heap(1),"host":heap(2),
            "ram":s.ram,"cap_bytes":s.cap})
 }
 
@@ -182,81 +191,8 @@ fn runtime(
     })
 }
 
-fn select(
-    w: &model::Weights,
-    opt: &Options,
-    special: &[u32],
-    name: &str,
-    s: &Snapshot,
-) -> (Result<Admission, String>, Value) {
-    let chunk = if gpu::window_prefill() {
-        0
-    } else {
-        Decoder::preferred_chunk(name)
-    };
-    let mut report = json!({"snapshot":describe(name,s),"automatic":opt.placement.auto,
-        "ctx":opt.ctx,"hot":opt.hot,"kv":if opt.kv_q8 {"q8"} else {"f16"},"seqs":opt.seqs,
-        "spec":opt.depth.drafts(),"mtp_weights":opt.depth.drafts()>0,"expert_cache_bytes":0,"chunk":chunk});
-    let result = (|| {
-        let mut r = runtime(w, opt, special, chunk)?;
-        let order = opt.placement.order.clone().unwrap_or_default();
-        let count = if opt.placement.auto {
-            engine::budget::auto_count(
-                name,
-                s.cap.filter(|&cap| cap < s.raw[0].size),
-                opt.placement.committed.get().copied(),
-            )
-        } else {
-            Some(opt.host_expert_layers)
-        };
-        let choose = |r: &Runtime| {
-            let mut cost = r.cost()?;
-            cost.keep = opt.placement.keep;
-            cost.choose_serving(&w.model, s, count, &order, opt.depth.drafts() > 0)
-        };
-        let mut a = choose(&r);
-        // Prefer no extra spill over an automatic promotion to 2048.
-        if chunk == 2048
-            && Decoder::prefill_chunk().is_none()
-            && !a.as_ref().is_ok_and(|p| p.layers.is_empty())
-        {
-            r.chunk = 1024;
-            let small = choose(&r);
-            if small.as_ref().is_ok_and(|p| {
-                a.as_ref()
-                    .is_ok_and(|big| p.layers.len() < big.layers.len())
-                    || a.is_err()
-            }) {
-                report["chunk"] = json!(1024);
-                a = small;
-            }
-        }
-        let a = a?;
-        describe_cost(&mut report, &a, r.park, r.cache_limit);
-        Ok(a)
-    })();
-    report["fits"] = json!(result.is_ok());
-    if let Err(e) = &result {
-        report["error"] = json!(e);
-    }
-    (result, report)
-}
-
-fn describe_cost(report: &mut Value, a: &Admission, park: u64, cache_limit: Option<u64>) {
-    let c = &a.cost;
-    report["layers"] = json!(a.layers);
-    report["tensors"] = json!(a.plan.placements.len());
-    report["weights"] = json!({"device":a.plan.bytes(Heap::Device),"bar":a.plan.bytes(Heap::Bar),
-            "host":a.plan.bytes(Heap::Host)});
-    report["need"] = json!({"device":a.need[0],"bar":a.need[1],"host":a.need[2],"ram":a.system});
-    report["buffers"] = json!({"decoder_including_kv":c.decoder,"kv":c.kv,"slot_bytes":c.slot_bytes,
-            "slots_per_cache":c.slots,"host_kv":c.host_kv,"prefill":c.prefill,"bar":c.bar,
-            "checkpoints":c.checkpoints,"park_limit":park,"park_target":c.park_target,"host_cache_limit":cache_limit,
-            "ple_mapping":c.ple,"staging":2*engine::weights::STAGING,"vision_device":c.vision_device,
-            "vision_host":c.vision_host,"vision_ram":c.vision_ram,"device_keep":c.keep.bytes(),
-            "driver_slack":engine::budget::DRIVER_SLACK,"cache_target":c.host_kv+c.checkpoints+c.park_target,
-            "weight_reserve":c.reserve,"system_keep":c.host_keep});
-}
+mod select;
+use select::{describe_cost, select};
 
 pub fn print(
     w: &model::Weights,
@@ -277,7 +213,9 @@ pub fn print(
 }
 
 pub(super) struct Setup {
+    pub hot: u32,
     pub chunk: Option<u32>,
+    pub batch: Option<u32>,
     pub cache: Option<u64>,
     pub park: u64,
     plan: Option<(usize, Value)>,
@@ -319,7 +257,9 @@ pub(super) fn load(
         return Ok((
             dw,
             Setup {
+                hot: opt.hot,
                 chunk: None,
+                batch: None,
                 cache: opt.host_cache_budget,
                 park: opt.park_budget,
                 plan: None,
@@ -339,11 +279,13 @@ pub(super) fn load(
     }
     let a = a.recheck(&now).map_err(Failure::Unavailable)?;
     let park = if opt.park == 0 { 0 } else { opt.park_budget };
-    describe_cost(&mut report, &a, park, opt.host_cache_budget);
+    describe_cost(&mut report, &a, &now, park, opt.host_cache_budget);
     report["snapshot"] = describe(&g.name, &now);
     eprintln!("engine: placement {report}");
     g.enable_placement_checks(opt.placement.cap);
     let setup = Setup {
+        hot: report["hot"].as_u64().unwrap() as u32,
+        batch: Some(report["batch"].as_u64().unwrap() as u32),
         chunk: Some(report["chunk"].as_u64().unwrap() as u32),
         park: a.cost.park_target,
         cache: Some(a.cost.host_kv + a.cost.checkpoints + a.cost.park_target),

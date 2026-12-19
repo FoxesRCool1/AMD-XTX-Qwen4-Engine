@@ -113,7 +113,7 @@ impl Job<'_> {
             return Err(Replan.into());
         }
         let mut retried = false;
-        let (r, id, start) = loop {
+        let (mut r, id, start) = loop {
             let id = format!("{}-{}-{}", db.id, db.branch, db.head + 1);
             let mut meta = json!({"request_id":id,"branch_id":db.branch,"snapshot_id":fingerprint(&s.tree),"session_id":db.id,"turn_id":s.turn,"prompt":hash(serde_json::to_vec(&ids)?)});
             if s.close_turns {
@@ -127,6 +127,16 @@ impl Job<'_> {
                 &db.branch,
                 closing,
             );
+            if req["native_checkpoint"] == true && ids.len() < opt.experiments.checkpoint_min {
+                req["checkpoint_read_only"] = json!(true);
+            }
+            if req["native_checkpoint"] == true
+                && let Some(ms) = opt.experiments.checkpoint_replay_ms
+            {
+                // Express the harness policy as a cut in input tokens. Only
+                // the worker knows the verified parent on the first request.
+                req["checkpoint_interval"] = json!(replay_interval(ms));
+            }
             if let Some(group) = &opt.policy.pair_group {
                 req["swarm_pair"] = json!({"group":group,"role":opt.policy.role});
             }
@@ -262,6 +272,13 @@ impl Job<'_> {
             controls::completion(s, config, &r.usage, &r.timings, prior, round);
         }
         s.counters.cached += cached;
+        if let Some(ms) = opt.experiments.checkpoint_replay_ms
+            && let Some(n) = r.timings["native_checkpoint"]["pending_tokens"].as_u64()
+        {
+            let report = &mut r.timings["native_checkpoint"];
+            report["estimated_ms"] = json!(replay_us(n) as f64 / 1000.);
+            report["threshold_ms"] = json!(ms);
+        }
         context::observe(s, &r.usage, &r.timings);
         let replay = self.backend.is_replay();
         if !replay {
@@ -293,7 +310,7 @@ impl Job<'_> {
         s.counters.generated += n;
         s.counters.pair_rounds += r.timings["pair_rounds"].as_u64().unwrap_or_default();
         s.counters.sibling_rounds += r.timings["sibling_rounds"].as_u64().unwrap_or_default();
-        db.save(s,"reply",json!({"request_id":id,"usage":r.usage,"finish":r.finish,"reasoning_bytes":r.reasoning_bytes,"timings":r.timings,"visible_ms":r.visible_ms}),false)?;
+        db.save(s,"reply",json!({"request_id":id,"usage":r.usage,"finish":r.finish,"reasoning_bytes":r.reasoning_bytes,"timings":r.timings,"visible_ms":r.visible_ms,"tool_ms":r.tool_ms}),false)?;
         if !closing {
             #[cfg(feature = "probe4")]
             if r.calls.len() == 1
@@ -329,5 +346,32 @@ fn only_main_work_requests_can_replace_a_checkpoint() {
         let mut req = json!({});
         checkpoint(&mut req, enabled, branch, closing);
         assert_eq!(req.get("native_checkpoint").is_some(), expected);
+    }
+}
+
+// RX 7900 XTX, Q8 at 500k, including the first short batch.
+const FIXED_US: u64 = 100_000;
+const TOKEN_US: u64 = 260;
+fn replay_us(tokens: u64) -> u64 {
+    if tokens == 0 {
+        0
+    } else {
+        FIXED_US.saturating_add(tokens.saturating_mul(TOKEN_US))
+    }
+}
+
+fn replay_interval(ms: u32) -> u64 {
+    (u64::from(ms) * 1000)
+        .saturating_sub(FIXED_US)
+        .div_ceil(TOKEN_US)
+        .max(1)
+}
+
+#[test]
+fn first_suffix_at_or_over_target() {
+    for ms in [1, 100, 101, 635, 1000, u32::MAX] {
+        let n = replay_interval(ms);
+        assert!(replay_us(n - 1) < u64::from(ms) * 1000);
+        assert!(replay_us(n) >= u64::from(ms) * 1000);
     }
 }

@@ -337,3 +337,40 @@ fn incremental_calls_cut_short() {
         assert_eq!(calls[0].arguments, "{\"content\":\"fn main() {");
     }
 }
+
+#[test]
+fn nested_tool_arguments_survive_every_byte_split() {
+    use serde_json::{Value, json};
+    let schema = json!([{"type":"function","function":{"name":"save","parameters":{"properties":{"data":{"type":"object"}}}}}]);
+    let value = json!({"name":"é🧑‍💻文","list":[[],["a}b[c]","\\\""]],"n":3.5});
+    let text = format!(
+        "<tool_call>\n<function=save>\n<parameter=data>\n{value}\n</parameter>\n</function>\n</tool_call>"
+    );
+    for split in 1..text.len() {
+        let mut p =
+            TextStream::new(false, vec![], ToolTypes::from_tools(&schema)).incremental(true);
+        let mut args = String::new();
+        let mut names = vec![];
+        for d in [
+            p.push(&text.as_bytes()[..split]),
+            p.push(&text.as_bytes()[split..]),
+            p.finish(),
+        ] {
+            assert!(
+                d.content.is_empty() && d.reasoning.is_empty(),
+                "split {split}"
+            );
+            for part in d.call_parts {
+                match part {
+                    CallPart::Start(n) => names.push(n),
+                    CallPart::Args(s) => args.push_str(&s),
+                }
+            }
+        }
+        assert_eq!(names, ["save"], "split {split}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&args).unwrap(),
+            json!({"data":value})
+        );
+    }
+}

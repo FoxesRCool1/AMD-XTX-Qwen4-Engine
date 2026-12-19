@@ -1,0 +1,37 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Single-f16 prefill. Keep the four wave32 reductions and multiplication
+// order of inc/gdn_gnorm.glsl. Write pack16 tiles, including the zero tail.
+#include "common.glsl"
+#extension GL_KHR_shader_subgroup_shuffle : require
+#include "pf.glsl"
+layout(local_size_x = 128) in;
+layout(push_constant, scalar) uniform P {
+    F32Buf o;
+    F32Buf z;
+    F32Buf gamma;
+    uint64_t y16;
+    float eps;
+    uint nr;
+} p;
+shared float part[4];
+void main() {
+    uint k = gl_GlobalInvocationID.x, t = gl_WorkGroupID.y;
+    uint dst = tile16(t, k, 256u);
+    if (t >= p.nr) {
+        put16(p.y16, 0ul, dst, 0.0);
+        return;
+    }
+    float v = p.o.v[4096u * t + k];
+    float ss = subgroupAdd(v * v);
+    if (subgroupElect()) part[gl_SubgroupID] = ss;
+    barrier();
+    float tot = part[0] + part[1] + part[2] + part[3];
+    float sc = 1.0 / sqrt(tot / 128.0 + p.eps);
+    float zz = p.z.v[12288u * t + k];
+    float y = v * sc * p.gamma.v[gl_LocalInvocationIndex] * (1.0 / (1.0 + exp(-zz)));
+    // Round y to f32 before converting to f16, as in the two-dispatch path.
+    // Without a lane exchange RADV fuses the last multiply into v_fma_mixlo_f16.
+    // Use the exchanged index too, without assuming a lane-to-thread mapping.
+    put16(p.y16, 0ul, subgroupShuffleXor(dst, 1u), subgroupShuffleXor(y, 1u));
+}

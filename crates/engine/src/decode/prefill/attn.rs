@@ -1,11 +1,13 @@
 //! Attention layer of a chunk.
 
 use super::*;
+mod selection;
 
 impl<'g> Decoder<'g> {
     /// Attention layer of a chunk: `mixed` → `out`; K/V cells, raw keys and pooled keys of the chunk's
     /// positions are appended first, then every token attends up to its own position. `ia` = the
     /// layer's index among the attention layers (0..10, for the selection dump).
+    /// Returns true if the stage counter was captured.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pf_attn(
         &self,
@@ -17,9 +19,11 @@ impl<'g> Decoder<'g> {
         nr: u32,
         pos0: u32,
         ia: usize,
-    ) {
+    ) -> bool {
+        r.section("dc3_layer");
         let a = &pf.a;
-        let (s, bytes) = attn_s(a.fam, pf_max() as u64, self.ctx);
+        let all = cache.tiered();
+        let (s, bytes) = attn_s(a.fam, pf_max() as u64, self.ctx, all);
         assert!(bytes <= a.fam_bytes);
         let g = &pf.gemm;
         // decoded weights, back to back
@@ -58,8 +62,8 @@ impl<'g> Decoder<'g> {
             role: "gemm_f16:attn_out",
             ty: w.out.ty,
             w: w.out.addr,
-            k: 4096,
-            rows: 2048,
+            k: ATTN_OUT.1,
+            rows: ATTN_OUT.0,
             wt: a.wbig,
             x16: s.o16,
             x16_lo: s.o16_lo,
@@ -68,44 +72,71 @@ impl<'g> Decoder<'g> {
             c: a.out,
             cs: 2048,
         };
+        r.phase("attn_decode");
         for p in &prods {
             self.pf_dec(r, pf, p);
         }
         r.barrier();
+        r.phase("attn_projection");
         for p in &prods {
             self.pf_mul(r, pf, p, n);
         }
         r.barrier();
         // Input projections have consumed their weights. Decode the output projection
         // into the same scratch while the attention input preparation runs.
+        r.phase("attn_decode");
         self.pf_dec(r, pf, &out);
-        let step = pf.pstep.addr;
+        r.phase("attn_prep");
+        let step = a.rounds;
         let rope_scale = self.rope_base.powf(-2.0 / 64.0);
-        r.dispatch(
-            self.k.attn.prep_k(cache.q8),
-            [23, nr, 1],
-            &PrepArgs {
-                step,
-                qf: s.qf,
-                kf: s.kf,
-                vf: s.vf,
-                ikf: s.ikf,
-                iqf: s.iqf,
-                qn: w.q_norm,
-                kn: w.k_norm,
-                iqn: w.iq_norm,
-                ikn: w.ik_norm,
-                q: s.q,
-                iq: s.iq,
-                kc: cache.k(),
-                vc: cache.v(),
-                ring: cache.ring(),
-                pooled: cache.pooled(),
-                eps: self.eps,
-                rope_scale,
-                mpos: self.k.attn.mpos,
-            },
-        );
+        let local = pf.pair.as_ref().and_then(|p| p.local.as_ref());
+        let index = self.sweep_index(ia);
+        let pooled = index.map_or(cache.pooled(), |(b, o)| b.addr + o);
+        let args = PrepArgs {
+            step,
+            qf: s.qf,
+            kf: s.kf,
+            vf: s.vf,
+            ikf: s.ikf,
+            iqf: s.iqf,
+            qn: w.q_norm,
+            kn: w.k_norm,
+            iqn: w.iq_norm,
+            ikn: w.ik_norm,
+            q: s.q,
+            iq: s.iq,
+            kc: local.map_or(cache.k(), |s| s.k),
+            vc: local.map_or(cache.v(), |s| s.v),
+            ring: pooled + u64::from(cache.ctx) * 64,
+            pooled,
+            eps: self.eps,
+            rope_scale,
+            mpos: self.k.attn.mpos,
+        };
+        if let Some(l) = local {
+            self.sweep_copy(r, ia, pos0, true);
+            r.phase("attn_prep");
+            args!(MappedPrep {
+                base: PrepArgs,
+                pin: u32,
+                layer: u32
+            });
+            r.dispatch(
+                &l.prep,
+                [if pf.xtx.is_some() { 24 } else { 23 }, nr, 1],
+                &MappedPrep {
+                    base: args,
+                    pin: l.pin,
+                    layer: ia as u32,
+                },
+            );
+        } else {
+            r.dispatch(
+                self.k.attn.prep_k(cache.q8),
+                [if pf.xtx.is_some() { 24 } else { 23 }, nr, 1],
+                &args,
+            );
+        }
         r.barrier();
         if let Some(split) = pf.score_mm {
             // the rounds read the indexer queries as f16 tiles (nothing else reads them)
@@ -116,12 +147,12 @@ impl<'g> Decoder<'g> {
         assert_eq!(CHUNK, 64);
         let deep = !self.k.attn.shallow();
         let rounds = nr.div_ceil(ATT_ROUND);
-        let ring_end = tier::ring_end(pos0, n);
+        let ring_end = pf.ring_end.unwrap_or_else(|| tier::ring_end(pos0, n));
         // TODO DC3: on a tiered cache `sel` has every column's selection; a deep chunk scores and selects
         // all rounds first, stages the layer's cold blocks once, then attends round by round
-        let all = staged(self.ctx);
-        let stage =
-            (pf.a.stage.as_ref()).filter(|_| pf.stage_on && deep && cache.q8 && pf.pair.is_some());
+        let stage = (pf.a.stage.as_ref()).filter(|_| {
+            local.is_none() && pf.stage_on && all && deep && cache.q8 && pf.pair.is_some()
+        });
         let sel_of = |b: u32| {
             s.sel
                 + if all {
@@ -136,6 +167,7 @@ impl<'g> Decoder<'g> {
                 pf,
                 &s,
                 cache,
+                ia,
                 b,
                 nr,
                 pos0,
@@ -145,11 +177,25 @@ impl<'g> Decoder<'g> {
                 stage,
             );
         };
+        let stats = pf
+            .pair
+            .as_ref()
+            .and_then(|p| p.stats.as_ref())
+            .filter(|_| deep && cache.q8);
+        if let Some(stats) = stats {
+            r.phase("diagnostic");
+            stats.begin(r, pf);
+        }
         for b in 0..rounds {
             self.pf_select(r, pf, &s, cache, b, nr, pos0, ia, sel_of(b));
             if stage.is_none() {
                 attend(r, b, None);
             }
+        }
+        #[cfg(all(test, feature = "kv-replay"))]
+        if ia == 9 && batch::sweep::variants::selected(pos0) {
+            assert!(all && nr == 2048);
+            batch::sweep::variants::capture(r, pf, &s);
         }
         if let Some(st) = stage {
             let pb = &pf.buf;
@@ -158,98 +204,41 @@ impl<'g> Decoder<'g> {
             pb.check_addr("stage count", st.count, 16);
             pb.check_addr("stage planes", st.sk, 2 * (st.sv - st.sk));
             pb.check_addr("selections", s.sel, nr as u64 * SEL_COL_BYTES);
+            r.phase("stage_clear");
             r.fill(pb, st.map - pb.addr, st.map_bytes, u32::MAX);
             r.fill(pb, st.count - pb.addr, 16, 0);
             r.barrier();
             let pair = pf.pair.as_ref().unwrap();
+            r.section("dc3_start");
+            r.phase("stage");
             pair.record_stage(r, cache, ring_end, s.sel, nr, st);
+            r.section("dc3_stage");
             r.barrier();
+            if pf.stage_samples.is_some() {
+                // Snapshot before scratch reuse. PLE finished at layer 1, before
+                // the first attention at layer 3. Its mapped input is now idle.
+                r.phase("diagnostic");
+                r.copy(pb, st.count - pb.addr, &pf.ple_emb, 4 * ia as u64, 4);
+            }
             for b in 0..rounds {
                 attend(r, b, Some(st));
             }
         }
+        if let Some(stats) = stats {
+            r.phase("diagnostic");
+            stats.finish(r, pf, stage, s.sel, ia, pos0, nr, ring_end);
+        }
+        // The last pf_attend barrier ends all reads of the stage before out writes
+        // to the mixer range again. The gated combine also consumed qf by now.
+        r.phase("attn_prep");
         g.record_pack(r, s.o, 4096, 4096, n, s.o16, s.o16_lo);
         r.barrier();
+        r.phase("attn_projection");
         self.pf_mul(r, pf, &out, n);
-    }
-
-    /// Indexer scores and top-k of attention round `b` (64 columns) into `sel`; the debug copy of them.
-    #[allow(clippy::too_many_arguments)]
-    fn pf_select(
-        &self,
-        r: &mut Recorder<'g>,
-        pf: &Prefill,
-        s: &AttnS,
-        cache: &AttnCache,
-        b: u32,
-        nr: u32,
-        pos0: u32,
-        ia: usize,
-        sel: u64,
-    ) {
-        let cols = ATT_ROUND.min(nr - b * ATT_ROUND);
-        let c0 = (b * ATT_ROUND) as u64;
-        let rstep = pf.pstep.addr + PS_ROUND + 16 * b as u64;
-        let blocks = cache.ctx / 4;
-        // complete blocks at the round's last position
-        let nv = (pos0 + b * ATT_ROUND + cols) / 4;
-        if let Some(split) = pf.score_mm {
-            self.k.attn.record_score_mm(
-                r,
-                rstep,
-                s.iq + c0 * 512 * 4,
-                cache.pooled(),
-                s.score,
-                blocks,
-                nv,
-                cols,
-                split,
-            );
-        } else {
-            r.dispatch(
-                &self.k.attn.score,
-                [nv.div_ceil(64).max(1), cols, 1],
-                &ScoreArgs {
-                    step: rstep,
-                    iq: s.iq + c0 * 512 * 4,
-                    pooled: cache.pooled(),
-                    score: s.score,
-                    scale: 1.0 / (128f32).sqrt(),
-                    stride: blocks,
-                },
-            );
+        if local.is_some() {
+            self.sweep_copy(r, ia, pos0 + nr, false);
         }
-        r.barrier();
-        let nsel = sel + TOP_BLOCKS as u64 * 4;
-        self.k
-            .attn
-            .record_topk_tier(r, rstep, s.score, sel, nsel, blocks, cols);
-        r.barrier();
-        #[cfg(feature = "qsa-trace")]
-        if let Some(d) = &self.qsa {
-            d.copy(
-                r,
-                &pf.buf,
-                ia,
-                Some(pos0 + c0 as u32),
-                cols,
-                s.q + c0 * 4096 * 4,
-                s.score,
-                sel,
-            );
-        }
-        if let Some(dump) = &self.pf_sel {
-            let at = sel_dump_at(ia, b as usize);
-            r.copy(
-                &pf.buf,
-                sel - pf.buf.addr,
-                dump,
-                at,
-                cols as u64 * SEL_COL_BYTES,
-            );
-            r.relabel("sel_dump");
-            r.barrier();
-        }
+        stats.is_some() || (stage.is_some() && pf.stage_samples.is_some())
     }
 
     /// Sparse attention and the gated combine of round `b` over the selection `sel`.
@@ -260,26 +249,28 @@ impl<'g> Decoder<'g> {
         pf: &Prefill,
         s: &AttnS,
         cache: &AttnCache,
+        ia: usize,
         b: u32,
         nr: u32,
         pos0: u32,
         ring_end: u32,
         deep: bool,
         sel: u64,
-        stage: Option<&pair::Stage>,
+        stage: Option<&Stage>,
     ) {
         let cols = ATT_ROUND.min(nr - b * ATT_ROUND);
         let c0 = (b * ATT_ROUND) as u64;
-        let rstep = pf.pstep.addr + PS_ROUND + 16 * b as u64;
+        let rstep = pf.a.rounds + 16 * b as u64;
         let mut chunks = N_CHUNKS;
         if let Some(pair) = pf.pair.as_ref().filter(|_| cache.q8) {
             chunks = pair::PARTIALS;
             let q = s.q + c0 * 4096 * 4;
             let end = pos0 + b * ATT_ROUND + cols;
             pair.record(
-                r, cache, deep, rstep, end, ring_end, sel, q, s.uni, s.part, cols, stage,
+                r, cache, ia, deep, rstep, end, ring_end, sel, q, s.uni, s.part, cols, stage,
             );
         } else {
+            r.phase("independent");
             let sparse = if cache.q8 && !pf.attn_f32 {
                 match &pf.attn_q8_ring {
                     Some(ring) if !self.k.attn.shallow() => ring,
@@ -318,6 +309,7 @@ impl<'g> Decoder<'g> {
             );
         }
         r.barrier();
+        r.phase("attn_combine");
         self.k.attn.record_combine_n(
             r,
             s.part,
@@ -328,68 +320,12 @@ impl<'g> Decoder<'g> {
         );
         r.barrier();
     }
-
-    /// Whether deep chunks on a tiered cache stage their cold cells (TODO DC3; the default, `PF_STAGE=0`
-    /// = off). Allocates the prefill scratch. The same bits either way.
-    pub fn set_pf_stage(&mut self, on: bool) -> Result<()> {
-        self.prefill_alloc()?;
-        self.pf.as_mut().unwrap().stage_on = on;
-        Ok(())
-    }
-
-    /// Debug (TODO DC3): the stage's slots, and the blocks the last staged layer of the last chunk
-    /// claimed (more than the slots: the rest were read from host memory). `None` without a stage.
-    pub fn pf_stage_count(&self) -> Result<Option<(u32, u32)>> {
-        let Some(pf) = self.pf.as_ref() else {
-            return Ok(None);
-        };
-        let Some(st) = pf.a.stage else {
-            return Ok(None);
-        };
-        let mut w = [0u8; 4];
-        self.gpu.download(&pf.buf, st.count - pf.buf.addr, &mut w)?;
-        Ok(Some((st.slots, u32::from_le_bytes(w))))
-    }
-
-    /// Debug (TODO DC1): from now on every prefill chunk also copies each round's selected blocks of
-    /// the 10 trunk attention layers into host memory ([`Decoder::pf_sel`]); `false` frees the buffer.
-    /// A copy and a barrier per round and layer: not for timing.
-    pub fn set_pf_sel_dump(&mut self, on: bool) -> Result<()> {
-        match (on, self.pf_sel.take()) {
-            (true, None) => self.pf_sel = Some(self.gpu.buffer(Heap::Host, sel_dump_at(10, 0))?),
-            (true, Some(b)) => self.pf_sel = Some(b),
-            (false, Some(b)) => self.gpu.free(b),
-            (false, None) => {}
-        }
-        Ok(())
-    }
-
-    /// The selections of the last prefill chunk ([`Decoder::set_pf_sel_dump`] before it): per real
-    /// token, per trunk attention layer, the selected blocks as top-k left them (all visible blocks when
-    /// there are at most [`TOP_BLOCKS`]); the open block's tail cells are not in it.
-    pub fn pf_sel(&self) -> Result<Vec<[Vec<u32>; 10]>> {
-        let buf = self.pf_sel.as_ref().expect("selection dump not enabled");
-        let mut b = vec![0u8; buf.size as usize];
-        self.gpu.download(buf, 0, &mut b)?;
-        let word = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-        Ok((0..self.pf_last.0 as usize)
-            .map(|c| {
-                std::array::from_fn(|ia| {
-                    let at = sel_dump_at(ia, c / ATT_ROUND as usize) as usize
-                        + c % ATT_ROUND as usize * SEL_COL_BYTES as usize;
-                    let n = word(at + 4 * TOP_BLOCKS as usize) as usize;
-                    assert!(n <= TOP_BLOCKS as usize, "{n} selected blocks");
-                    (0..n).map(|i| word(at + 4 * i)).collect()
-                })
-            })
-            .collect())
-    }
 }
 
 /// Bytes of one column in the round's selection scratch: [`TOP_BLOCKS`] block ids, the count, padding.
-const SEL_COL_BYTES: u64 = (TOP_BLOCKS as u64 + 4) * 4;
+pub(super) const SEL_COL_BYTES: u64 = (TOP_BLOCKS as u64 + 4) * 4;
 
 /// Offset of attention layer `ia`'s round `b` in the selection dump (`[layer][round][column]`).
-fn sel_dump_at(ia: usize, b: usize) -> u64 {
+pub(super) fn sel_dump_at(ia: usize, b: usize) -> u64 {
     ((ia * (pf_max() / ATT_ROUND) as usize + b) as u64) * ATT_ROUND as u64 * SEL_COL_BYTES
 }

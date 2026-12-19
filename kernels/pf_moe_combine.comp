@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// moe_combine for a slice of the output columns of an expert batch:
+//   out[c][i] = sum_n wts[c][n] ys[map[8c + n]][i - first] + sigmoid(sg[c]) sh[c][i],  first <= i < first + cols
+// The down product of a batch runs in slices so that `ys` fits where the experts' inputs were.
+// Grid: (cols / 256, tokens). `out` may be `sh` (each value is read before it is replaced).
+#include "common.glsl"
+layout(local_size_x = 256) in;
+layout(push_constant, scalar) uniform P {
+    F32Buf ys;   // f32[pair][cols]
+    F32Buf wts;  // f32[token][8]
+    F32Buf sh;   // f32[token][2048] shared expert output
+    F32Buf sg;   // f32[token][sg_stride] shared expert gate logit
+    F32Buf outv; // f32[token][2048]
+    U32Buf map;  // u32[token][8]: the slot's row in ys
+    uint sg_stride;
+    uint first;
+    uint cols;   // multiple of 256
+    uint pad;
+} p;
+void main() {
+    uint i = gl_GlobalInvocationID.x, c = gl_WorkGroupID.y;
+    float acc = 0.0;
+    [[unroll]] for (uint n = 0u; n < 8u; n++)
+        acc += p.wts.v[8u * c + n] * p.ys.v[p.map.v[8u * c + n] * p.cols + i];
+    float g = 1.0 / (1.0 + exp(-p.sg.v[c * p.sg_stride]));
+    uint o = 2048u * c + p.first + i;
+    p.outv.v[o] = acc + p.sh.v[o] * g;
+}

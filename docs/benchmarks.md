@@ -2,7 +2,56 @@
 
 [Current results](../README.md#performance) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
 
+## XTX prefill and long context
+
+The [Performance table](../README.md#performance) reports December 19 measurements
+on one 24 GB RX 7900 XTX with automatic clocks. The text-only server ran Qwen4-35B-A3B
+UD-IQ4_XS with Q8 KV, one sequence, eight host expert layers and speculation depth 2.
+V7 used 2,048-token F16 chunks and 8,192-token expert batches. The
+[guarded launcher](xtx-context-checks.md) checks memory before loading the model.
+
+| Rendered input | Window capacity | GPU KV ring | Output | Requests per row with V7 |
+| ---: | ---: | ---: | ---: | ---: |
+| 16,385 | 524,288 | 61,440 | 26–34 or 256 | 7 prompts × 2 orders |
+| 500,000 | 524,288 | 90,112 | 41 or 68 | 1 |
+| 1,000,000 | 1,048,576 | 65,536 | 41 | 1 |
+
+Input counts include template tokens. For the 16K rows, prefill processes 16,384
+positions and the first decode step consumes the final input token. Each rate and
+time is a separate median. The short and 256-token answers come from different
+prompt sets. The long inputs are individual cold requests from the same test suite.
+Their timings show capacity and latency on this setup. Both 500K answers contained
+errors, and the 1M answer used obsolete values for two records.
+[Capacity and retrieval tests](context-compression-report.md) cover the limitations.
+
+For the 256-token replies, we ran the same binary with V7 off, on, on and off.
+We reversed the prompt order for the second comparison. Within each pair, the
+input, output tokens and speculative decoding rounds matched. Each percentage
+below is the median of seven per-prompt changes relative to V7 off.
+
+| Workload | Run first | Prefill | Decode |
+| --- | --- | ---: | ---: |
+| Code | V7 off | +17.99% | −0.30% |
+| Code | V7 on | +18.44% | −0.11% |
+| Prose | V7 off | +17.59% | +0.06% |
+| Prose | V7 on | +17.97% | +0.42% |
+
+Cache reuse changes the workload. On the first follow-up to the 500K code prompt,
+500,067 of 500,084 input tokens came from cache. Decode for the 39-token reply
+fell by 6.73% with V7 off first and 4.49% with V7 on first. Across 15 repetitions
+of that same follow-up with V7 off first, the median paired change was −0.41%.
+
 ## How to read the results
+
+The earlier default build reached 331.9 tok/s median decode on the long prompt.
+This series used a different clock profile and included cached decode requests.
+
+| Prompt | Input tokens | Cold prefill | First token | Default decode | Sparse decode |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Copy | 1,307 | 5,244 tok/s | 257 ms | 298.6 tok/s | 306.4 tok/s |
+| Long | 19,505 | 5,155 tok/s | 3.79 s | 331.9 tok/s | 338.5 tok/s |
+| Reasoning | 407 | 3,574 tok/s | 121 ms | 311.5 tok/s | 319.7 tok/s |
+| 250K | 249,978 | 4,651 tok/s | 53.76 s | 267.6 tok/s | 271.3 tok/s |
 
 The December 12 text-only XTX runs used high clocks, Q8 K/V, F16 prefill, speculation
 depth 2, one sequence and no image projector. The server selected **2,048 tokens**
@@ -242,6 +291,38 @@ Decode speed depends on the text, because it sets how many speculated tokens are
 why the 64K prompt decodes faster than the short ones. A 262144 server is as fast as a 131072 one
 while the conversation is short, and slower past about 120K tokens, where it starts reading old K/V
 history from host memory.
+
+## CPU diagnostics
+
+The [CPU efficiency study](../research/2026-12-17-cpu-efficiency.md) covers
+polling versus blocking, tokenizer experiments and the remaining validation work.
+The Linux helpers in `tools/cpu` use the Python standard library. They read
+existing counters without starting a server, changing affinity or issuing requests.
+
+```sh
+python3 tools/cpu/discovery.py
+python3 tools/cpu/masks.py
+python3 tools/cpu/probe.py "$SERVER_PID" --seconds 10
+python3 -m unittest discover -s tools/cpu
+```
+
+Set `SERVER_PID` to the process to sample. Discovery reports the caller's
+allowed CPUs and visible cgroup v2 limits. CPU quota is in core equivalents
+and memory limits are in bytes. Hidden ancestors may impose further limits.
+The masks list uses allowed siblings and groups cores by L3 when available.
+
+The probe reports process CPU seconds across all threads. Divide by elapsed
+wall time for average cores used. The engine thread accounts for part of that
+total. Memory counters are in KiB. Missing counters appear as `null`.
+For a known token count, `probe.delta(before, after, tokens)` computes CPU
+seconds per thousand tokens across the whole window. Count concurrent clients
+together. The standalone sampler has no token count.
+
+For a streaming client, pass the response's byte lines and the request start
+from `time.monotonic_ns()` to `probe.parse_sse`. It reports first event,
+reasoning, visible content and tool latency separately in milliseconds.
+The reply hash covers text and tool arguments. Check generated IDs separately
+for token parity. Keep local measurements in `bench/results/cpu/`.
 
 ## Repository layout
 

@@ -5,6 +5,7 @@ use super::*;
 pub struct Kernel {
     pub(crate) pipeline: vk::Pipeline,
     pub name: &'static str,
+    pub(crate) shader: Option<std::sync::Arc<roofline::Shader>>,
 }
 
 /// Push-constant argument structs must be plain data: `#[repr(C)]`, only `u32`/`f32`/`u64` fields,
@@ -27,9 +28,11 @@ pub struct Recorder<'g> {
     pub(crate) bound: vk::Pipeline,
     #[cfg(feature = "transfer-profile")]
     pub(crate) copies: transfer::Copies,
+    pub(crate) rf: Option<Box<roofline::Trace>>,
     pub(crate) n_dispatch: usize,
     pub(crate) n_barrier: usize,
     pub(crate) span: bool,
+    pub(crate) sections: bool,
 }
 
 impl<'g> Recorder<'g> {
@@ -50,21 +53,40 @@ impl<'g> Recorder<'g> {
         };
     }
 
+    #[inline]
     fn after(&mut self, label: &'static str) {
         if self.timed {
-            self.labels.push(label);
-            self.marks.push(self.n_barrier);
-            let i = self.labels.len() as u32;
-            assert!(i < QUERY_COUNT, "too many timestamps in one recording");
-            unsafe {
-                self.gpu.device.cmd_write_timestamp2(
-                    self.cb,
-                    vk::PipelineStageFlags2::ALL_COMMANDS,
-                    self.gpu.query_pool,
-                    i,
-                )
-            };
+            self.label_stamp(label);
         }
+    }
+
+    /// End a labelled range in a diagnostic recording. Normal recordings emit
+    /// no commands here. Results use the existing post-fence timing path.
+    #[inline]
+    pub fn section(&mut self, label: &'static str) {
+        if self.sections {
+            self.label_stamp(label);
+        }
+    }
+
+    pub(crate) fn label_stamp(&mut self, label: &'static str) {
+        self.labels.push(label);
+        self.marks.push(self.n_barrier);
+        let i = self.labels.len() as u32;
+        // An oversized RF recording fails in finish(), before submission.
+        // Skip excess writes here so no invalid command enters the buffer.
+        if i >= QUERY_COUNT && self.rf.is_some() {
+            return;
+        }
+        assert!(i < QUERY_COUNT, "too many timestamps in one recording");
+        unsafe {
+            self.gpu.device.cmd_write_timestamp2(
+                self.cb,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+                self.gpu.query_pool,
+                i,
+            )
+        };
     }
 
     /// Gives the operation recorded last another label in the timings (a role of a shared kernel).
@@ -107,6 +129,11 @@ impl<'g> Recorder<'g> {
             d.cmd_dispatch(self.cb, groups[0], groups[1], groups[2]);
         }
         self.n_dispatch += 1;
+        if self.timed
+            && let Some(rf) = self.rf.as_mut()
+        {
+            rf.operation(k.name, Some(k), groups, 0);
+        }
         self.after(k.name);
     }
 
@@ -150,11 +177,24 @@ impl<'g> Recorder<'g> {
     /// Copies `size` bytes; both ranges must lie inside their buffers ([`Buffer::check`]).
     #[track_caller]
     pub fn copy(&mut self, src: &Buffer, src_off: u64, dst: &Buffer, dst_off: u64, size: u64) {
+        self.copy_bytes(src, src_off, dst, dst_off, size);
+    }
+
+    /// Return the size field of the Vulkan region that was actually recorded.
+    #[track_caller]
+    pub fn copy_bytes(
+        &mut self,
+        src: &Buffer,
+        src_off: u64,
+        dst: &Buffer,
+        dst_off: u64,
+        size: u64,
+    ) -> u64 {
         src.check("copy source", src_off, size);
         dst.check("copy destination", dst_off, size);
         let region = vk::BufferCopy {
-            src_offset: src_off,
-            dst_offset: dst_off,
+            src_offset: src.offset + src_off,
+            dst_offset: dst.offset + dst_off,
             size,
         };
         unsafe {
@@ -164,7 +204,13 @@ impl<'g> Recorder<'g> {
         };
         #[cfg(feature = "transfer-profile")]
         self.copies.add(src.heap, dst.heap, size);
+        if self.timed
+            && let Some(rf) = self.rf.as_mut()
+        {
+            rf.operation("copy", None, [0; 3], size);
+        }
         self.after("copy");
+        region.size
     }
 
     /// Fills `size` bytes (multiple of 4) at `offset` with the 32-bit pattern `value`; the range must
@@ -175,12 +221,20 @@ impl<'g> Recorder<'g> {
         unsafe {
             self.gpu
                 .device
-                .cmd_fill_buffer(self.cb, dst.buf, offset, size, value)
+                .cmd_fill_buffer(self.cb, dst.buf, dst.offset + offset, size, value)
         };
+        if self.timed
+            && let Some(rf) = self.rf.as_mut()
+        {
+            rf.operation("fill", None, [0; 3], size);
+        }
         self.after("fill");
     }
 
     pub fn finish(mut self) -> Result<Commands<'g>> {
+        if let Some(rf) = self.rf.as_mut() {
+            rf.finish(self.n_dispatch, self.n_barrier);
+        }
         if self.span {
             self.timed = true;
             self.after("span");
@@ -191,7 +245,8 @@ impl<'g> Recorder<'g> {
                 .end_command_buffer(self.cb)
                 .ctx("vkEndCommandBuffer")?
         };
-        Ok(Commands {
+        let cmd = Commands {
+            rf: self.rf,
             gpu: self.gpu,
             cb: self.cb,
             labels: self.labels,
@@ -201,7 +256,11 @@ impl<'g> Recorder<'g> {
             copies: self.copies,
             n_dispatch: self.n_dispatch,
             n_barrier: self.n_barrier,
-        })
+        };
+        if cmd.rf.is_some() {
+            check_query_budget(cmd.labels.len())?;
+        }
+        Ok(cmd)
     }
 }
 
@@ -214,6 +273,7 @@ pub struct Commands<'g> {
     pub(crate) timed: bool,
     #[cfg(feature = "transfer-profile")]
     pub(crate) copies: transfer::Copies,
+    pub(crate) rf: Option<Box<roofline::Trace>>,
     pub(crate) n_dispatch: usize,
     pub(crate) n_barrier: usize,
 }
@@ -265,4 +325,22 @@ impl Timings {
         m.sort_by(|a, b| b.1.total_cmp(&a.1));
         m
     }
+}
+
+fn check_query_budget(labels: usize) -> Result<()> {
+    // Stamp zero is recorded separately before the first dispatch.
+    if labels >= QUERY_COUNT as usize {
+        return Err(Error::Missing(format!(
+            "RF submission needs {} GPU queries, limit {QUERY_COUNT}",
+            labels.saturating_add(1)
+        )));
+    }
+    Ok(())
+}
+
+#[test]
+fn rf_query_limit_includes_open_and_close() {
+    assert!(check_query_budget(QUERY_COUNT as usize - 1).is_ok());
+    assert!(check_query_budget(QUERY_COUNT as usize).is_err());
+    assert!(check_query_budget(usize::MAX).is_err());
 }

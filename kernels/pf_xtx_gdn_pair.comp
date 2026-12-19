@@ -1,0 +1,102 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A07. Each wave holds four independent state rows. The pairwise variant
+// uses the two low bits of lane id to select a row as the reduction tree
+// contracts. Only enable where every output and state matches subgroupAdd.
+#include "common.glsl"
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_ballot : require
+layout(local_size_x_id=0) in;
+layout(constant_id=1) const uint KEY=0;
+layout(constant_id=2) const uint OUTPUT=0;
+layout(constant_id=3) const uint DEFER=0;
+layout(buffer_reference,scalar,buffer_reference_align=16) buffer V4Buf { vec4 v[]; };
+layout(push_constant, scalar) uniform P {
+    V4Buf s;
+    V4Buf qkv;
+    F32Buf ba;
+    F32Buf dt_bias;
+    F32Buf a;
+    V4Buf o;
+    uint n;
+    uint ba_stride;
+    uint n_all;
+    uint pad;
+} p;
+float compact_sum(vec4 x) {
+    uint lane=gl_SubgroupInvocationID;
+    // At level one even lanes own rows 0,2 and odd lanes rows 1,3.
+    bool odd=(lane&1u)!=0u;
+    vec2 cur=odd ? x.yw : x.xz;
+    vec2 adj=odd ? x.xz : x.yw;
+    vec2 p2=cur+subgroupShuffleXor(adj,1u);
+    // At level two lane i owns the sum of row i%4 in this four-lane group.
+    bool upper=(lane&2u)!=0u;
+    float p4=(upper?p2.y:p2.x)+subgroupShuffleXor(upper?p2.x:p2.y,2u);
+    p4+=subgroupShuffleXor(p4,4u);
+    p4+=subgroupShuffleXor(p4,8u);
+    return p4+subgroupShuffleXor(p4,16u);
+}
+vec4 reduce4(vec4 x,uint mode) {
+    if(mode==0u)return subgroupAdd(x);
+    if(mode==1u){
+        x+=subgroupShuffleXor(x,1u);
+        x+=subgroupShuffleXor(x,2u);
+        x+=subgroupShuffleXor(x,4u);
+        x+=subgroupShuffleXor(x,8u);
+        return x+subgroupShuffleXor(x,16u);
+    }
+    float y=compact_sum(x);
+    return vec4(subgroupBroadcast(y,0u),subgroupBroadcast(y,1u),
+                subgroupBroadcast(y,2u),subgroupBroadcast(y,3u));
+}
+void output_step(vec4 x,uint row,uint t,bool valid) {
+    uint lane=gl_SubgroupInvocationID;
+    if(OUTPUT==3u){
+        float value=compact_sum(x)*(1.0/sqrt(128.0));
+        if(valid && lane<4u) F32Buf(uint64_t(p.o)).v[t*4096u+row+lane]=value;
+    } else {
+        vec4 values=reduce4(x,OUTPUT)*(1.0/sqrt(128.0));
+        if(valid && lane==0u)p.o.v[t*1024u+row/4u]=values;
+    }
+}
+void main() {
+    uint j=gl_WorkGroupID.y;
+    uint lane=gl_SubgroupInvocationID;
+    uint off=(j%16u)*32u+lane;
+    uint row=j*128u+(gl_WorkGroupID.x*(gl_WorkGroupSize.x/32u)+gl_SubgroupID)*4u;
+    uint first=row*32u+lane;
+    vec4 s[4];
+    [[unroll]] for(uint r=0u;r<4u;r++)s[r]=p.s.v[first+r*32u];
+    vec4 nq,nk,nv,old=vec4(0.0);
+    float nb,na;
+    #define LOAD(t) \
+        nq=p.qkv.v[(t)*2048u+off]; \
+        nk=p.qkv.v[(t)*2048u+512u+off]; \
+        nv=p.qkv.v[(t)*2048u+1024u+row/4u]; \
+        nb=p.ba.v[(t)*p.ba_stride+j]; \
+        na=p.ba.v[(t)*p.ba_stride+32u+j];
+    LOAD(0u)
+    for(uint t=0u;t<p.n;t++){
+        vec4 q=nq,k=nk,v=nv,dots;
+        float beta=nb,decay=na;
+        uint next=min(t+1u,p.n-1u);
+        LOAD(next)
+        [[unroll]] for(uint r=0u;r<4u;r++){
+            s[r]*=decay;
+            dots[r]=dot(s[r],k);
+        }
+        vec4 kv=reduce4(dots,KEY);
+        if(DEFER!=0u) output_step(old,row,t-1u,t!=0u);
+        vec4 d=(v-kv)*beta;
+        [[unroll]] for(uint r=0u;r<4u;r++){
+            s[r]+=k*d[r];
+            old[r]=dot(s[r],q);
+        }
+        if(DEFER==0u)output_step(old,row,t,true);
+    }
+    if(DEFER!=0u)output_step(old,row,p.n-1u,true);
+    [[unroll]] for(uint r=0u;r<4u;r++)p.s.v[first+r*32u]=s[r];
+    if(lane==0u)
+        for(uint t=p.n;t<p.n_all;t++)p.o.v[t*1024u+row/4u]=vec4(0.0);
+}

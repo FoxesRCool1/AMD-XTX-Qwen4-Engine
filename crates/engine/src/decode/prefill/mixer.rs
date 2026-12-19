@@ -28,17 +28,30 @@ impl<'g> Decoder<'g> {
     pub(super) fn pf_dec(&self, r: &mut Recorder<'g>, pf: &Prefill, p: &Prod) {
         if !pf.exact {
             pf.gemm.record_decode(r, p.ty, p.w, p.k, p.rows, p.wt);
+            if r.rf_detail() {
+                r.relabel(p.role);
+                r.rf_mnk(p.rows, 0, p.k);
+            }
         }
     }
 
     /// The product itself: the f16 GEMM, or in exact mode f32 mat-vecs over 4 tokens at a time.
     pub(super) fn pf_mul(&self, r: &mut Recorder<'g>, pf: &Prefill, p: &Prod, n: u32) {
         if !pf.exact {
+            let original = pf
+                .xtx
+                .as_ref()
+                .and_then(|xtx| xtx.projection(p.role, n))
+                .map(|form| pf.gemm.form.replace(form));
             pf.gemm.hi_only.set(single_role(p.role));
             pf.gemm
                 .record_mul(r, p.wt, p.rows, p.k, p.x16, p.x16_lo, n, p.c, p.cs);
             pf.gemm.hi_only.set(false);
+            if let Some(form) = original {
+                pf.gemm.form.set(form);
+            }
             r.relabel(p.role);
+            r.rf_mnk(p.rows, n, p.k);
             return;
         }
         for c0 in (0..n as u64).step_by(4) {
@@ -130,6 +143,7 @@ impl<'g> Decoder<'g> {
                 s: pf.a.dsum,
             },
         );
+        r.rf_mnk(p.rows, n, p.k);
     }
 
     /// Mixer of a chunk: update `res` in place with the pending combine and write `mixed` and the
@@ -215,6 +229,7 @@ impl<'g> Decoder<'g> {
             );
             pf.gemm.hi_only.set(false);
             r.relabel(down.role);
+            r.rf_mnk(down.rows, n, down.k);
         }
         r.barrier();
         r.dispatch(
@@ -255,6 +270,7 @@ impl<'g> Decoder<'g> {
                     n_pad,
                 },
             );
+            r.rf_mnk(up.rows, n, up.k);
             return;
         }
         self.pf_mul(r, pf, &up, n);

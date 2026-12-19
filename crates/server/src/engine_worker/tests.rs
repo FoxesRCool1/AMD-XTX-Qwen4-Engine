@@ -80,6 +80,8 @@ fn budget_refusal_unloads_and_next_job_retries() {
             req: GenRequest {
                 scope: None,
                 checkpoint: false,
+                checkpoint_read_only: false,
+                checkpoint_interval: 0,
                 swarm_pair: None,
                 swarm: None,
                 cache_prompt: false,

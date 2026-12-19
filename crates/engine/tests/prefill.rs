@@ -17,6 +17,8 @@ use gpu::Gpu;
 use serde_json::json;
 use std::path::Path;
 
+#[path = "prefill/batch.rs"]
+mod batch;
 #[path = "prefill/boundary.rs"]
 mod boundary;
 
@@ -360,7 +362,7 @@ fn prefill_profile() {
     let ctx = env("PF_CTX", CTX as usize);
     let mtp = env("PF_MTP", 1);
     assert!(matches!(ctx, 65536 | 131072 | 262144) && mtp <= 1);
-    assert!((1..=engine::decode::pf_max() as usize).contains(&cn));
+    assert!((1..=engine::decode::pf_batch() as usize).contains(&cn));
     let chunks = env("PF_CHUNKS", 6);
     assert!(chunks > 0);
     let (wall_samples, gpu_samples) = match std::env::var("PF_SAMPLE_AT") {
@@ -389,6 +391,10 @@ fn prefill_profile() {
     }
     let sel_out = std::env::var_os("PF_SEL_OUT").map(|d| benchrun::repo().join(d));
     if let Some(d) = &sel_out {
+        assert!(
+            cn <= engine::decode::pf_max() as usize,
+            "PF_SEL_OUT needs single chunks"
+        );
         std::fs::create_dir_all(d).unwrap();
     }
     let prompt = std::env::var_os("PF_PROMPT").map_or_else(
@@ -399,6 +405,8 @@ fn prefill_profile() {
         .map_or_else(benchrun::default_model, |path| benchrun::repo().join(path));
     let kv_q8 = std::env::var("KV_Q8").is_ok_and(|v| v == "1");
     let prefill_env = [
+        "PF_MAX_TOK",
+        "PF_BATCH_TOK",
         "PF_F16",
         "PF_GDN_PREP",
         "PF_EXACT",
@@ -423,6 +431,7 @@ fn prefill_profile() {
                 "mtp": mtp == 1,
                 "chunk_tokens": cn,
                 "max_chunk_tokens": engine::decode::pf_max(),
+                "max_batch_tokens": engine::decode::pf_batch(),
                 "scratch_bytes": Decoder::prefill_plan_bytes(ctx as u32),
                 "wall_sample_depths": wall_samples.iter().map(|ch| ch * cn).collect::<Vec<_>>(),
                 "gpu_sample_depths": gpu_samples.iter().map(|ch| ch * cn).collect::<Vec<_>>(),

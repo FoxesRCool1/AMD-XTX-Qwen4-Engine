@@ -41,13 +41,7 @@ impl Flags<'_> {
         if let Some(value) = self.arg("--ctx") {
             opt.ctx = value
                 .parse()
-                .ok()
-                .filter(|n| matches!(n, 16384 | 32768 | 65536 | 98304 | 131072 | 262144))
-                .unwrap_or_else(|| {
-                    die(format!(
-                        "--ctx {value}: 16384, 32768, 65536, 98304, 131072 or 262144"
-                    ))
-                });
+                .unwrap_or_else(|_| die(format!("--ctx {value}: expected a token count")));
         }
         let kv = self.arg("--kv");
         opt.kv_q8 = args::kv_format(opt.ctx, kv.as_deref()).unwrap_or_else(|e| die(e));
@@ -60,6 +54,25 @@ impl Flags<'_> {
                 .unwrap_or_else(|| die(format!("--seqs {value}: 1 or 2")));
         }
         let ctx_class = opt.ctx;
+        let confirm = self.arg("--confirm-context");
+        if let Some(value) = &confirm
+            && (!matches!(ctx_class, 786432 | 1048576) || value.parse::<u32>() != Ok(ctx_class))
+        {
+            die("--confirm-context must match --ctx 786432 or 1048576".into());
+        }
+        args::check_context(
+            ctx_class,
+            opt.kv_q8,
+            opt.seqs,
+            self.flag("--experimental-context"),
+            self.flag("--print-plan") || confirm.is_some(),
+        )
+        .unwrap_or_else(|e| die(e));
+        if ctx_class > 262144
+            && let Ok(v) = std::env::var("KV_HOT")
+        {
+            args::kv_hot(ctx_class, &v).unwrap_or_else(|e| die(format!("KV_HOT: {e}")));
+        }
         args::check_ring(ctx_class, opt.kv_q8, self.flag("--kv-hot")).unwrap_or_else(|e| die(e));
         if let Some(value) = self.arg("--kv-hot") {
             if std::env::var_os("KV_HOT").is_some() {
@@ -68,6 +81,9 @@ impl Flags<'_> {
             opt.hot = args::kv_hot(ctx_class, &value).unwrap_or_else(|e| die(e));
         } else {
             (opt.ctx, opt.hot) = engine::decode::seq_room(ctx_class, opt.kv_q8, opt.seqs);
+            if opt.hot == 0 {
+                die("no room for a valid KV ring".into());
+            }
         }
         eprintln!(
             "crimson-server: --ctx {ctx_class}, KV {} ({}), {} sequence(s), {} tokens each, {} on GPU per sequence",
@@ -186,7 +202,7 @@ impl Flags<'_> {
         let cfg = vision::Config::from_gguf(&m).unwrap_or_else(|e| die(e.to_string()));
         // Validate against the smaller guaranteed plan before the GPU is opened.
         let chunk = engine::decode::Decoder::prefill_chunk().unwrap_or(1024);
-        let room = engine::decode::Decoder::prefill_plan(opt.ctx, chunk).bytes();
+        let room = engine::decode::Decoder::prefill_plan_for_ring(opt.ctx, opt.hot, chunk).bytes();
         let fits = |t: u32| engine::vit::work_bytes(&m, &cfg, t, engine::vit::Home::Stream) <= room;
         let image_cap = (1..=vision::MAX_TOKENS / 64)
             .rev()
@@ -245,6 +261,7 @@ impl Flags<'_> {
             p.call_depth = Some(engine::spec::Depth::Margins3(v.try_into().unwrap()));
         }
         app.chunk = opt.chunk.clone();
+        app.batch = opt.batch.clone();
         app.resources = opt.resources.clone();
         app.worker_epoch = opt.worker_epoch.clone();
         app.load_refused = opt.load_refused.clone();

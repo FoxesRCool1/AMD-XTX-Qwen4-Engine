@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// RF05. Same operands and eight FMAs per lane in either case. The chain
+// measures latency sensitivity with other waves still in flight.
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const uint SERIAL = 0u;
+layout(push_constant, scalar) uniform P { U32Buf dst; uint iters; uint seed; } p;
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    float a = uintBitsToFloat(p.seed), b = a - 1.0;
+    precise float v[8];
+    [[unroll]] for (uint j = 0u; j < 8u; ++j) {
+        v[j] = float((id & 255u) + 1u + j * 32u) / 256.0;
+    }
+    #define STEP(k) v[k] = fma(v[k], a, b)
+    [[dont_unroll]] for (uint i = 0u; i < p.iters; ++i) {
+        if (SERIAL == 0u) {
+            STEP(0); STEP(1); STEP(2); STEP(3);
+            STEP(4); STEP(5); STEP(6); STEP(7);
+        } else {
+            STEP(0); STEP(0); STEP(0); STEP(0);
+            STEP(0); STEP(0); STEP(0); STEP(0);
+        }
+    }
+    uint sum = 0u;
+    [[unroll]] for (uint j = 0u; j < 8u; ++j) sum += floatBitsToUint(v[j]);
+    p.dst.v[id] = sum;
+}

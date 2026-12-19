@@ -76,6 +76,15 @@ pub(super) fn timings(s: &GenStats) -> Value {
                 .collect::<serde_json::Map<_, _>>()
         }),
     });
+    if s.bridge_rounds > 0 || s.mtp_short > 0 || s.mtp_probes > 0 {
+        fields["speculation"] = json!({
+        "mtp_short": s.mtp_short,
+        "mtp_probes": s.mtp_probes,
+        "bridge_rounds": s.bridge_rounds,
+        "bridge_drafted": s.bridge_drafted,
+        "bridge_accepted": s.bridge_accepted,
+        });
+    }
     if let Some(stats) = &s.session.h20 {
         fields["h20"] = stats.clone();
     }
@@ -299,6 +308,35 @@ pub(super) async fn metrics(State(app): State<Arc<App>>) -> String {
         );
     }
     s
+}
+
+/// Report the actual resident prefill layout without loading a lazy decoder.
+pub(super) fn prefill_layout(app: &App, config: &mut Value) {
+    let active = app
+        .loaded
+        .load(Ordering::Acquire)
+        .then(|| app.chunk.load(Ordering::Relaxed))
+        .filter(|n| *n > 0);
+    if config.get("prefill_chunk_tokens").is_some()
+        && let Some(n) = active.or_else(engine::decode::Decoder::prefill_chunk)
+    {
+        config["prefill_chunk_tokens"] = json!(n);
+        let batch = match active {
+            Some(_) => app.batch.load(Ordering::Relaxed).max(n),
+            None => n,
+        };
+        config["prefill_batch_tokens"] = active.map_or(Value::Null, |_| json!(batch));
+        let ctx = app.ctx as u32;
+        let hardware = config["resources"]["hardware"].as_str();
+        let hot = config["kv_hot"]
+            .as_u64()
+            .map(|v| v as u32)
+            .unwrap_or_else(|| engine::attn::kv_hot(ctx, true));
+        let plan = engine::decode::Decoder::prefill_batch_plan_on(hardware, ctx, hot, n, batch);
+        let fast = hardware.map(|name| engine::decode::Decoder::xtx_prefill_for(name, n, batch));
+        config["xtx_prefill"] = json!(fast);
+        config["prefill_scratch_bytes"] = json!(plan.bytes());
+    }
 }
 
 #[cfg(test)]

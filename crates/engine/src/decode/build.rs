@@ -4,6 +4,15 @@ use super::*;
 mod pending;
 use crate::pending::Pending;
 
+fn check_layout(ctx: u32, hot: u32, q8: bool, seqs: usize) -> Result<()> {
+    if !crate::attn::valid_layout(ctx, hot, q8, seqs) {
+        return Err(gpu::Error::Missing(format!(
+            "unsupported decoder layout (ctx={ctx}, hot={hot}, q8={q8}, seqs={seqs})"
+        )));
+    }
+    Ok(())
+}
+
 impl<'g> Decoder<'g> {
     /// [`Decoder::with_vision`] with `seqs` resident sequences (TODO MA2, `decode/seat.rs`): each has
     /// `ctx` cells with `hot` of them on the card ([`crate::attn::seq_room`] shares out what one
@@ -22,11 +31,7 @@ impl<'g> Decoder<'g> {
         vision: bool,
         seqs: usize,
     ) -> Result<Decoder<'g>> {
-        assert!(seqs >= 1, "resident sequences");
-        assert!(
-            hot == ctx || (hot < ctx && hot >= crate::attn::HOT_MIN && hot.is_multiple_of(1024)),
-            "ring of {hot} cells"
-        );
+        check_layout(ctx, hot, kv_q8, seqs)?;
         let free = |b| gpu.free(b);
         let arena = |size| {
             gpu.arena(Heap::Device, size)
@@ -84,12 +89,22 @@ impl<'g> Decoder<'g> {
                 v.into_iter().rev().for_each(free)
             })
         };
+        let sweep = prefill::sweep::Pool::allocate(gpu, ctx, hot, kv_q8, seqs, vision)?
+            .map(|s| Pending::new(s, |s| gpu.free(s.buf)));
         let mut caches = buffers();
         let mut hosts = buffers();
         let mut slotbufs = buffers();
         // one cache: its block on the card and, tiered, its host block
         let mut cache = |caches: &mut Vec<Buffer>| -> Result<AttnCache> {
-            let b = gpu.buffer(Heap::Device, AttnCache::bytes_hot(ctx, kv_q8, hot))?;
+            let size = AttnCache::bytes_hot(ctx, kv_q8, hot);
+            let b = match &sweep {
+                Some(pool) if caches.len() < N_LAYER / 4 => {
+                    // SAFETY: the decoder (or rollback guard) keeps the owner
+                    // alive through the last use of every cache view.
+                    unsafe { pool.buf.device_view(caches.len() as u64 * size, size) }
+                }
+                _ => gpu.buffer(Heap::Device, size)?,
+            };
             let mut c = AttnCache {
                 ctx,
                 base: b.addr,
@@ -214,6 +229,7 @@ impl<'g> Decoder<'g> {
             scratch: scratch.commit(),
             states: states.commit(),
             caches: caches.commit(),
+            sweep: sweep.map(Pending::commit),
             cmd: None,
             timed,
             span: false,
@@ -228,6 +244,7 @@ impl<'g> Decoder<'g> {
             cmd_mtp: None,
             ws,
             wscratch: wscratch.commit(),
+            wide: None,
             gdn_stores,
             ple_store,
             cmd_win: [None, None, None, None],
@@ -248,6 +265,7 @@ impl<'g> Decoder<'g> {
             slot_free: Vec::new(),
             pf: None,
             pf_last: (0, 0),
+            ahead: Vec::new(),
             trace: Default::default(),
             pf_sel: None,
             split: None,
@@ -291,6 +309,7 @@ fn step_scratch(ab: impl IntoIterator<Item = u64>) -> u64 {
 /// Requested bytes for the shared decoder and its resident seats prior to
 /// prefill, shortlist and host checkpoint allocations (text worker).
 pub fn text_buffers(ctx: u32, hot: u32, q8: bool, seqs: usize) -> Result<u64> {
+    check_layout(ctx, hot, q8, seqs)?;
     let seats = seqs as u64;
     let n = (0..N_LAYER).filter(|&i| !is_attn(i)).count() as u64;
     let slots = crate::attn::seq_slots(ctx, hot, seqs);

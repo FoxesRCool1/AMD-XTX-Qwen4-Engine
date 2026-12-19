@@ -21,9 +21,14 @@ impl Folder {
     }
 
     fn server(&self) -> Command {
+        let mut cmd = self.command();
+        cmd.arg("--print-config");
+        cmd
+    }
+
+    fn command(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_crimson-server"));
         cmd.current_dir(&self.0)
-            .arg("--print-config")
             .env("HOME", &self.0)
             .env("XDG_DATA_HOME", self.0.join("share"));
         for k in [
@@ -33,6 +38,8 @@ impl Folder {
             "AMD_ENGINE_DEVICE_KEEP_MIB",
             "PF_F16",
             "PF_MAX_TOK",
+            "PF_BATCH_TOK",
+            "PF_XTX_PREFILL",
             "KV_HOT",
             "KV_SLOTS",
         ] {
@@ -282,4 +289,188 @@ fn memory_limits_validate_before_upload_and_cli_wins() {
         }
     }
     assert!(error(dir.server().env(keep, "63")).contains(keep));
+}
+
+#[test]
+fn routed_batch_respects_heap_ring_format_and_chunk_limits() {
+    let Some(source) = locate::model().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    let dir = Folder::new("batch-plan");
+    dir.pair("model", &source);
+    let heap = dir.0.join("heap.json");
+    let gib = 1u64 << 30;
+    let run = |batch: &str, hot: &str, format: &str, chunk: &str, bytes: u64| {
+        let local = serde_json::json!({"index":0,"size":24*gib,"budget":bytes,"usage":0});
+        fs::write(
+            &heap,
+            serde_json::json!({"name":"AMD Radeon RX 7900 XTX (RADV NAVI31)",
+            "device":local,"bar":local,"ram":64*gib,
+            "host":{"index":1,"size":32*gib,"budget":32*gib,"usage":0}})
+            .to_string(),
+        )
+        .unwrap();
+        let mut plan = dir.command();
+        config(
+            plan.args([
+                "--print-plan",
+                "--ctx",
+                "262144",
+                "--kv",
+                "q8",
+                "--kv-hot",
+                hot,
+                "--prefill",
+                format,
+                "--heap-snapshot",
+            ])
+            .arg(&heap)
+            .env("PF_MAX_TOK", chunk)
+            .env("PF_BATCH_TOK", batch),
+        )
+    };
+    let wide = run("auto", "65536", "f16", "2048", 24 * gib);
+    assert_eq!(wide["batch"], 8192);
+    let need = wide["need"]["device"].as_u64().unwrap();
+    assert_eq!(run("8192", "65536", "f16", "2048", need)["batch"], 8192);
+    assert_eq!(run("8192", "65536", "f16", "2048", need - 1)["batch"], 4096);
+    for (batch, hot, format, chunk, expected) in [
+        ("auto", "65536", "f16", "1024", 1024),
+        ("0", "65536", "f16", "2048", 2048),
+        ("8192", "14336", "f16", "2048", 4096),
+        ("8192", "10240", "f16", "2048", 2048),
+        ("8192", "65536", "split", "2048", 2048),
+        ("8192", "65536", "dense", "2048", 2048),
+        ("4096", "65536", "f16", "1024", 4096),
+    ] {
+        assert_eq!(run(batch, hot, format, chunk, 24 * gib)["batch"], expected);
+    }
+    for bad in ["", "-1", "1", "2048", "8193", "4294967296"] {
+        assert!(error(dir.server().env("PF_BATCH_TOK", bad)).contains("PF_BATCH_TOK"));
+    }
+}
+
+#[test]
+fn experimental_context_admission_precedes_device_access() {
+    let Some(source) = locate::model().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    let dir = Folder::new("long-context");
+    dir.pair("long", &source);
+    for (n, mib) in [
+        (393216, 4488),
+        (524288, 5984),
+        (786432, 8976),
+        (1048576, 11968),
+    ] {
+        let start = || {
+            let mut s = dir.server();
+            s.args(["--ctx", &n.to_string(), "--experimental-context"]);
+            if n > 524288 {
+                s.args(["--confirm-context", &n.to_string()]);
+            }
+            s
+        };
+        if n > 524288 {
+            let other = if n == 786432 { "1048576" } else { "786432" };
+            let mut plain = dir.server();
+            plain.args(["--ctx", &n.to_string(), "--experimental-context"]);
+            assert!(error(&mut plain).contains("--confirm-context"));
+            assert!(error(plain.args(["--confirm-context", other])).contains("--confirm-context"));
+        }
+        let v = config(&mut start());
+        assert_eq!(v["ctx"], n);
+        assert_eq!(v["seq_ctx"], n);
+        assert_eq!(v["resident_host_kv_bytes"], (mib as u64) << 20);
+        assert_eq!(v["kv"], "q8_0");
+        assert_eq!(v["seqs"], 1);
+        assert_eq!(v["experimental_context"], true);
+        assert!(v["trained_context"].as_u64().unwrap() >= n as u64);
+        assert_eq!(v["capacity_test"], n > 524288);
+        assert!(
+            error(dir.server().args(["--ctx", &n.to_string()])).contains("--experimental-context")
+        );
+        assert!(error(start().args(["--seqs", "2"])).contains("--seqs 1"));
+        assert!(error(start().args(["--kv", "f16"])).contains("--kv q8"));
+        assert!(error(start().env("KV_HOT", n.to_string())).contains("KV_HOT"));
+        assert_eq!(
+            config(start().args(["--kv-hot", &(n - 1024).to_string()]))["kv_hot"],
+            n - 1024
+        );
+    }
+}
+
+#[test]
+fn xtx_prefill_is_the_device_default_and_can_be_disabled() {
+    let Some(source) = locate::model().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    let dir = Folder::new("xtx-default-plan");
+    dir.pair("model", &source);
+    let heap = dir.0.join("heap.json");
+    let gib = 1u64 << 30;
+    let run = |device: &str, overrides: &[(&str, &str)]| {
+        let local = serde_json::json!({"index":0,"size":24*gib,"budget":24*gib,"usage":0});
+        fs::write(
+            &heap,
+            serde_json::json!({"name":device,"device":local,"bar":local,"ram":64*gib,
+            "host":{"index":1,"size":32*gib,"budget":32*gib,"usage":0}})
+            .to_string(),
+        )
+        .unwrap();
+        config(
+            dir.command()
+                .args([
+                    "--print-plan",
+                    "--ctx",
+                    "262144",
+                    "--kv",
+                    "q8",
+                    "--kv-hot",
+                    "65536",
+                    "--heap-snapshot",
+                ])
+                .arg(&heap)
+                .envs(overrides.iter().copied()),
+        )
+    };
+    let xtx = "AMD Radeon RX 7900 XTX (RADV NAVI31)";
+    let fast = run(xtx, &[]);
+    assert_eq!(fast["chunk"], 2048);
+    assert_eq!(fast["batch"], 8192);
+    assert_eq!(fast["xtx_prefill"], true);
+    let rollback = run(xtx, &[("PF_XTX_PREFILL", "0")]);
+    assert_eq!(rollback["batch"], 2048);
+    assert_eq!(rollback["xtx_prefill"], false);
+    let off = run(xtx, &[("PF_BATCH_TOK", "8192"), ("PF_XTX_PREFILL", "0")]);
+    assert_eq!(off["batch"], 8192);
+    assert_eq!(off["xtx_prefill"], false);
+    assert!(
+        fast["buffers"]["prefill"].as_u64().unwrap() > off["buffers"]["prefill"].as_u64().unwrap()
+    );
+    for model in ["AMD Radeon RX 7900 XT", "AMD Radeon AI PRO R9700"] {
+        let ordinary = run(model, &[]);
+        assert_eq!(ordinary["batch"], ordinary["chunk"]);
+        assert_eq!(ordinary["xtx_prefill"], false);
+        let explicit = run(
+            model,
+            &[
+                ("PF_BATCH_TOK", "8192"),
+                ("PF_MAX_TOK", "2048"),
+                ("PF_XTX_PREFILL", "1"),
+            ],
+        );
+        assert_eq!(explicit["xtx_prefill"], false);
+        assert_eq!(explicit["buffers"]["prefill"], off["buffers"]["prefill"]);
+    }
+    for (key, value) in [
+        ("PF_BATCH_TOK", "0"),
+        ("PF_BATCH_TOK", "4096"),
+        ("PF_MAX_TOK", "1024"),
+        ("PF_F16", "dense"),
+        ("PF_HC_FUSE", "0"),
+    ] {
+        assert_eq!(run(xtx, &[(key, value)])["xtx_prefill"], false);
+    }
+    assert!(error(dir.server().env("PF_XTX_PREFILL", "no")).contains("PF_XTX_PREFILL"));
 }

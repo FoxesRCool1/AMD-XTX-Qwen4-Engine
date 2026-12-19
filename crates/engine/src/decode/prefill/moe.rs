@@ -37,82 +37,25 @@ impl<'g> Decoder<'g> {
         let (s, bytes) = moe_s(a.fam, pf_max() as u64, a.wbig, pf.exp_split);
         assert!(bytes <= a.fam_bytes);
         let (g, mv) = (&pf.gemm, &self.k.mv);
-        let mut wb = Bump(a.wbig);
-        let w_router = wb.take(pf.gemm.w_scratch(256, 2048));
-        let w_sg = wb.take(pf.gemm.w_scratch(FF, 2048));
-        let w_su = wb.take(pf.gemm.w_scratch(FF, 2048));
-        let w_gi = wb.take(pf.gemm.w_scratch(1, 2048));
-        let w_sd = wb.take(pf.gemm.w_scratch(2048, FF));
-        assert_eq!(wb.0 - a.wbig, moe_weight_bytes(g.split));
-        let mixed = |role, m: &crate::moe::Mat, rows, wt, c, cs| Prod {
-            role,
-            ty: m.ty,
-            w: m.addr,
-            k: 2048,
-            rows,
-            wt,
-            x16: a.mixed16,
-            x16_lo: a.mixed16_lo,
-            x32: a.mixed,
-            xs: 2048,
-            c,
-            cs,
-        };
-        let first = [
-            mixed("gemm_f16:router", &w.router, 256, w_router, s.logits, 256),
-            mixed("gemm_f16:sh_gate", &w.sh_gate, FF, w_sg, s.sg, FF),
-            mixed("gemm_f16:sh_up", &w.sh_up, FF, w_su, s.su, FF),
-            mixed("gemm_f16:sh_gin", &w.sh_gate_inp, 1, w_gi, s.sgate, 64),
-        ];
-        let sd = Prod {
-            role: "gemm_f16:sh_down",
-            ty: w.sh_down.ty,
-            w: w.sh_down.addr,
-            k: FF,
-            rows: 2048,
-            wt: w_sd,
-            x16: s.sh16,
-            x16_lo: s.sh16_lo,
-            x32: s.sh,
-            xs: FF,
-            // The final combine reads each shared-expert value before replacing it.
-            c: a.out,
-            cs: 2048,
-        };
-        for p in first.iter().chain([&sd]) {
-            self.pf_dec(r, pf, p);
-        }
-        r.barrier();
-        for p in &first {
-            self.pf_mul(r, pf, p, padded);
-        }
-        r.barrier();
-        r.dispatch(
-            &self.k.moe.route,
-            [n, 1, 1],
-            &RouteArgs {
-                logits: s.logits,
-                ids: s.ids,
-                wts: s.wts,
-            },
-        );
-        let swiglu = |r: &mut Recorder<'g>, g: u64, u: u64, h: u64, cnt: u32| {
-            r.dispatch(
-                &self.k.moe.swiglu,
-                [cnt / 256, 1, 1],
-                &SwigluArgs {
-                    g,
-                    u,
-                    h,
-                    n: cnt,
-                    pad: 0,
-                },
-            )
-        };
-        swiglu(r, s.sg, s.su, s.sh, n * FF);
-        r.barrier();
-        g.record_pack(r, s.sh, FF, FF, n, s.sh16, s.sh16_lo);
+        let sd = self.pf_moe_dense(r, pf, w, &s, padded, n);
         let exp_kernel = |ty: GgmlType| pf.exp.iter().find(|e| e.0 == ty).map(|e| &e.1);
+        let combine = |r: &mut Recorder<'g>, map: u64| {
+            r.phase("moe_combine");
+            r.dispatch(
+                &self.k.moe.combine,
+                [8, n, 1],
+                &MoeCombineArgs {
+                    ys: s.ys,
+                    wts: s.wts,
+                    sh: a.out,
+                    sg: s.sgate,
+                    out: a.out,
+                    sg_stride: 64,
+                    pad: 0,
+                    map,
+                },
+            );
+        };
         let kernels = (
             exp_kernel(w.gate.ty),
             exp_kernel(w.up.ty),
@@ -122,6 +65,7 @@ impl<'g> Decoder<'g> {
             (Some(a), Some(b), Some(c)) if !pf.moe_mv => (a, b, c),
             _ => {
                 // routed experts as f32 mat-vecs over the hit lists (slot = token × 8 + hit)
+                r.phase("moe_gate_up");
                 let gu = |m: &crate::moe::Mat| Batch {
                     slots: n * N_USED,
                     ids: s.ids,
@@ -144,8 +88,9 @@ impl<'g> Decoder<'g> {
                 mv.record_batch(r, w.up.ty, w.up.addr, 2048, FF, a.mixed, s.u, &gu(&w.up));
                 r.barrier();
                 self.pf_mul(r, pf, &sd, padded);
-                swiglu(r, s.g, s.u, s.h, n * N_USED * FF);
+                self.pf_swiglu(r, s.g, s.u, s.h, n * N_USED * FF);
                 r.barrier();
+                r.phase("moe_down");
                 mv.record_batch(
                     r,
                     w.down.ty,
@@ -164,26 +109,14 @@ impl<'g> Decoder<'g> {
                     },
                 );
                 r.barrier();
-                r.dispatch(
-                    &self.k.moe.combine,
-                    [8, n, 1],
-                    &MoeCombineArgs {
-                        ys: s.ys,
-                        wts: s.wts,
-                        sh: a.out,
-                        sg: s.sgate,
-                        out: a.out,
-                        sg_stride: 64,
-                        pad: 0,
-                        map: 0,
-                    },
-                );
+                combine(r, 0);
                 return;
             }
         };
         // Expert GEMM (TODO 7.3): slots grouped by expert, each expert decoded once for all its tokens.
         let pairs = max_pairs(n);
         let items = max_items(n);
+        r.phase("moe_sort");
         r.dispatch(
             &pf.sort,
             [1, 1, 1],
@@ -199,6 +132,7 @@ impl<'g> Decoder<'g> {
             },
         );
         r.barrier();
+        r.phase("moe_gather");
         r.dispatch(
             &pf.gather,
             [pairs * 128 / 256, 1, 1],
@@ -213,6 +147,7 @@ impl<'g> Decoder<'g> {
                 pad: 0,
             },
         );
+        r.phase("moe_shared");
         self.pf_mul(r, pf, &sd, padded);
         r.barrier();
         let exp = |r: &mut Recorder<'g>,
@@ -261,23 +196,9 @@ impl<'g> Decoder<'g> {
                 && w.gate.stride == w.up.stride
                 && exp_fuse(pf.exp_split)
         });
+        r.phase("moe_gate_up");
         if let Some((k, groups)) = gu {
-            r.dispatch(
-                k,
-                [items, *groups, 1],
-                &ExpGuArgs {
-                    wg: w.gate.addr,
-                    wu: w.up.addr,
-                    w_stride: w.gate.stride,
-                    items: s.items,
-                    b: s.x16p,
-                    h: s.h16,
-                    row_bytes: w.gate.ty.row_bytes(2048) as u32,
-                    k: 2048,
-                    rows: FF,
-                    pad: 0,
-                },
-            );
+            self.pf_gate_up(r, k, [items, *groups, 1], w, s.items, s.x16p, s.h16);
         } else {
             exp(
                 r,
@@ -318,7 +239,7 @@ impl<'g> Decoder<'g> {
                     );
                 }
                 false => {
-                    swiglu(r, s.g, s.u, s.h, pairs * FF);
+                    self.pf_swiglu(r, s.g, s.u, s.h, pairs * FF);
                     r.barrier();
                     g.record_pack_as(r, s.h, FF, FF, pairs, s.h16, s.h16_lo, pf.exp_split);
                 }
@@ -342,6 +263,7 @@ impl<'g> Decoder<'g> {
             );
         }
         r.barrier();
+        r.phase("moe_down");
         match int2 {
             // exact integer weights, two products (TODO X1)
             Some(e) => r.dispatch(
@@ -373,20 +295,7 @@ impl<'g> Decoder<'g> {
             ),
         }
         r.barrier();
-        r.dispatch(
-            &self.k.moe.combine,
-            [8, n, 1],
-            &MoeCombineArgs {
-                ys: s.ys,
-                wts: s.wts,
-                sh: a.out,
-                sg: s.sgate,
-                out: a.out,
-                sg_stride: 64,
-                pad: 0,
-                map: s.pair_of_slot,
-            },
-        );
+        combine(r, s.pair_of_slot);
     }
 }
 

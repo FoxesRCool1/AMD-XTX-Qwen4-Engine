@@ -153,7 +153,8 @@ fn git() -> Value {
     })
 }
 
-fn sha256_stdin(data: &[u8]) -> Option<String> {
+/// Hash an in-memory benchmark fixture without the shard metadata cache.
+pub fn sha256_stdin(data: &[u8]) -> Option<String> {
     use std::process::{Command, Stdio};
     let mut c = Command::new("sha256sum")
         .stdin(Stdio::piped())

@@ -218,6 +218,11 @@ fn scripted(
                 round_ms: vec![5.0, 7.0, 6.0, 9.0, 6.5],
                 host_us: vec![("ple", 21.04), ("trunk_wait", 4012.5)],
                 short_miss: 1,
+                mtp_short: 0,
+                mtp_probes: 0,
+                bridge_rounds: 0,
+                bridge_drafted: 0,
+                bridge_accepted: 0,
                 image_n: req.images.len(),
                 image_encoded: req.images.len(),
                 image_s: 0.125,
@@ -2018,10 +2023,81 @@ async fn worker_loss_drains_pending_requests() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
+/// No model files or GPU required. Only admitted jobs reach the worker.
+#[tokio::test]
+async fn experimental_output_reserve_is_checked_before_dispatch() {
+    for ctx in [393216, 524288, 786432, 1048576] {
+        let r = scripted(
+            fixture::model(),
+            ctx,
+            "ok",
+            Duration::from_secs(3),
+            None,
+            false,
+        );
+        let mut body = json!({"messages":user("boundary")});
+        let (status, initial) = chat(&r, body.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        let room = ctx - initial["usage"]["prompt_tokens"].as_u64().unwrap() as usize;
+        for key in ["max_completion_tokens", "max_tokens", "n_predict"] {
+            for n in [room + 1, usize::MAX, room, room - 1] {
+                body[key] = json!(n);
+                let (status, result) = chat(&r, body.clone()).await;
+                if n > room {
+                    assert_eq!(status, StatusCode::BAD_REQUEST);
+                    assert_eq!(result["error"]["type"], "exceed_context_size_error");
+                } else {
+                    assert_eq!(status, StatusCode::OK);
+                }
+            }
+            body.as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(
+            r.script.lock().unwrap().max_tokens,
+            [room, room, room - 1, room, room - 1, room, room - 1]
+        );
+    }
+}
+
+#[tokio::test]
+async fn rendered_boundaries_include_the_last_input_and_one_output() {
+    // Use the byte tokenizer so these checks run without a model installation.
+    let ctx = 524288;
+    let r = scripted(
+        fixture::model(),
+        ctx,
+        "ok",
+        Duration::from_secs(3),
+        None,
+        false,
+    );
+    let req = |n, max| json!({"messages":user(&"a".repeat(n)), "max_tokens":max});
+    let (_, first) = chat(&r, req(1, 1)).await;
+    let overhead = first["usage"]["prompt_tokens"].as_u64().unwrap() as usize - 1;
+    let mut dispatched = 1;
+    for boundary in [90112, 262144, ctx] {
+        for n in boundary - 1..=boundary + 1 {
+            let (status, reply) = chat(&r, req(n - overhead, 1)).await;
+            if n < ctx {
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(reply["usage"]["prompt_tokens"], n);
+                dispatched += 1;
+            } else {
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(reply["error"]["type"], "exceed_context_size_error");
+            }
+        }
+    }
+    assert_eq!(chat(&r, req(1, 1)).await.0, StatusCode::OK);
+    assert_eq!(r.script.lock().unwrap().prompts.len(), dispatched + 1);
+}
+
 /// Filling one conversation must never spend another one's context allowance.
 #[tokio::test]
 async fn last_context_position_and_independent_child() {
-    for ctx in [65536, 131072, 262144] {
+    for ctx in [
+        16384, 32768, 65536, 98304, 131072, 262144, 393216, 524288, 786432, 1048576,
+    ] {
         let Some(r) = rig(ctx, "One two three.") else {
             return;
         };
@@ -2029,13 +2105,20 @@ async fn last_context_position_and_independent_child() {
         let (s, short) = chat(&r, request(1)).await;
         assert_eq!(s, StatusCode::OK);
         let overhead = short["usage"]["prompt_tokens"].as_u64().unwrap() as usize - 1;
-        let (s, last) = chat(&r, request(ctx - overhead - 1)).await;
+        let mut final_position = request(ctx - overhead - 1);
+        if ctx > 262144 {
+            final_position["max_tokens"] = json!(1);
+        }
+        let (s, last) = chat(&r, final_position).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(last["usage"]["prompt_tokens"], ctx - 1);
         assert_eq!(last["choices"][0]["finish_reason"], "length");
         let (s, full) = chat(&r, request(ctx - overhead)).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert_eq!(full["error"]["type"], "exceed_context_size_error");
+        let (s, over) = chat(&r, request(ctx - overhead + 1)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(over["error"]["type"], "exceed_context_size_error");
         let (s, child) = chat(&r, request(2)).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(child["usage"]["prompt_tokens"], overhead + 2);

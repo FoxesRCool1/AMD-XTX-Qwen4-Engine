@@ -242,7 +242,7 @@ impl<'g> Decoder<'g> {
         Ok((r.finish()?, s.res[cur]))
     }
 
-    /// Verify window (TODO 6.3): decodes `toks` (1..=4 tokens) at positions `pos ..` in one step, as if
+    /// Verify up to [`Decoder::verify_cols`] tokens at positions `pos ..` in one step, as if
     /// they were decoded one by one, and samples after each of them (`params[c]` for column c). `ples` =
     /// the gathered PLE embeddings of the columns (2048 floats each). The attention caches are appended,
     /// but GDN states, conv windows and the PLE history stay at the committed sequence: call
@@ -256,6 +256,9 @@ impl<'g> Decoder<'g> {
         params: &[SampleParams],
     ) -> Result<(Vec<Pick>, Option<gpu::Timings>)> {
         assert_eq!(params.len(), toks.len());
+        if toks.len() > MAX_COLS {
+            return self.wide_run(toks, pos, ples, params);
+        }
         let t = self.window_run(toks, pos, ples, Some(params))?;
         // SAFETY: the GPU is idle between steps (run waits for completion).
         let b = unsafe { self.step.bytes_mut() };
@@ -273,6 +276,9 @@ impl<'g> Decoder<'g> {
     /// [`Decoder::window`] reads only the head).
     pub fn window_out(&mut self, col: u32) -> SampleOut {
         assert!(col < self.win_last.0);
+        if self.win_last.0 as usize > MAX_COLS {
+            return self.wide_out(col as usize);
+        }
         // SAFETY: the GPU is idle between steps (run waits for completion).
         let b = unsafe { self.step.bytes_mut() };
         let o = (STEP_WIN_OUT + col as u64 * STEP_WIN_OUT_STRIDE) as usize;
@@ -307,6 +313,9 @@ impl<'g> Decoder<'g> {
         );
         assert_eq!(ples.len(), cols * 2048);
         assert_eq!(self.awaiting, 0, "accept() the previous window first");
+        if self.commit as usize > MAX_COLS {
+            self.flush_wide()?;
+        }
         self.tier_before(tier::TRUNK, pos, cols as u32)?;
         let quiet = params.is_none();
         if quiet && self.cmd_winq[cols - 1].is_none() {

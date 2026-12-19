@@ -170,6 +170,11 @@ pub(crate) fn merge(mut g: spec::Generated, second: spec::Generated) -> spec::Ge
     s.short_miss += t.short_miss;
     s.suffix_rounds += t.suffix_rounds;
     s.suffix_accepted += t.suffix_accepted;
+    s.mtp_short += t.mtp_short;
+    s.mtp_probes += t.mtp_probes;
+    s.bridge_rounds += t.bridge_rounds;
+    s.bridge_drafted += t.bridge_drafted;
+    s.bridge_accepted += t.bridge_accepted;
     // the second run resumes from the first one's sequence: its checkpoints and prefill count too
     s.append_cache(&mut t);
     s.prompt_s += t.prompt_s;

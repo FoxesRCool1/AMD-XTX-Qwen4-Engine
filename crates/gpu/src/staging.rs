@@ -132,7 +132,7 @@ impl Staging {
                     .ctx("vkBeginCommandBuffer")?;
                 let region = vk::BufferCopy {
                     src_offset: 0,
-                    dst_offset: offset + at,
+                    dst_offset: dst.offset + offset + at,
                     size: n,
                 };
                 gpu.device

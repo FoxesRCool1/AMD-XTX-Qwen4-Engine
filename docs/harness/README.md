@@ -737,14 +737,33 @@ positions, KV including pooled keys and the matching MTP state. An existing
 live or parked conversation takes precedence.
 
 For greedy text requests with tools, batched prefill requires the same
-batch boundaries as a cold start. The disk file lacks that history, so a
-matching file reports `missing_prefill_plan` and the worker evaluates the
-prompt again. In-memory checkpoints keep the history.
+batch boundaries as a cold start. The writer records the actual chunk
+ends and chooses the last complete chunk with a settled checkpoint.
+The final partial batch is replayed since extending it changes the arithmetic.
+The same cold-plan check applies to disk and in-memory reuse. Old formats
+and incompatible plans fall back to replay.
 
-Treat `native.ckpt` next to `history.sqlite` as sensitive, unencrypted
+For a 512 Ki context use `--ctx 524288 --experimental-context --kv q8 --seqs 1`.
+The worker still checks the model and memory placement. Add
+`--checkpoint-min N` to skip saves below N input tokens or
+`--checkpoint-read-only` to keep a published state unchanged during replay.
+
+For batched greedy tool prompts, `--checkpoint-replay-ms 635` opts into
+incremental saves. The harness estimates the cost of replaying the suffix
+at 500k on the XTX. It sets a token interval from the requested time.
+After the base is durable, short additions accumulate until the interval
+is reached and another complete batch is available. The next publication
+after four deltas replaces the base. Other sampling modes retain full saves.
+Reads automatically follow verified deltas and stop at the first missing
+or incompatible generation. See [measurements and commands](restart-long.md).
+
+Treat `native.ckpt` and `native.ckpt.1` through `native.ckpt.4` beside
+`history.sqlite` as sensitive, unencrypted
 local data. The session writer replaces it atomically via a private sibling
-file. Allow up to 4 GiB per file, plus a temporary host buffer charged to
-the cache budget. The worker checks format version, executable, model
+file. Allow space for both files during replacement. The 16 GiB file
+ceiling covers the largest supported Q8 context. The temporary host buffer
+is charged to the cache budget. Tiered K/V uses the existing host planes.
+The worker checks format version, executable, model
 contents, engine configuration, device, exact prefix, size and SHA-256
 before restoring. Reading all model shards at startup and rewriting a
 checkpoint after a successful completion can be expensive.
@@ -753,7 +772,7 @@ Inspect `/context` under `cache.checkpoint` for load and save results,
 bytes and times. A miss, incompatible layout, unsupported mode, damaged
 file or staging budget refusal leaves logical replay available. GPU copy
 errors stop the worker. Omit the flag to disable both reads and writes.
-You can remove the file while the session is closed. See the
+You can remove the base and delta files while the session is closed. See the
 [local restart checks](results.md#h09-native-checkpoints-and-resources).
 
 ### Four-role checks

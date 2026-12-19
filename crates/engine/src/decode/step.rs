@@ -244,6 +244,7 @@ impl<'g> Decoder<'g> {
     /// Empties the sequence: GDN states, conv windows and the PLE history are zeroed (attention cells
     /// beyond the sequence length are never read).
     pub fn reset(&mut self) -> Result<()> {
+        self.clear_sweep();
         self.packed_prefix = 0;
         self.checkpoint_trim(0, true);
         self.commit = 0;
