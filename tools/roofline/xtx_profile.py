@@ -46,6 +46,8 @@ def profile(args):
         "PF_KV_SWEEP": "pinned",
         "PF_KV_SWEEP_PAGES": "280",
     }
+    if getattr(args, "fixed_experts", False):
+        settings["CRIMSON_EK"] = "fixed"
     # Serve uses the engine default. Recorded reference tests stay pinned.
     choice = getattr(args, "xtx_prefill", None)
     if choice is not None or args.action != "serve":

@@ -48,31 +48,30 @@ prefill fell to 4,628 tok/s while decode stayed at 322.5 tok/s.
 
 ### Experimental long context · 512K and 1M
 
-These [optional profiles](docs/xtx-context-checks.md) move eight expert layers to
-system RAM and use automatic GPU clocks. On the same three tasks, the 512K profile
-generated **141–156 tokens/s**. The first three rows use the same prompts and
-output lengths as the 128K rows above.
+Across five coding tasks, median decode reached **186.3 tokens/s** with
+**500,000 input tokens** and **164.5 tokens/s** with **1,000,000 input tokens**.
+These [optional windows](docs/xtx-context-checks.md) keep some expert weights
+in system RAM. After reading the prompt, Crimson reuses the prefill buffer
+to keep 472 frequently used experts in VRAM during longer answers.
 
-| Workload | Window | Input tokens | Output tokens | Prefill | First output | Decode |
+| Workload | Window | Input tokens | Output tokens | Prefill | First text | Decode |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Reasoning | 512K | 407 | 512 | 1,683 tok/s | 256 ms | 143.9 tok/s |
-| Copy | 512K | 1,307 | 512 | 3,027 tok/s | 447 ms | 141.3 tok/s |
-| Code guide | 512K | 19,505 | 512 | 5,997 tok/s | 3.27 s | 156.2 tok/s |
-| Code | 512K | 16,385 | 30–34 | **6,442 tok/s** | 2.73 s | 181.6 tok/s |
-| Prose | 512K | 16,385 | 26 | **6,451 tok/s** | 2.66 s | 162.6 tok/s |
-| Code | 512K | 500,000 | 68 | 5,101 tok/s | 98.18 s | 115.3 tok/s |
-| Retrieval | 512K | 500,000 | 41 | 5,148 tok/s | 97.43 s | 159.2 tok/s |
-| Retrieval | 1M | 1,000,000 | 41 | 3,557 tok/s | 281.53 s | 135.4 tok/s |
+| Code review | 512K | 16,385 | 512 | 5,903 tok/s | 2.87 s | 230.5 tok/s |
+| Prose | 512K | 16,385 | 512 | 5,940 tok/s | 2.82 s | 194.3 tok/s |
+| Coding · median | 512K | 500,000 | 512 | 5,222 tok/s | 96.09 s | **186.3 tok/s** |
+| Prose | 512K | 500,000 | 512 | 5,283 tok/s | 94.77 s | 166.3 tok/s |
+| Retrieval | 512K | 500,000 | 41 | 5,179 tok/s | 96.83 s | 197.8 tok/s |
+| Coding · median | 1M | 1,000,000 | 512 | 3,630 tok/s | 275.78 s | **164.5 tok/s** |
+| Prose | 1M | 1,000,000 | 512 | 3,582 tok/s | 279.39 s | 149.8 tok/s |
+| Retrieval | 1M | 1,000,000 | 41 | 3,607 tok/s | 277.78 s | 150.8 tok/s |
 
-**Why does decode slow down?** The GPU reads some expert weights over PCIe on
-every step. In a [controlled 256K test](docs/benchmarks.md#same-prompts-across-profiles),
-moving eight layers to RAM reduced Code guide decode from 332.1 to 157.5 tok/s.
-Extending the same setup to 512K gave 156.2 tok/s. Prefill can still be fast
-because V7 processes long prompts in batches of up to 8,192 tokens.
+Each coding median covers five cold prompts. The other rows are single cold
+requests. GPU clocks were automatic. The [paired tests](docs/benchmarks.md#long-context-expert-placement)
+showed **29.3% faster decode at 500K** and **27.7% at 1M**. Reading the
+prompt still accounts for most of the wait on a cold request.
 
-Each input of 500,000 tokens or more shows one cold request.
-Retrieval remains unreliable at these lengths. The model found **3 of 5** current
-records in the 1M test.
+**Retrieval remains experimental.** The model returned only 3 of 5 current
+records at both depths. Two answers used outdated values.
 
 </details>
 

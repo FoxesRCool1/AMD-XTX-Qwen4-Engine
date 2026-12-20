@@ -332,6 +332,11 @@ def main():
         default=8,
         help="host expert layers (8 for historical controls, 9 for additional VRAM headroom)",
     )
+    arg.add_argument(
+        "--fixed-experts",
+        action="store_true",
+        help="keep the original host expert addresses throughout decode",
+    )
     arg.add_argument("--out", type=Path, required=True)
     arg.add_argument("--build", type=Path, required=True)
     arg.add_argument("--model", type=Path, required=True)

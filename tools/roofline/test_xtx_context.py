@@ -310,6 +310,25 @@ class GuardTests(unittest.TestCase):
                     self.assertEqual(head, 42)
                     self.assertTrue((args.out / "v7-plan.json").is_file())
 
+    def test_expert_rollback_preserves_placement(self):
+        args = Namespace(
+            build=Path("server"),
+            model=Path("model"),
+            ctx=1048576,
+            hot=65536,
+            pages=280,
+            host_layers=9,
+            action="serve",
+        )
+        with patch.dict("os.environ", {"CRIMSON_EK": "fixed"}):
+            env, settings, cmd = profile(args)
+            self.assertNotIn("CRIMSON_EK", env)
+            args.fixed_experts = True
+            fixed_env, fixed, fixed_cmd = profile(args)
+        self.assertEqual(fixed_env["CRIMSON_EK"], "fixed")
+        self.assertEqual(fixed, settings | {"CRIMSON_EK": "fixed"})
+        self.assertEqual(cmd, fixed_cmd)
+
     def test_clear_overrides(self):
         args = Namespace(
             build=Path("server"),

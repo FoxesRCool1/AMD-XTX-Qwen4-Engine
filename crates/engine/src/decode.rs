@@ -44,6 +44,7 @@ pub mod qsa_trace;
 pub use debug::Snapshots;
 use debug::{SNAP_IQ, SNAP_IQ_BYTES, SNAP_SEL, SNAP_SEL_BYTES};
 mod experts;
+mod replica;
 pub use experts::ExpertIds;
 mod memory;
 mod mixer;
@@ -263,6 +264,7 @@ pub struct Decoder<'g> {
     slot_free: Vec<Buffer>,
     /// Chunked prefill ([`Decoder::prefill`]): kernels and scratch, allocated on first use.
     pf: Option<Box<prefill::Prefill>>,
+    replica: Option<Box<replica::Replica<'g>>>,
     /// (tokens, h_nextn buffer) of the last prefill chunk.
     pf_last: (u32, u64),
     /// Checkpoints the next expert batch takes on its way ([`Decoder::checkpoint_ahead`]).
@@ -336,18 +338,9 @@ enum MtpRun {
 }
 
 impl<'g> Decoder<'g> {
-    /// See [`HostTimes`].
-    pub fn host_times(&self) -> HostTimes {
-        self.host
-    }
-
-    /// The device's [`gpu::HostClock`] (all submissions, not only this decoder's).
-    pub fn gpu_clock(&self) -> gpu::HostClock {
-        self.gpu.clock()
-    }
-
     pub fn destroy(mut self) {
         let g = self.gpu;
+        self.replica = None;
         self.cmd = None;
         self.cmd_quiet = None;
         self.cmd_mtp = None;

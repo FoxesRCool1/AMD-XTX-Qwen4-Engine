@@ -1,3 +1,8 @@
+#ifdef EK_TABLE
+// Each role has a separate immutable address array for this generation.
+// Every entry resolves to either the exact source or its identical copy.
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer EKAddresses { uint64_t value[]; };
+#endif
 // Each verification column routes eight distinct experts. The first slot for
 // each expert owns all its products. Wave32 ballots give every lane the same
 // ordered list of output slots, even when the expert has a different rank in

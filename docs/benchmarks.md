@@ -57,7 +57,58 @@ For Reasoning, Copy, Code guide and Source code, first output is the server's
 time to the first token. The remaining rows use the time to the first visible
 text at the client. Both measures exclude model loading.
 
+## Long-context expert placement
+
+On December 20 we tested the 472-expert policy on one 24 GB RX 7900 XTX
+with automatic clocks, Qwen4-35B-A3B UD-IQ4_XS, Q8 KV, one sequence,
+V7 F16 prefill (2,048 / 8,192), and MTP depth 2. The benchmark build
+recorded confirmation times. Each process warmed up on a separate short
+prompt. Each measured request then started with zero prefix hits. The
+five Rust coding prompts per depth shared a source pool but used different
+tickets and file orders. Temperature was zero and seed was 1.
+
+| Input | Window | Host layers | GPU ring | KV slots | Fixed decode | New decode | Median paired change | 95% bootstrap interval | Total time change |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 500,000 | 524,288 | 8 | 61,440 | 4,096 | 143.7 tok/s | 186.3 tok/s | +29.3% | +16.3 to +39.3% | −0.75% |
+| 1,000,000 | 1,048,576 | 9 | 65,536 | 2,048 | 120.7 tok/s | 164.5 tok/s | +27.7% | +16.1 to +46.9% | −0.17% |
+
+Each pair used one build, identical placement and the same prompt. Fixed ran
+first in three pairs at 500K and two at 1M. Each answer contained 512 tokens.
+All ten pairs matched on output token IDs and speculative decoding decisions.
+The tests measure speed and output parity. They did not grade the generated code.
+Decode divides 511 intervals by the time between the first and last confirmed
+token. First text measures client-visible latency. Reported rates and times
+are separate medians. Changes use the median of per-prompt ratios. With
+only five pairs, the bootstrap interval spans the observed range.
+
+The single-request README rows used the following layouts. Numbers give
+host layers, GPU ring positions and KV slots, respectively.
+
+| Task | 512K | 1M |
+| --- | --- | --- |
+| Code review and prose | 7 / 57,344 / 2,048 | 8 / 62,464 / 2,048 |
+| Retrieval | 8 / 61,440 / 4,096 | 9 / 65,536 / 2,048 |
+
+The copy decision uses the requested output limit and recent response length.
+Retrieval requested 512 tokens and stopped at 41. Fixed and optimized runs
+both returned two obsolete values. The code review and prose prompts differ
+from the five coding tickets. Small differences between workloads or layouts
+need more samples. Long-duration validation of this policy is pending.
+
 ## XTX prefill and long context
+
+The following December 19 measurements predate expert replication.
+
+| Workload | Window | Input tokens | Output tokens | Prefill | First output | Decode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reasoning | 512K | 407 | 512 | 1,683 tok/s | 256 ms | 143.9 tok/s |
+| Copy | 512K | 1,307 | 512 | 3,027 tok/s | 447 ms | 141.3 tok/s |
+| Code guide | 512K | 19,505 | 512 | 5,997 tok/s | 3.27 s | 156.2 tok/s |
+| Code | 512K | 16,385 | 30–34 | **6,442 tok/s** | 2.73 s | 181.6 tok/s |
+| Prose | 512K | 16,385 | 26 | **6,451 tok/s** | 2.66 s | 162.6 tok/s |
+| Code | 512K | 500,000 | 68 | 5,101 tok/s | 98.18 s | 115.3 tok/s |
+| Retrieval | 512K | 500,000 | 41 | 5,148 tok/s | 97.43 s | 159.2 tok/s |
+| Retrieval | 1M | 1,000,000 | 41 | 3,557 tok/s | 281.53 s | 135.4 tok/s |
 
 The 16K, 500K and 1M inputs were measured on December 19 on one 24 GB RX 7900 XTX
 with automatic clocks. The text-only server ran Qwen4-35B-A3B
@@ -79,8 +130,7 @@ Their timings show capacity and latency on this setup. Both 500K answers contain
 errors, and the 1M answer used obsolete values for two records.
 [Capacity and retrieval tests](context-compression-report.md) cover the limitations.
 
-The README shows the short replies for the 16K inputs. These are the medians
-for the separate 256-token tests with V7 enabled.
+These are the medians for the separate 256-token tests with V7 enabled.
 
 | Workload | Window | Input tokens | Output tokens | Prefill | First text | Decode |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

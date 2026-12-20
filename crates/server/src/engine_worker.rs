@@ -239,6 +239,14 @@ fn session(
         }
         eprintln!("engine: solo verify width {}", dec.verify_cols());
     }
+    if result.is_ok()
+        && bulk
+        && !opt.side_enabled()
+        && opt.vision.is_none()
+        && opt.depth.drafts() == 2
+    {
+        result = dec.configure_expert_replica(&dw).map_err(failure);
+    }
     // the tower's scratch is the prefill scratch: after it exists
     let mut tower: Option<Tower> = None;
     if let (Ok(()), Some(v)) = (&result, &opt.vision) {

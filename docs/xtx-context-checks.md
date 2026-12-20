@@ -19,6 +19,24 @@ launcher=(python3 -IB tools/roofline/xtx_context.py --build "$OUT/server" --mode
 
 Wait for the ready message before using the loopback endpoint. Keep the guard running. The deadline covers the entire server process including load. Stop it with Ctrl+C. A manual stop records an interruption. Only automated checks write a success marker. Test actions store generated tokens in the private result directory. Serve mode omits the token and round logs.
 
+**Expert placement during decode.** On the RX 7900 XTX the server automatically
+uses spare prefill storage at 524,288 and 1,048,576 positions when the layout
+supports it. This requires V7, one text sequence, Q8 KV, MTP depth 2 and
+seven to nine leading host expert layers. The startup log reports
+`472 routed experts can reuse prefill scratch during decode` when available.
+The table contains exact copies of the packed gate, up and down weights.
+Other experts retain their original addresses. A new bulk prefill restores
+those addresses before reusing the buffer. No additional KV capacity or
+weight conversion is required.
+
+The server skips new copies for output limits below 256 or when the
+previous eligible answer and copy cost predict too little benefit.
+For a control run add `--fixed-experts` to the launcher command with a
+fresh output directory. With a direct server invocation set
+`CRIMSON_EK=fixed` before startup. Both preserve the context window,
+KV ring, layer placement and prefill settings. The 128K default window
+and the 256K profile are unchanged.
+
 The profile uses one Q8 slot, MTP depth two, a 90,112-position ring, host expert layers 0 through 7, 2,048-token physical chunks, an 8,192-token expert batch and a serial 280-page sweep. A read-only file advisory may release already uploaded clean pages of the first shard during isolated load, including the tail once the worker is ready. The PLE shard is left alone. No downloads or clock changes are performed.
 
 The experimental HTTP endpoint checks the rendered input and the entire positive output limit before queueing. At 500,000 rendered tokens there are 24,288 positions left. A larger declared output request returns HTTP 400. Include system text, tool schemas and template markers when counting input. The metadata for this adapter declares zero internal positions. Ordinary contexts through 262,144 retain the previous output cap behavior.

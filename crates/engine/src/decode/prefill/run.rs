@@ -184,6 +184,7 @@ impl<'g> Decoder<'g> {
                 "bulk prefill disabled, use text generation with quiet windows".into(),
             ));
         }
+        self.restore_experts()?;
         let run = self.prefill_run(toks, pos, ples, mtp, images);
         if run.is_err() {
             self.discard_ahead();

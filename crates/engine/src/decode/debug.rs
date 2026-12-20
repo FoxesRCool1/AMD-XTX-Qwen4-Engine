@@ -266,3 +266,15 @@ impl<'g> Decoder<'g> {
         Some((c.dispatches(), c.barriers()))
     }
 }
+
+impl Decoder<'_> {
+    /// See [`HostTimes`].
+    pub fn host_times(&self) -> HostTimes {
+        self.host
+    }
+
+    /// The device's [`gpu::HostClock`] (all submissions, not only this decoder's).
+    pub fn gpu_clock(&self) -> gpu::HostClock {
+        self.gpu.clock()
+    }
+}

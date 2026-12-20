@@ -58,6 +58,10 @@ impl<'a> Gen<'a> {
         let (np, cfg, spec) = (self.np, self.cfg, self.spec);
         if self.seq.len() - np >= cfg.n || self.eog || self.cancelled || self.gone() {
             self.cancelled |= !(self.seq.len() - np >= cfg.n || self.eog);
+            // Ignore small output caps when forecasting longer responses.
+            if !self.private_side && cfg.n >= 256 {
+                dec.expert_answer_length(self.produced());
+            }
             self.rounds_done();
             return Ok(None);
         }
