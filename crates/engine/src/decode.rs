@@ -53,6 +53,12 @@ mod mtp;
 mod pair;
 pub use pair::DraftAsk;
 mod shortlist;
+use shortlist::DraftRows;
+pub(crate) use shortlist::direct_draft;
+
+pub(crate) fn compact_prefill() -> bool {
+    cfg!(feature = "kv-sweep") && std::env::var("PF_XTX_COMPACT").as_deref() == Ok("1")
+}
 mod split;
 pub use split::STEP_SEQ_B;
 mod step;
@@ -98,12 +104,11 @@ struct Kernels {
     gather: Kernel,
 }
 
-/// Draft-head shortlist (TODO 6.2): the LM-head rows of the tokens the drafter may propose, gathered
-/// into a short head. Slots `< n_static` are fixed; the rest is a ring of tokens added at run time
+/// Draft-head shortlist. Slots `< n_static` are fixed; the rest is a ring of tokens added at run time
 /// (prompt and produced tokens). The trunk still verifies with the full head.
 struct Shortlist {
-    /// Quantised rows, `cap` × the head's row bytes.
-    head: Buffer,
+    /// Either a packed copy of the rows or a kernel reading the original head via map.
+    head: DraftRows,
     /// u32[cap] slot → token id (host-mapped).
     map: Buffer,
     cap: u32,
@@ -369,7 +374,7 @@ impl<'g> Decoder<'g> {
             g.free(b);
         }
         if let Some(sl) = self.short.take() {
-            g.free(sl.head);
+            sl.head.destroy(g);
             g.free(sl.map);
         }
         if let Some(pf) = self.pf.take() {

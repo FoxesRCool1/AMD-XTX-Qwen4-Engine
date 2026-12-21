@@ -231,6 +231,11 @@ impl<'g> Decoder<'g> {
         let (t0, acc0) = (trace::mono(), self.trace);
         self.flush()?;
         let t_flush = trace::mono();
+        if borrow::enabled(pf_batch()) && nr > 8192 && !self.sweeping() {
+            return Err(gpu::Error::Missing(
+                "wide call without a pinned workspace".into(),
+            ));
+        }
         self.tier_before(tier::TRUNK, pos, n)?;
         if mtp {
             self.tier_before(tier::MTP, pos, n)?;
@@ -262,7 +267,7 @@ impl<'g> Decoder<'g> {
         let mut clock = self.gpu.clock();
         let mut rec_s = 0.0;
         let run = if batch {
-            self.run_batch(&mut pf, nr, pos, mtp)
+            self.run_batch(&mut pf, nr, pos, mtp, ples)
                 .map(|(timing, res)| (timing, res, None))
         } else {
             let rec = self.record_prefill(&mut pf, n, nr, pos, mtp);

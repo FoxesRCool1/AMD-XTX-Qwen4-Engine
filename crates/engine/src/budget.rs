@@ -162,13 +162,32 @@ impl Runtime {
         {
             return Err("invalid context, KV ring, seats, prefill or shortlist geometry".into());
         }
+        if decode::compact_prefill()
+            && (ctx != 524288
+                || !matches!(hot, 61440 | 90112)
+                || !q8
+                || seqs != 1
+                || chunk != 2048
+                || self.vision.is_some()
+                || !decode::direct_draft(self.shortlist, self.row)
+                || !decode::Decoder::xtx_prefill_for(name.unwrap_or(""), chunk, 16384)
+                || std::env::var("PF_KV_SWEEP").as_deref() != Ok("pinned")
+                || std::env::var("PF_KV_SWEEP_PAGES").is_ok_and(|v| v != "280")
+                || std::env::var_os("PF_BATCH_TOK").is_some())
+        {
+            return Err("compact prefill requires the pinned 512K XTX text profile".into());
+        }
         #[cfg(feature = "kv-sweep")]
         decode::Decoder::check_sweep_layout(self).map_err(|e| e.to_string())?;
         let host_kv = decode::resident_host_bytes(ctx, hot, q8, seqs);
         let mut decoder = decode::text_buffers(ctx, hot, q8, seqs).map_err(|e| e.to_string())?
             - host_kv
             - decode::STEP_BYTES
-            + aligned(self.shortlist * self.row);
+            + if decode::direct_draft(self.shortlist, self.row) {
+                0
+            } else {
+                aligned(self.shortlist * self.row)
+            };
         let slots = attn::seq_slots(ctx, hot, seqs);
         let count = 11 * seqs as u64;
         let block = attn::AttnCache::bytes_hot(ctx, q8, hot);

@@ -70,6 +70,15 @@ requests. GPU clocks were automatic. The [paired tests](docs/benchmarks.md#long-
 showed **29.3% faster decode at 500K** and **27.7% at 1M**. Reading the
 prompt still accounts for most of the wait on a cold request.
 
+**Optional compact prefill for the RX 7900 XTX.** The guarded 512K launcher
+accepts [`--compact-prefill`](docs/xtx-context-checks.md#compact-prefill).
+It can process up to 16,384 tokens in the first expert batch while keeping
+physical chunks at 2,048 tokens. In a matched test with a 61,440-position
+KV ring, the engine used **126.7 MiB less device and BAR memory** than the
+8,192-token default. Median prefill was 6.3% slower on one code prompt
+and 9.2% faster on one prose prompt. The table above uses the original
+settings.
+
 **Retrieval remains experimental.** The model returned only 3 of 5 current
 records at both depths. Two answers used outdated values.
 

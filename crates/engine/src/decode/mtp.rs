@@ -144,11 +144,19 @@ impl<'g> Decoder<'g> {
         self.record_mixer(r, false, &m.head, r0, Some(c2), r1, s.mixed, 0, 1);
         r.barrier();
         // LM head: all rows, or the shortlist's rows (then the sampler's slots are mapped back to ids)
-        let (hw, rows) = match &self.short {
-            Some(sl) => (sl.head.addr, sl.cap),
-            None => (self.head.w, N_VOCAB),
-        };
-        k.mv.record(r, self.head.ty, hw, 2048, rows, s.mixed, s.logits);
+        let rows = self.short.as_ref().map_or(N_VOCAB, |sl| sl.cap);
+        match self.short.as_ref().map(|sl| (&sl.head, sl.map.addr)) {
+            Some((DraftRows::Indexed(kernel), map)) => {
+                shortlist::indexed_logits(r, kernel, self.head.w, map, s.mixed, s.logits, rows);
+            }
+            other => {
+                let hw = match other {
+                    Some((DraftRows::Gathered(head), _)) => head.addr,
+                    _ => self.head.w,
+                };
+                k.mv.record(r, self.head.ty, hw, 2048, rows, s.mixed, s.logits);
+            }
+        }
         r.barrier();
         // greedy pick without the sorts; shortlist slots become token ids in the same kernel (A5)
         let map = self.short.as_ref().map_or(0, |sl| sl.map.addr);

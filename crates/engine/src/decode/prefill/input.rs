@@ -16,6 +16,11 @@ impl Prefill {
             let o = (self.a.rounds - self.a.step + 16 * rb as u64) as usize;
             b[o..o + 4].copy_from_slice(&(pos + rb * ATT_ROUND).to_le_bytes());
         }
+        let cap = borrow::ple_cap(pf_batch()) as usize;
+        self.stage_rows(n.min(cap as u32), &ples[..ples.len().min(cap * 2048)]);
+    }
+    pub(super) fn stage_rows(&mut self, n: u32, ples: &[f32]) {
+        // SAFETY: the previous submission has completed before the CPU writes.
         let e = unsafe { self.ple_emb.bytes_mut() };
         // SAFETY: plain f32 → bytes
         e[..ples.len() * 4].copy_from_slice(unsafe {

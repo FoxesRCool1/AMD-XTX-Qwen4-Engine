@@ -19,7 +19,7 @@ pub(super) fn ring_batch(hot: u32) -> u32 {
 }
 
 fn candidates(chunk: u32, hot: u32, limit: u32) -> Vec<u32> {
-    [BATCH_MAX, BATCH_MAX / 2]
+    [16384, 8192, 4096]
         .into_iter()
         .filter(|&b| b > chunk && b <= limit && Decoder::batch_fits_ring(chunk, b, hot))
         .chain([chunk])
@@ -37,7 +37,7 @@ fn server_chunk(name: &str, format: PrefillFormat, fits: impl FnOnce() -> bool) 
 impl Decoder<'_> {
     /// Mapped prefill inputs and positions, separate from the device scratch.
     pub fn prefill_bar_bytes(n: u32) -> u64 {
-        rounds_offset(n) + 16 * u64::from(n / ATT_ROUND) + u64::from(n) * 2048 * 4
+        rounds_offset(n) + 16 * u64::from(n / ATT_ROUND) + u64::from(borrow::ple_cap(n)) * 2048 * 4
     }
 
     /// Current and prefetched host PLE rows coexist for each active sequence.
@@ -59,7 +59,7 @@ impl Decoder<'_> {
     pub fn batch_fits_ring(chunk: u32, batch: u32, hot: u32) -> bool {
         batch == chunk
             || (matches!(chunk, 1024 | 2048)
-                && matches!(batch, 4096 | 8192)
+                && (matches!(batch, 4096 | 8192) || (chunk == LARGE && borrow::enabled(batch)))
                 && batch <= ring_batch(hot))
     }
 
@@ -68,7 +68,7 @@ impl Decoder<'_> {
     pub fn batch_candidates(name: &str, chunk: u32, hot: u32) -> Vec<u32> {
         let target = match format::configured_batch() {
             Some(n) => n,
-            None if chunk == LARGE && is_xtx(name) => BATCH_MAX,
+            None if chunk == LARGE && is_xtx(name) => 8192,
             None => 0,
         };
         candidates(chunk, hot, format::batch_for(target, chunk))
@@ -124,7 +124,7 @@ impl Decoder<'_> {
         let hot = self.kv_hot().unwrap_or(self.ctx);
         let mut batch = n;
         let widths = Self::batch_candidates(&self.gpu.name, n, hot);
-        if widths[0] < BATCH_MAX
+        if widths[0] < 8192
             && is_xtx(&self.gpu.name)
             && n == LARGE
             && format::configured_batch().is_none()
@@ -278,4 +278,12 @@ mod tests {
             println!("batch {batch}: device {bytes} bar {bar}");
         }
     }
+}
+
+#[cfg(feature = "kv-sweep")]
+#[test]
+fn explicit_compact_plan() {
+    assert_eq!(candidates(LARGE, 90112, 16384), [16384, 8192, 4096, LARGE]);
+    assert_eq!(candidates(LARGE, 90112, 8192), [8192, 4096, LARGE]);
+    assert!(!Decoder::batch_fits_ring(1024, 16384, 90112));
 }

@@ -11,10 +11,10 @@ from unittest.mock import patch
 import kv_continue
 import kv_tools
 import xtx_series
-from xtx_profile import active_prefill
 from test_context_probe import Fake, options
 from xtx_context import extra_layer, profile, select_profile, uploaded_bytes
 from xtx_guard import MIB, RESERVE, SwapWindow, validate
+from xtx_profile import active_prefill
 
 
 class ClientTests(unittest.TestCase):
@@ -186,6 +186,20 @@ class GuardTests(unittest.TestCase):
             return validate(p, total, occupied, 524288, 90112, 8)
 
         self.assertEqual(head(plan), 0)
+        wide = {
+            **plan,
+            "batch": 16384,
+            "buffers": {**plan["buffers"], "slots_per_cache": 4096},
+        }
+        with self.assertRaisesRegex(RuntimeError, "wrong batch"):
+            head(wide)
+        self.assertEqual(validate(wide, total, used, 524288, 90112, 8, compact=True), 0)
+        with self.assertRaisesRegex(RuntimeError, "VRAM short"):
+            validate(wide, total, used + 1, 524288, 90112, 8, compact=True)
+        with self.assertRaisesRegex(RuntimeError, "wrong batch"):
+            validate(
+                {**wide, "batch": 8192}, total, used, 524288, 90112, 8, compact=True
+            )
         with self.assertRaises(RuntimeError):
             head(plan, used + 1)
         for key, value in [
@@ -298,7 +312,7 @@ class GuardTests(unittest.TestCase):
                             select_profile(args, Path("gpu"))
                         self.assertEqual(run.call_count, 1)
                         continue
-                    env, settings, cmd, plan, head = select_profile(args, Path("gpu"))
+                    _, settings, _, _, head = select_profile(args, Path("gpu"))
                     for key in ("PF_XTX_PREFILL", "PF_BATCH_TOK", "PF_MAX_TOK"):
                         self.assertNotIn(key, run.call_args_list[0].kwargs["env"])
                     self.assertEqual(

@@ -1,0 +1,7 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// y = W x for Q6_K weights; decoder in inc/unit_q6_k.glsl.
+#include "common.glsl"
+#define RL_ROW_MAP
+#include "matvec.glsl"
+#include "unit_q6_k.glsl"

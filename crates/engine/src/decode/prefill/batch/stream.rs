@@ -74,6 +74,8 @@ impl<'g> Decoder<'g> {
         rows: u32,
         stage: u64,
         limit: u64,
+        base: u32,
+        last: bool,
     ) -> bool {
         const {
             assert!(FF == 512 && size_of::<FragmentArgs>() == 112);
@@ -100,7 +102,7 @@ impl<'g> Decoder<'g> {
             let from = stage + u64::from(read_tile % 2) * BANK;
             let to = stage + u64::from(copy_tile % 2) * BANK;
             let compute = u32::from(read.is_some());
-            let prime = read == Some(TILES - 1);
+            let prime = last && read == Some(TILES - 1);
             // The final GU reads the second bank, the first Down copy
             // writes less than the first bank. The next dispatch is fenced.
             if prime {
@@ -129,7 +131,7 @@ impl<'g> Decoder<'g> {
                     row_bytes: ROW as u32,
                     k: 2048,
                     rows: FF,
-                    pad: 0,
+                    pad: base,
                     host_g: if prime { w.down.addr } else { w.gate.addr },
                     host_u: w.up.addr,
                     next_g: to,
@@ -145,7 +147,7 @@ impl<'g> Decoder<'g> {
     }
 }
 
-/// Complete one 1024-column Down output slice. Four disjoint
+/// Complete a Down output slice. Disjoint
 /// writes preserve the original pair stride and combine order. The first
 /// combine does not touch either bank, so the preload survives.
 #[allow(clippy::too_many_arguments)]
@@ -157,11 +159,13 @@ pub(super) fn down<'g>(
     items: u32,
     first: u32,
     stage: u64,
+    cols: u32,
 ) {
     let kernel = k.chain.as_ref().unwrap();
     let rows = 256;
     let bank = |t: u32| stage + u64::from(t & 1) * DOWN_BANK;
-    for part in 0..SLICE_COLS / rows {
+    assert!(cols.is_multiple_of(rows));
+    for part in 0..cols / rows {
         if part > 0 {
             r.barrier();
         }
@@ -178,7 +182,7 @@ pub(super) fn down<'g>(
                 c: s.x16p + u64::from(part * rows) * 4,
                 row: 288,
                 k: FF,
-                cols: SLICE_COLS,
+                cols,
                 pad: 0,
                 lo: 0,
                 host: w.down.addr,

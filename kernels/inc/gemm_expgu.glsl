@@ -33,6 +33,9 @@ layout(local_size_x = 256) in;
 #endif
 // Grid (row tile, item) instead of (item, row tile): see gemm_exp.glsl.
 layout(constant_id = 1) const uint ITEM_FIRST = 0;
+#ifdef GU_WINDOW
+layout(constant_id = 2) const uint WINDOW = 67584u;
+#endif
 layout(push_constant, scalar) uniform P {
     uint64_t wg;       // gate: expert 0, row 0
     uint64_t wu;       // up
@@ -147,10 +150,26 @@ void main() {
     uint mt = ITEM_FIRST != 0u ? gl_WorkGroupID.x : gl_WorkGroupID.y;
     uint e = p.items.v[4u * item], first = p.items.v[4u * item + 1u], cnt = p.items.v[4u * item + 2u];
     if (cnt == 0u) return;                      // uniform per workgroup
+#ifdef GU_WINDOW
 #ifdef GU_STREAM
-    if (mt >= p.compute) {
+    // Last window primes the Down bank once for ALL active experts.
+    if (p.reserved != 0u && mt >= p.compute) {
         if (item == 0u || p.items.v[4u * item - 4u] != e)
             fetch_rows(e, mt - p.compute);
+        return;
+    }
+#endif
+    if (first < p.pad || first - p.pad >= WINDOW) return;
+#endif
+#ifdef GU_STREAM
+    if (mt >= p.compute) {
+        bool owner = item == 0u || p.items.v[4u * item - 4u] != e;
+#ifdef GU_WINDOW
+        // An expert can straddle two windows. The first job in each
+        // owns the fragment transfer, even if it is a continuation.
+        if (item != 0u && p.items.v[4u * item - 3u] < p.pad) owner = true;
+#endif
+        if (owner) fetch_rows(e, mt - p.compute);
         return;
     }
 #endif
@@ -170,7 +189,12 @@ void main() {
     uint pq[4], bo[4];
     [[unroll]] for (uint i = 0u; i < 4u; i++) {
         pq[i] = first + 16u * (pb + 2u * i);
+#ifdef GU_WINDOW
+        // h remains a full-width matrix. Only B is addressed locally.
+        bo[i] = ((pq[i] - p.pad) / 64u) * kg * 1024u + ((pq[i] % 64u) / 16u) * 256u;
+#else
         bo[i] = (pq[i] / 64u) * kg * 1024u + ((pq[i] % 64u) / 16u) * 256u;
+#endif
     }
     if (nacc == 1u) RUN(1u)
     if (nacc == 2u) RUN(2u)

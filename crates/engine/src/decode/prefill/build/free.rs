@@ -38,7 +38,12 @@ impl Prefill {
         if let Some((k, _)) = self.upmix {
             gpu.destroy_kernel(k);
         }
-        for k in self.batch.into_iter().flat_map(batch::Kernels::each) {
+        for k in self
+            .batch
+            .into_iter()
+            .chain(self.narrow)
+            .flat_map(batch::Kernels::each)
+        {
             gpu.destroy_kernel(k);
         }
         if let Some(k) = self.mtp_in_batch {
