@@ -27,6 +27,7 @@ macro_rules! args {
     };
 }
 mod batch;
+mod borrow;
 mod chunk;
 mod format;
 pub use format::*;
@@ -357,6 +358,7 @@ pub(super) struct Prefill {
     stage_samples: Option<usize>,
     /// Kernels of the expert batches; `None` = a call takes one chunk.
     batch: Option<batch::Kernels>,
+    narrow: Option<batch::Kernels>,
     /// The end of the batch being recorded ([`tier::ring_end`]): all of its chunks read the ring cells
     /// that stay valid until its last write.
     ring_end: Option<u32>,

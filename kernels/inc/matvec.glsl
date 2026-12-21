@@ -66,13 +66,19 @@ void main() {
     uint lane = gl_LocalInvocationIndex % LPR;
     uint row = gl_WorkGroupID.x * (WG / LPR) + gl_LocalInvocationIndex / LPR;
     uint b = gl_WorkGroupID.y;
+#ifdef RL_ROW_MAP
+    uint e = 0u;
+    uint src_row = row < p.rows ? U32Buf(p.ids).v[row] : 0u;
+#else
     uint e = p.ids != 0ul ? U32Buf(p.ids).v[b] : b;
+    uint src_row = row;
+#endif
     uint col0 = UNROLL != 0u ? gl_WorkGroupID.z : 0u;
     x0 = p.x + uint64_t(4u * (b / max(p.x_div, 1u)) * p.x_stride) + uint64_t(4u * col0 * p.x_col);
     float acc[NCOL];
     [[unroll]] for (uint c = 0u; c < NCOL; c++) acc[c] = 0.0;
     if (row < p.rows && NV > 1u) {
-        uint64_t ra = p.w + uint64_t(e) * p.w_stride + uint64_t(row) * uint64_t(p.row_bytes);
+        uint64_t ra = p.w + uint64_t(e) * p.w_stride + uint64_t(src_row) * uint64_t(p.row_bytes);
         float av[NV][NCOL];
         [[unroll]] for (uint j = 0u; j < NV; j++) {
             [[unroll]] for (uint c = 0u; c < NCOL; c++) av[j][c] = 0.0;
@@ -86,7 +92,7 @@ void main() {
                 [[unroll]] for (uint c = 0u; c < NCOL; c++) av[j][c] = ordered_sum(av[j][c], av[j + h][c]);
         [[unroll]] for (uint c = 0u; c < NCOL; c++) acc[c] = av[0][c];
     } else if (row < p.rows) {
-        uint64_t ra = p.w + uint64_t(e) * p.w_stride + uint64_t(row) * uint64_t(p.row_bytes);
+        uint64_t ra = p.w + uint64_t(e) * p.w_stride + uint64_t(src_row) * uint64_t(p.row_bytes);
         // 4 units per iteration: independent loads in flight together (the trip count is a runtime value,
         // so the compiler does not unroll on its own)
         uint u = lane;

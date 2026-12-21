@@ -59,9 +59,10 @@ pub(super) struct ExpertS {
 pub(super) fn expert_s(base: u64, u: u32) -> (ExpertS, u64) {
     let mut b = Bump(base);
     let pairs = max_pairs(u);
-    let slice = u64::from(pairs) * u64::from(SLICE_COLS) * 4;
+    let parts = window::partitions(u);
+    let slice = u64::from(pairs) * u64::from(window::columns(u, parts)) * 4;
     let s = ExpertS {
-        x16p: b.take(gemm::x_bytes(pairs, 2048).max(slice)),
+        x16p: b.take(gemm::x_bytes(window::capacity(pairs, parts), 2048).max(slice)),
         h16: b.take(gemm::x_bytes(pairs, FF)),
         pair_of_slot: b.take(u64::from(u * N_USED) * 4),
         slot_of_pair: b.take(u64::from(pairs) * 4),
@@ -82,15 +83,23 @@ mod tests {
     #[test]
     fn dispatches_stay_inside_the_grid_limit() {
         for u in [2048, 4096, BATCH_MAX] {
-            assert!(max_pairs(u) * 128 / 256 <= 65535, "{u}");
+            for (_, n) in experts::gather_ranges(max_pairs(u)) {
+                assert!(n / 2 <= 65535, "{u}");
+            }
             assert!(max_items(u) <= 65535 && u <= 65535);
         }
     }
 
     #[test]
     fn experts_share_the_chunk_scratch() {
-        for (t, u) in [(1024, 2048), (1024, 4096), (2048, 4096), (2048, 8192)] {
-            let (a, plan) = Prefill::plan(262144, 106496, t, u);
+        for (t, u) in [
+            (1024, 2048),
+            (1024, 4096),
+            (2048, 4096),
+            (2048, 8192),
+            (2048, BATCH_MAX),
+        ] {
+            let (a, plan) = Prefill::logical(None, 262144, 106496, t, u);
             assert!(
                 expert_bytes(u, xtx::eligible(None, t, u)) <= a.res,
                 "{t} {u}"

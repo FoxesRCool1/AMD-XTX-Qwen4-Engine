@@ -31,7 +31,11 @@ void WALK(uint e, uint s0, uint s1) {
     uint r0 = gl_WorkGroupID.x * rpg, rend = min(p.rows, r0 + rpg);
     uint iters = (rpg + 15u) / 16u;                   // uniform
     uint sb = j16 >> 3, j = j16 & 7u, P = j >> 1, sh = 4u * (j & 1u);
+#ifdef EK_TABLE
+    uint64_t wa = EKAddresses(p.w).value[e] + uint64_t(144u * sb);
+#else
     uint64_t wa = p.w + uint64_t(e) * p.w_stride + uint64_t(144u * sb);
+#endif
 #ifndef Q4_I8
     // AHEAD (TODO K11): the weights of AHEAD rows of the stream are loaded together, then the rows are
     // computed (see inc/mvr_iq4_xs_walk.glsl). The same sums in the same order.

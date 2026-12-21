@@ -103,7 +103,7 @@ impl<'g> Decoder<'g> {
         if let Some(d) = &self.qsa {
             d.copy(
                 r,
-                &pf.buf,
+                self.family_owner(pf),
                 ia,
                 Some(pos0 + c0 as u32),
                 cols,
@@ -115,8 +115,8 @@ impl<'g> Decoder<'g> {
         if let Some(dump) = &self.pf_sel {
             let at = sel_dump_at(ia, b as usize);
             r.copy(
-                &pf.buf,
-                sel - pf.buf.addr,
+                self.family_owner(pf),
+                sel - self.family_owner(pf).addr,
                 dump,
                 at,
                 cols as u64 * SEL_COL_BYTES,

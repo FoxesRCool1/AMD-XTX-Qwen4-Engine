@@ -1,0 +1,8 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Gate + up + SwiGLU of the routed experts in the prefill (inc/gemm_expgu.glsl), weights iq4_xs.
+#define GU_STREAM
+#define GU_WINDOW
+#include "common.glsl"
+#include "gemm_expgu.glsl"
+#include "w16_iq4_xs.glsl"

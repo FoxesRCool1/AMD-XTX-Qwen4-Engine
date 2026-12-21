@@ -1,7 +1,7 @@
 //! Prompt chunks joined into expert batches ([`crate::decode::pf_batch`]).
 
 use super::*;
-use crate::decode::{pf_batch, pf_max};
+use crate::decode::pf_max;
 use crate::spec::session::checkpoint_ahead;
 use std::ops::Range;
 
@@ -79,7 +79,14 @@ impl Gen<'_> {
         mut last_ck: usize,
     ) -> Call {
         ch.served(pos, n);
-        let (pf, max) = (pf_max() as usize, pf_batch() as usize);
+        let (pf, max) = (
+            pf_max() as usize,
+            dec.prompt_batch_limit(
+                pos,
+                self.np - 1,
+                self.private_side || self.st.swarm.is_some(),
+            ),
+        );
         let mut call = Call {
             n,
             marks: Vec::new(),

@@ -9,7 +9,7 @@ pub(super) fn enabled(gpu: &Gpu) -> bool {
 // the live allocation only include staging when the kernels can use it.
 pub(super) fn eligible(name: Option<&str>, chunk: u32, batch: u32) -> bool {
     chunk == 2048
-        && batch == 8192
+        && (batch == 8192 || super::borrow::enabled(batch))
         && name.is_none_or(chunk::is_xtx)
         && prefill_format() == PrefillFormat::F16
         && matches!(

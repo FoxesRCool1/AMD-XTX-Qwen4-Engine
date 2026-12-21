@@ -139,7 +139,7 @@ def exclusive(out, model):
         yield preflight(out, model)
 
 
-def validate(plan, total, used, ctx, hot, layers):
+def validate(plan, total, used, ctx, hot, layers, *, compact=False):
     s, b, need = plan["snapshot"], plan["buffers"], plan["need"]
     require("7900 XTX" in s["name"], "Vulkan adapter mismatch")
     require(
@@ -150,7 +150,16 @@ def validate(plan, total, used, ctx, hot, layers):
         plan["seqs"] == 1 and plan["spec"] == 2 and plan["kv"] == "q8",
         "wrong KV or MTP",
     )
-    require(plan["chunk"] == 2048 and plan["batch"] == 8192, "wrong batch")
+    if compact:
+        require(
+            ctx == 524288 and hot in (61440, 90112) and layers == 8,
+            "wrong compact placement",
+        )
+        require(b["slots_per_cache"] == 4096, "wrong compact promotion cache")
+    require(
+        plan["chunk"] == 2048 and plan["batch"] == (16384 if compact else 8192),
+        "wrong batch",
+    )
     require(plan["layers"] == list(range(layers)), "wrong host placement")
     require(b["host_kv"] == 11 * 1088 * ctx, "incomplete host history")
     # Vulkan BAR may have its own budget but is backed by the same board.

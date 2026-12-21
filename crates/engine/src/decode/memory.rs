@@ -161,7 +161,9 @@ impl<'g> Decoder<'g> {
             add("wide verification", &w.step);
         }
         if let Some(sl) = &self.short {
-            add("draft shortlist", &sl.head);
+            if let DraftRows::Gathered(head) = &sl.head {
+                add("draft shortlist", head);
+            }
             add("draft shortlist", &sl.map);
         }
         if let Some(sn) = &self.snap {

@@ -11,7 +11,11 @@ void WALK(uint e, uint s0, uint s1) {
     uint r0 = gl_WorkGroupID.x * rpg, rend = min(p.rows, r0 + rpg);
     uint iters = (rpg + 3u) / 4u;                     // uniform
     uint sb = sbk >> 3, ib = sbk & 7u;
+#ifdef EK_TABLE
+    uint64_t wa = EKAddresses(p.w).value[e] + uint64_t(136u * sb);
+#else
     uint64_t wa = p.w + uint64_t(e) * p.w_stride + uint64_t(136u * sb);
+#endif
     uint hsh = 16u + 2u * ib, lsh = 8u * (ib >> 1) + 4u * (ib & 1u);
     // AHEAD (TODO K11): the weights of AHEAD rows of the stream are loaded together, then the rows are
     // computed — a wave waits once per AHEAD rows, with all their loads in flight, instead of once per row

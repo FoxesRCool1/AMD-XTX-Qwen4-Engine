@@ -44,6 +44,7 @@ pub mod qsa_trace;
 pub use debug::Snapshots;
 use debug::{SNAP_IQ, SNAP_IQ_BYTES, SNAP_SEL, SNAP_SEL_BYTES};
 mod experts;
+mod replica;
 pub use experts::ExpertIds;
 mod memory;
 mod mixer;
@@ -52,6 +53,12 @@ mod mtp;
 mod pair;
 pub use pair::DraftAsk;
 mod shortlist;
+use shortlist::DraftRows;
+pub(crate) use shortlist::direct_draft;
+
+pub(crate) fn compact_prefill() -> bool {
+    cfg!(feature = "kv-sweep") && std::env::var("PF_XTX_COMPACT").as_deref() == Ok("1")
+}
 mod split;
 pub use split::STEP_SEQ_B;
 mod step;
@@ -97,12 +104,11 @@ struct Kernels {
     gather: Kernel,
 }
 
-/// Draft-head shortlist (TODO 6.2): the LM-head rows of the tokens the drafter may propose, gathered
-/// into a short head. Slots `< n_static` are fixed; the rest is a ring of tokens added at run time
+/// Draft-head shortlist. Slots `< n_static` are fixed; the rest is a ring of tokens added at run time
 /// (prompt and produced tokens). The trunk still verifies with the full head.
 struct Shortlist {
-    /// Quantised rows, `cap` × the head's row bytes.
-    head: Buffer,
+    /// Either a packed copy of the rows or a kernel reading the original head via map.
+    head: DraftRows,
     /// u32[cap] slot → token id (host-mapped).
     map: Buffer,
     cap: u32,
@@ -263,6 +269,7 @@ pub struct Decoder<'g> {
     slot_free: Vec<Buffer>,
     /// Chunked prefill ([`Decoder::prefill`]): kernels and scratch, allocated on first use.
     pf: Option<Box<prefill::Prefill>>,
+    replica: Option<Box<replica::Replica<'g>>>,
     /// (tokens, h_nextn buffer) of the last prefill chunk.
     pf_last: (u32, u64),
     /// Checkpoints the next expert batch takes on its way ([`Decoder::checkpoint_ahead`]).
@@ -336,18 +343,9 @@ enum MtpRun {
 }
 
 impl<'g> Decoder<'g> {
-    /// See [`HostTimes`].
-    pub fn host_times(&self) -> HostTimes {
-        self.host
-    }
-
-    /// The device's [`gpu::HostClock`] (all submissions, not only this decoder's).
-    pub fn gpu_clock(&self) -> gpu::HostClock {
-        self.gpu.clock()
-    }
-
     pub fn destroy(mut self) {
         let g = self.gpu;
+        self.replica = None;
         self.cmd = None;
         self.cmd_quiet = None;
         self.cmd_mtp = None;
@@ -376,7 +374,7 @@ impl<'g> Decoder<'g> {
             g.free(b);
         }
         if let Some(sl) = self.short.take() {
-            g.free(sl.head);
+            sl.head.destroy(g);
             g.free(sl.map);
         }
         if let Some(pf) = self.pf.take() {

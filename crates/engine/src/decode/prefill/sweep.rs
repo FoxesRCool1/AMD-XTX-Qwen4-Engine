@@ -87,80 +87,30 @@ pub(in crate::decode) struct Pool {
     #[cfg(feature = "kv-sweep")]
     pub(super) pinned: bool,
     active: Option<Window>,
+    compact: bool,
     pub(super) layout: Layout,
 }
 
-impl Pool {
-    pub(in crate::decode) fn allocate(
-        g: &Gpu,
-        ctx: u32,
-        hot: u32,
-        q8: bool,
-        seqs: usize,
-        vision: bool,
-    ) -> Result<Option<Self>> {
-        #[cfg(feature = "kv-sweep")]
-        let config = layout::configured()?;
-        #[cfg(not(feature = "kv-sweep"))]
-        let config: Option<(bool, u32, bool)> = None;
-        let Some((_pinned, pages, bounded)) = config else {
-            return Ok(None);
-        };
-        let strict = std::env::var_os("PF_KV_SWEEP_PAGES").is_some();
-        let fallback = |e| {
-            if strict {
-                Err(e)
-            } else {
-                eprintln!("sweep unavailable: {e:?}");
-                Ok(None)
-            }
-        };
-        if (!bounded && ctx != 524288)
-            || !q8
-            || seqs != 1
-            || vision
-            || !g.name.contains("RX 7900 XTX")
-            || cfg!(feature = "causal-prefill")
-        {
-            return fallback(gpu::Error::Missing("unsupported sweep profile".into()));
-        }
-        let layout = if bounded {
-            Layout::for_mode(ctx, hot, pages, true)
-        } else {
-            Layout::new(ctx, hot, pages)
-        };
-        let plan = match layout {
-            Ok(plan) => plan,
-            Err(e) => return fallback(e),
-        };
-        let buf = match g.buffer(Heap::Device, plan.bytes) {
-            Ok(b) => b,
-            Err(e @ gpu::Error::OutOfBudget { .. }) => return fallback(e),
-            Err(e) => return Err(e),
-        };
-        if let Err(e) = plan.validate(buf.addr, plan.plane, plan.rings, buf.size) {
-            g.free(buf);
-            return Err(e);
-        }
-        let heaps = [Heap::Device, Heap::Bar, Heap::Host].map(|h| g.heap_index(h).ok());
-        eprintln!(
-            "sweep layout requested_pages={pages} effective_pages={pages} pool_bytes={} owner={} k=0..{} v={}..{} indexer={} ring={hot} copy=serial heaps={heaps:?}",
-            2 * plan.plane,
-            buf.size,
-            plan.plane,
-            plan.plane,
-            2 * plan.plane,
-            plan.rings
-        );
-        Ok(Some(Self {
-            buf,
-            #[cfg(feature = "kv-sweep")]
-            pinned: _pinned,
-            active: None,
-            layout: plan,
-        }))
-    }
+mod allocate;
 
+impl Pool {
+    fn live_plane(&self) -> u64 {
+        if self.compact {
+            8 * u64::from(LAYERS) * layout::PAGE_BYTES
+        } else {
+            self.layout.plane
+        }
+    }
+    pub(super) fn workspace(&self, n: u32) -> Option<(u64, u64)> {
+        let w = self.active?;
+        if !self.compact || w.start != 0 || w.end != n || w.pin < n || n > 16384 {
+            return None;
+        }
+        Some((
+            self.buf.addr.checked_add(2 * self.live_plane())?,
+            self.buf.addr.checked_add(self.layout.rings)?,
+        ))
+    }
     fn index_at(&self, i: usize) -> u64 {
         assert!(i < LAYERS as usize);
         self.layout.rings + self.layout.index * i as u64
@@ -210,10 +160,22 @@ impl Decoder<'_> {
         if pool.layout.bounded && std::env::var_os("PF_KV_BOUNDED_TRACE").is_some() {
             eprintln!("bounded batch start={start} n={n} total={total}");
         }
-        if (total <= self.kv_hot && !pool.layout.bounded)
+        // The compact batch uses the same page mapping, with eight
+        // physical chunks per submission instead of four.
+        let compact = borrow::enabled(pf_batch())
+            && start == 0
+            && n <= total
+            && n > 8192
+            && n <= 16384
+            && matches!(self.kv_hot, 61440 | 90112)
+            && pool.layout.pages == 280
+            && pool.pinned
+            && !pool.layout.bounded;
+        let normal = borrow::storage(pf_batch()) == 4 * PAGE && n <= 8192;
+        if (total <= self.kv_hot && !pool.layout.bounded && !compact)
             || total > self.ctx
             || pf_max() != PAGE
-            || pf_batch() != 4 * PAGE
+            || (!normal && !compact)
             || self.pf_sel.is_some()
         {
             return self.sweep_finish();
@@ -252,6 +214,29 @@ impl Decoder<'_> {
         if pool.active.map_or(0, |w| w.end) != start || w.end > total {
             return self.sweep_finish();
         }
+        if compact && (w.pin < n || pool.active.is_some()) {
+            return Err(gpu::Error::Missing("cold KV pin required".into()));
+        }
+        // Cold large first submission has finished, including every reader of
+        // the loan. Before adding pages, move V to its standard 280-page base.
+        if pool.compact && !compact {
+            let from = pool.live_plane();
+            let to = pool.layout.plane;
+            let len = u64::from(previous) * CELL * u64::from(LAYERS);
+            if previous != start.next_multiple_of(PAGE)
+                || len > from
+                || from + len > to
+                || to + len > pool.layout.rings
+            {
+                return Err(gpu::Error::Missing("invalid pinned V expansion".into()));
+            }
+            self.gpu.once(|r| {
+                r.barrier();
+                r.copy_bytes(&pool.buf, from, &pool.buf, to, len);
+                r.barrier();
+            })?;
+        }
+        pool.compact = compact;
         let pf = self.pf.as_mut().unwrap();
         let Some(pair) = pf.pair.as_mut() else {
             return Ok(());
@@ -261,9 +246,10 @@ impl Decoder<'_> {
         }
         if let Some(local) = &mut pair.local {
             local.pin = w.pin;
+            local.v = pool.buf.addr + pool.live_plane();
         } else {
             let k = pool.buf.addr;
-            pair.local = Some(pair::Local::new(self.gpu, k, k + pool.layout.plane, w.pin)?);
+            pair.local = Some(pair::Local::new(self.gpu, k, k + pool.live_plane(), w.pin)?);
             eprintln!(
                 "sweep begin pinned={} pages={} hot={} total={total}",
                 pool.pinned, pool.layout.pages, self.kv_hot
@@ -277,7 +263,7 @@ impl Decoder<'_> {
                 w.pin,
                 pool.layout.pages,
                 pool.buf.addr,
-                pool.buf.addr + pool.layout.plane,
+                pool.buf.addr + pool.live_plane(),
                 pool.buf.addr + pool.layout.rings
             );
         }
@@ -317,10 +303,10 @@ impl Decoder<'_> {
             };
             let off = u64::from(w.physical(at, ia as u32)) * CELL;
             let bytes = u64::from(next - at) * CELL;
-            assert!(off + bytes <= pool.layout.plane);
+            assert!(off + bytes <= pool.live_plane());
             for plane in 0..2 {
                 let src = (plane * u64::from(self.ctx) + u64::from(at)) * CELL;
-                let dst = plane * pool.layout.plane + off;
+                let dst = plane * pool.live_plane() + off;
                 let host = &self.hosts[ia];
                 copied += if load {
                     r.copy_bytes(host, src, &pool.buf, dst, bytes)
@@ -378,6 +364,7 @@ impl Decoder<'_> {
     pub(in crate::decode) fn clear_sweep(&mut self) {
         if let Some(pool) = &mut self.sweep {
             pool.active = None;
+            pool.compact = false;
             if let Some(l) = self
                 .pf
                 .as_mut()

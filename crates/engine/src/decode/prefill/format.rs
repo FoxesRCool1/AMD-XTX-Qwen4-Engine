@@ -8,7 +8,11 @@ pub const PF_MAX: u32 = if cfg!(feature = "kernel-tuning") {
 };
 
 /// Most tokens of an expert batch (`batch.rs`).
-pub const BATCH_MAX: u32 = 8192;
+pub const BATCH_MAX: u32 = if cfg!(feature = "kv-sweep") {
+    16384
+} else {
+    8192
+};
 
 // A worker owns one decoder and its scratch for the lifetime of a load.
 // Other threads must never change the layout under a recorded dispatch.
@@ -77,11 +81,14 @@ pub fn pf_batch() -> u32 {
 /// Auto is resolved against the actual device in batch_candidates.
 /// Standalone, unplanned library calls stay within one chunk.
 pub(super) fn configured_batch() -> Option<u32> {
+    if crate::decode::compact_prefill() {
+        return Some(16384);
+    }
     match std::env::var("PF_BATCH_TOK").as_deref() {
         Ok("auto") => None,
-        Err(std::env::VarError::NotPresent) if super::xtx::eligible(None, 2048, BATCH_MAX) => None,
+        Err(std::env::VarError::NotPresent) if super::xtx::eligible(None, 2048, 8192) => None,
         Ok("4096") => Some(4096),
-        Ok("8192") => Some(BATCH_MAX),
+        Ok("8192") => Some(8192),
         _ => Some(0),
     }
 }

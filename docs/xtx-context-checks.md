@@ -19,9 +19,105 @@ launcher=(python3 -IB tools/roofline/xtx_context.py --build "$OUT/server" --mode
 
 Wait for the ready message before using the loopback endpoint. Keep the guard running. The deadline covers the entire server process including load. Stop it with Ctrl+C. A manual stop records an interruption. Only automated checks write a success marker. Test actions store generated tokens in the private result directory. Serve mode omits the token and round logs.
 
+**Expert placement during decode.** On the RX 7900 XTX the server automatically
+uses spare prefill storage at 524,288 and 1,048,576 positions when the layout
+supports it. This requires V7, one text sequence, Q8 KV, MTP depth 2 and
+seven to nine leading host expert layers. The startup log reports
+`472 routed experts can reuse prefill scratch during decode` when available.
+The table contains exact copies of the packed gate, up and down weights.
+Other experts retain their original addresses. A new bulk prefill restores
+those addresses before reusing the buffer. No additional KV capacity or
+weight conversion is required.
+
+The server skips new copies for output limits below 256 or when the
+previous eligible answer and copy cost predict too little benefit.
+For a control run add `--fixed-experts` to the launcher command with a
+fresh output directory. With a direct server invocation set
+`CRIMSON_EK=fixed` before startup. Both preserve the context window,
+KV ring, layer placement and prefill settings. The 128K default window
+and the 256K profile are unchanged.
+
 The profile uses one Q8 slot, MTP depth two, a 90,112-position ring, host expert layers 0 through 7, 2,048-token physical chunks, an 8,192-token expert batch and a serial 280-page sweep. A read-only file advisory may release already uploaded clean pages of the first shard during isolated load, including the tail once the worker is ready. The PLE shard is left alone. No downloads or clock changes are performed.
 
 The experimental HTTP endpoint checks the rendered input and the entire positive output limit before queueing. At 500,000 rendered tokens there are 24,288 positions left. A larger declared output request returns HTTP 400. Include system text, tool schemas and template markers when counting input. The metadata for this adapter declares zero internal positions. Ordinary contexts through 262,144 retain the previous output cap behavior.
+
+## Compact prefill
+
+For the 512K text server, use the same build and variables as above.
+Stop the first server before starting this one.
+
+```bash
+"${launcher[@]}" --action serve --compact-prefill --out "$OUT/compact" --port 18349 --timeout 3600
+```
+
+This option requires V7, eight host expert layers and the pinned 280-page
+sweep. The launcher checks the selected ring size, one Q8 slot, the
+4,096 promotion slots per cache and the memory reserve before starting.
+Look for `engine: direct draft rows=49152 row_bytes=1680` and
+`engine: XTX prefill enabled (2048/16384, F16)` in `server.log`.
+The GPU ring defaults to 90,112 positions. If the startup budget is too
+tight, try a smaller ring with the same full 512K history in host RAM.
+This can increase host transfers on long prompts. The launcher never
+switches ring sizes automatically.
+
+```bash
+"${launcher[@]}" --action serve --compact-prefill --compact-hot 61440 --out "$OUT/compact-small" --port 18349 --timeout 3600
+```
+
+To return to the default, omit both flags and use a fresh output directory.
+
+On a cold start with 8,193 to 261,887 new prefill tokens, the first expert
+batch can use up to 16,384 tokens. It borrows unused space in the pinned
+KV buffer until the GPU finishes that batch. Later batches and warm
+continuations use at most 8,192 tokens. Physical chunks stay at 2,048.
+The option leaves the 1M profile unchanged.
+
+### Memory and output checks
+
+With the same 61,440-position test ring and 280 pages in both runs, the
+draft kernel saved 78.75 MiB by indexing the original Q6_K output rows
+through the existing slot map. Staging 2,048 PLE rows at a time saved
+another 47.97 MiB of mapped BAR memory. The combined 126.72 MiB measures
+memory bound to engine buffers. Free VRAM also depends on the driver
+and other processes.
+
+On the RX 7900 XTX, the integrated path matched the previous server's
+generated token IDs and all 301 logged MTP rounds across six requests.
+These included a warm continuation, batches just over 8K and 16K, and
+131,072 new prefill tokens crossing the test ring.
+
+A separate prototype test compared the compact 90,112-position ring with
+the 61,440-position control on 65 retrieval tasks that fit in both rings.
+Both produced the same answers and scored 49/65. Matching the control
+preserved its errors too.
+
+### Timing limits
+
+The integrated build ran two comparison blocks on the same RX 7900 XTX
+with automatic clocks and the 61,440-position ring. Each mode used a
+fresh worker per block. The order was compact first, then default first.
+After warm-up, each worker repeated the same code and prose prompts
+three times each without prefix reuse. Each median below covers six
+requests with 16,384 new prefill tokens and 256 generated tokens.
+Prefill uses the new token count divided by server prompt time.
+
+| Prompt | Default prefill (tok/s) | Compact prefill (tok/s) | Default decode (tok/s) | Compact decode (tok/s) |
+| --- | ---: | ---: | ---: | ---: |
+| Code | 5,784 | 5,419 | 201.56 | 202.41 |
+| Prose | 5,912 | 6,458 | 154.02 | 155.06 |
+
+The code prefill regression appeared in both blocks. Code decode ranged
+from 5.6% slower to 6.2% faster across blocks. One earlier control
+stopped on a memory budget check and was repeated in full. These two
+prompts cannot establish a general throughput gain or a 2% decode bound.
+
+In prototype measurements with the 90,112-position ring and automatic
+clocks, median native prefill reached 6,560 tokens/s on code and 6,553
+on prose. Each median covers three fresh workers with two warm-ups each,
+16,384 new prefill tokens and 256 generated tokens. Some 8K controls
+failed memory admission, so these rates do not establish a speedup.
+The smallest startup margin above the guard was just 15.84 MiB. Keep
+the guard enabled even if a previous run succeeded.
 
 ## Validation
 

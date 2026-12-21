@@ -262,6 +262,9 @@ impl<'a> Gen<'a> {
         self.region = self.cfg.suffix.map_or(suffix::Region::Answer, |p| {
             p.track(suffix::Region::Answer, prompt)
         });
+        if !self.private_side && !self.gone() {
+            dec.promote_experts(self.cfg.n)?;
+        }
         self.st.prompt_s = self.t0.elapsed().as_secs_f64();
         // seq = every token with a known id; seq[pos0] = id_last is the next one the trunk decodes
         self.seq = prompt.to_vec();

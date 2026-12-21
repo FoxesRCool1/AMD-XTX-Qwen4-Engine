@@ -2,6 +2,65 @@
 
 use super::*;
 
+pub(super) enum DraftRows {
+    Gathered(Buffer),
+    Indexed(Kernel),
+}
+
+impl DraftRows {
+    pub(super) fn destroy(self, gpu: &Gpu) {
+        match self {
+            Self::Gathered(rows) => gpu.free(rows),
+            Self::Indexed(kernel) => gpu.destroy_kernel(kernel),
+        }
+    }
+}
+
+/// Shared by the budget and allocator, limited to the measured Q6_K geometry.
+pub(crate) fn direct_draft(cap: u64, row: u64) -> bool {
+    compact_prefill() && cap == 49152 && row == 1680
+}
+
+fn indexed_kernel(gpu: &Gpu) -> Result<Kernel> {
+    gpu.kernel(
+        "rl_draft_q6_k",
+        kernels::RL_DRAFT_Q6_K,
+        32,
+        &[32, 256, 0, 1, 0],
+    )
+}
+
+pub(super) fn indexed_logits(
+    r: &mut Recorder<'_>,
+    kernel: &Kernel,
+    w: u64,
+    map: u64,
+    x: u64,
+    y: u64,
+    rows: u32,
+) {
+    // One wave per shortlist slot. Exactly the same reduction as the Q6_K step.
+    r.dispatch(
+        kernel,
+        [rows.div_ceil(8), 1, 1],
+        &crate::matvec::MvArgs {
+            w,
+            x,
+            y,
+            row_bytes: 1680,
+            units: 128,
+            rows,
+            x_div: 1,
+            ids: map,
+            w_stride: 0,
+            x_stride: 0,
+            y_stride: 0,
+            x_col: 0,
+            y_col: 0,
+        },
+    );
+}
+
 struct Plan {
     list: Vec<u32>,
     slot_of: Vec<u32>,
@@ -57,7 +116,7 @@ impl<'g> Decoder<'g> {
         self.cmd_mtp = None;
         self.seats_stale();
         if let Some(sl) = self.short.take() {
-            self.gpu.free(sl.head);
+            sl.head.destroy(self.gpu);
             self.gpu.free(sl.map);
         }
         let Some(Plan { list, slot_of }) = plan else {
@@ -66,7 +125,6 @@ impl<'g> Decoder<'g> {
         let cap = list.len() as u32 + ring;
         let row = self.head.ty.row_bytes(2048);
         assert_eq!(row % 4, 0);
-        let head = crate::pending::buffer(self.gpu, Heap::Device, cap as u64 * row)?;
         let mut map = crate::pending::buffer(self.gpu, Heap::Bar, cap as u64 * 4)?;
         {
             // SAFETY: nothing on the GPU uses the new buffer yet. Free ring slots repeat slot 0.
@@ -76,24 +134,32 @@ impl<'g> Decoder<'g> {
                 b[4 * i..4 * i + 4].copy_from_slice(&t.to_le_bytes());
             }
         }
-        let args = GatherArgs {
-            src: self.head.w,
-            dst: head.addr,
-            map: map.addr,
-            first: 0,
-            words: (row / 4) as u32,
+        let head = if direct_draft(cap as u64, row) {
+            assert_eq!(self.head.ty, GgmlType::Q6_K);
+            eprintln!("engine: direct draft rows={cap} row_bytes={row}");
+            DraftRows::Indexed(indexed_kernel(self.gpu)?)
+        } else {
+            let head = crate::pending::buffer(self.gpu, Heap::Device, cap as u64 * row)?;
+            let args = GatherArgs {
+                src: self.head.w,
+                dst: head.addr,
+                map: map.addr,
+                first: 0,
+                words: (row / 4) as u32,
+            };
+            let k = &self.k.gather;
+            self.gpu.once(|r| {
+                // The frequency list plus ring can exceed 65,535 workgroups in X.
+                for first in (0..cap).step_by(65535) {
+                    let n = (cap - first).min(65535);
+                    r.dispatch(k, [n, 1, 1], &GatherArgs { first, ..args });
+                }
+                r.barrier_host();
+            })?;
+            DraftRows::Gathered(head.commit())
         };
-        let k = &self.k.gather;
-        self.gpu.once(|r| {
-            // The frequency list plus ring can exceed 65,535 workgroups in X.
-            for first in (0..cap).step_by(65535) {
-                let n = (cap - first).min(65535);
-                r.dispatch(k, [n, 1, 1], &GatherArgs { first, ..args });
-            }
-            r.barrier_host();
-        })?;
         self.short = Some(Shortlist {
-            head: head.commit(),
+            head,
             map: map.commit(),
             cap,
             n_static: list.len() as u32,
@@ -118,8 +184,8 @@ impl<'g> Decoder<'g> {
         self.short.as_ref().map(|s| (s.cap, s.n_static))
     }
 
-    /// Makes `tok` draftable: if the shortlist does not hold it, it takes the oldest ring slot (its row
-    /// is gathered before the next draft). No-op without a shortlist or without a ring.
+    /// Makes `tok` draftable: if the shortlist does not hold it, it takes the oldest ring slot (the packed path
+    /// gathers its row before the next draft). No-op without a shortlist or without a ring.
     pub fn shortlist_add(&mut self, tok: u32) {
         let Some(sl) = self.short.as_mut() else {
             return;
@@ -143,7 +209,7 @@ impl<'g> Decoder<'g> {
         } else {
             sl.next + 1
         };
-        if !sl.dirty.contains(&slot) {
+        if matches!(&sl.head, DraftRows::Gathered(_)) && !sl.dirty.contains(&slot) {
             sl.dirty.push(slot);
         }
     }
@@ -165,7 +231,7 @@ impl<'g> Decoder<'g> {
             sl.slot_of[old as usize] = u32::MAX;
             // a free slot repeats slot 0, as after `set_shortlist`
             b[o..o + 4].copy_from_slice(&first);
-            if !sl.dirty.contains(&slot) {
+            if matches!(&sl.head, DraftRows::Gathered(_)) && !sl.dirty.contains(&slot) {
                 sl.dirty.push(slot);
             }
         }
@@ -177,12 +243,16 @@ impl<'g> Decoder<'g> {
         let Some(sl) = self.short.as_mut() else {
             return Ok(());
         };
+        let DraftRows::Gathered(head) = &sl.head else {
+            debug_assert!(sl.dirty.is_empty());
+            return Ok(());
+        };
         if sl.dirty.is_empty() {
             return Ok(());
         }
         sl.dirty.sort_unstable();
         let row = self.head.ty.row_bytes(2048);
-        let (src, dst, map) = (self.head.w, sl.head.addr, sl.map.addr);
+        let (src, dst, map) = (self.head.w, head.addr, sl.map.addr);
         let (k, dirty) = (&self.k.gather, &sl.dirty);
         self.gpu.once(|r| {
             // one dispatch per run of neighbouring slots
@@ -243,3 +313,6 @@ mod tests {
         assert_eq!(plan.slot_of[2], 0);
     }
 }
+
+#[cfg(all(test, feature = "kv-sweep"))]
+mod index_check;

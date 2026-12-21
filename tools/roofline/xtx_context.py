@@ -18,7 +18,7 @@ from kv_capture import probe
 from kv_report import digest as fingerprint
 from xtx_budget import budget
 from xtx_guard import require
-from xtx_profile import DEPTHS, client, host_layers, layout, profile, ready
+from xtx_profile import client, host_layers, parse_args, profile, ready
 
 
 def digest(path):
@@ -114,6 +114,8 @@ def verify_pilot(out, work):
 
 def extra_layer(args, plan, total, used):
     """Price a different placement on the same heaps. Never start it implicitly."""
+    if getattr(args, "compact_prefill", False):
+        return None
     snapshot = args.out / "heaps.json"
     write(snapshot, plan["snapshot"])
     other = argparse.Namespace(**(vars(args) | {"host_layers": 9}))
@@ -149,7 +151,15 @@ def select_profile(args, dev):
     total = int(guard.read(dev / "mem_info_vram_total"))
     used = int(guard.read(dev / "mem_info_vram_used"))
     try:
-        head = guard.validate(plan, total, used, args.ctx, args.hot, host_layers(args))
+        head = guard.validate(
+            plan,
+            total,
+            used,
+            args.ctx,
+            args.hot,
+            host_layers(args),
+            compact=getattr(args, "compact_prefill", False),
+        )
     except RuntimeError as err:
         short = str(err).startswith("VRAM short by")
         if (
@@ -276,8 +286,15 @@ def run(args, dev):
                     )
                     fast = settings.get("PF_XTX_PREFILL", "1") == "1"
                     if fast:
+                        width = plan["batch"]
+                        if getattr(args, "compact_prefill", False):
+                            require(
+                                "engine: direct draft rows=49152 row_bytes=1680"
+                                in (out / "server.log").read_text(),
+                                "compact draft head did not activate",
+                            )
                         require(
-                            "engine: XTX prefill enabled (2048/8192, F16)"
+                            f"engine: XTX prefill enabled (2048/{width}, F16)"
                             in (out / "server.log").read_text(),
                             "requested XTX prefill did not activate",
                         )
@@ -319,46 +336,7 @@ def run(args, dev):
 
 
 def main():
-    arg = argparse.ArgumentParser(description=__doc__)
-    arg.add_argument(
-        "--xtx-prefill",
-        action=argparse.BooleanOptionalAction,
-        help="require V7 or disable it (serve defaults to auto, tests to off)",
-    )
-    arg.add_argument(
-        "--host-layers",
-        type=int,
-        choices=[8, 9],
-        default=8,
-        help="host expert layers (8 for historical controls, 9 for additional VRAM headroom)",
-    )
-    arg.add_argument("--out", type=Path, required=True)
-    arg.add_argument("--build", type=Path, required=True)
-    arg.add_argument("--model", type=Path, required=True)
-    arg.add_argument("--port", type=int, default=18349)
-    arg.add_argument(
-        "--action",
-        choices=["rf", "code", "continuation", "tools", "cancel", "serve", "capacity"],
-        required=True,
-    )
-    arg.add_argument("--timeout", type=int, default=1200)
-    arg.add_argument("--reference", type=Path)
-    arg.add_argument(
-        "--phase", choices=["queued", "decode", "batch", "handoff", "late"]
-    )
-    arg.add_argument("--tokens", type=int, choices=DEPTHS)
-    arg.add_argument("--pages", type=int, choices=[256, 280], default=280)
-    arg.add_argument("--ctx", type=int, choices=[524288, 786432, 1048576])
-    args = arg.parse_args()
-    if (args.action == "capacity") != (args.tokens is not None):
-        arg.error("--tokens is required only for capacity")
-    if args.action != "serve" and args.ctx is not None:
-        arg.error("--ctx is for serve only. Tests have fixed window sizes.")
-    if args.action == "cancel" and not (args.phase and args.reference):
-        arg.error("cancel requires --phase and a 98592-token --reference")
-    args.ctx = args.ctx or 524288
-    args.tokens = args.tokens or 500000
-    layout(args)
+    args = parse_args(__doc__)
     args.build = args.build.resolve(strict=True)
     args.model = args.model.resolve(strict=True)
     require(

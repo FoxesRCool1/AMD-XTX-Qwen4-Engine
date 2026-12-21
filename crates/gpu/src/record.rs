@@ -174,6 +174,25 @@ impl<'g> Recorder<'g> {
         };
     }
 
+    /// Inline a small immutable lookup table in a transfer command. Vulkan
+    /// captures the input at record time. The caller must fence its readers.
+    pub fn update_words(&mut self, dst: &Buffer, offset: u64, bytes: &[u8]) {
+        assert!(!bytes.is_empty() && bytes.len() <= 65536 && bytes.len().is_multiple_of(4));
+        dst.check("inline update", offset, bytes.len() as u64);
+        let at = dst
+            .offset
+            .checked_add(offset)
+            .expect("inline update overflow");
+        assert!(at.is_multiple_of(4));
+        // SAFETY: range and Vulkan update alignment/length checked above.
+        unsafe {
+            self.gpu
+                .device
+                .cmd_update_buffer(self.cb, dst.buf, at, bytes);
+        }
+        self.after("update");
+    }
+
     /// Copies `size` bytes; both ranges must lie inside their buffers ([`Buffer::check`]).
     #[track_caller]
     pub fn copy(&mut self, src: &Buffer, src_off: u64, dst: &Buffer, dst_off: u64, size: u64) {

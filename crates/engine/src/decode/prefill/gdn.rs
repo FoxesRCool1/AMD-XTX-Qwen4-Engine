@@ -134,8 +134,8 @@ impl<'g> Decoder<'g> {
             let dst = win + i * 8192 * 4 - st.addr;
             match (i + nr as u64).checked_sub(3) {
                 Some(t) => r.copy(
-                    &pf.buf,
-                    s.qkvz + t * 12288 * 4 - pf.buf.addr,
+                    self.family_owner(pf),
+                    s.qkvz + t * 12288 * 4 - self.family_owner(pf).addr,
                     st,
                     dst,
                     8192 * 4,

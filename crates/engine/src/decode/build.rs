@@ -264,6 +264,7 @@ impl<'g> Decoder<'g> {
             slots: Vec::new(),
             slot_free: Vec::new(),
             pf: None,
+            replica: None,
             pf_last: (0, 0),
             ahead: Vec::new(),
             trace: Default::default(),

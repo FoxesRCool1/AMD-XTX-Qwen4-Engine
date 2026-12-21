@@ -21,6 +21,7 @@ mod layout;
 mod stream;
 #[cfg(all(test, feature = "kv-replay"))]
 pub(super) mod sweep;
+mod window;
 use layout::expert_s;
 pub(super) use layout::{Wide, expert_bytes};
 /// Column slices of the down product.
@@ -71,57 +72,9 @@ pub(super) struct Kernels {
     prefetch: Option<Kernel>,
     chain: Option<Kernel>,
 }
-impl Kernels {
-    pub(super) fn new(gpu: &Gpu) -> Result<Kernels> {
-        let sort = |stage| {
-            let spv = kernels::PF_MOE_SORT_BATCH;
-            gpu.kernel("pf_moe_sort_batch", spv, 32, &[stage])
-        };
-        // the types `model::verify` admits; tiles one k-step ahead, row tiles of an item together
-        let gate_up = kernels::GEMM_EXPGU_IQ4_XS;
-        let down = kernels::GEMM_EXP_Q4_K;
-        let fast = xtx::enabled(gpu);
-        Ok(Kernels {
-            prefetch: fast
-                .then(|| {
-                    gpu.kernel(
-                        "pf_xtx_gemm_expgu_iq4_xs_mini",
-                        kernels::PF_XTX_GEMM_EXPGU_IQ4_XS_MINI,
-                        32,
-                        &[256, 1],
-                    )
-                })
-                .transpose()?,
-            chain: fast
-                .then(|| {
-                    gpu.kernel(
-                        "pf_xtx_gemm_exp_q4_k_mini",
-                        kernels::PF_XTX_GEMM_EXP_Q4_K_MINI,
-                        32,
-                        &[0, 1, 0, 1],
-                    )
-                })
-                .transpose()?,
-            sort: [sort(0)?, sort(1)?, sort(2)?],
-            #[cfg(all(test, feature = "kv-replay"))]
-            gate_rows: 64,
-            gate_up: gpu.kernel("gemm_expgu_iq4_xs", gate_up, 32, &[256, 1])?,
-            down: gpu.kernel("gemm_exp_q4_k", down, 32, &[0, 1, 0, 1])?,
-            gather: gpu.kernel("pf_moe_gather16", kernels::PF_MOE_GATHER16, 32, &[])?,
-            combine: gpu.kernel("pf_moe_combine", kernels::PF_MOE_COMBINE, 32, &[])?,
-        })
-    }
-    pub(super) fn each(self) -> impl Iterator<Item = Kernel> {
-        let rest = [self.gate_up, self.down, self.gather, self.combine];
-        self.sort
-            .into_iter()
-            .chain(rest)
-            .chain(self.prefetch)
-            .chain(self.chain)
-    }
-}
+mod pipelines;
 
-/// One chunk of a batch: index of its first token, tokens with padding, real tokens.
+/// One chunk of a batch, with its start, padded count and real token count.
 #[derive(Clone, Copy)]
 struct Part {
     at: u32,
@@ -180,9 +133,17 @@ impl<'g> Decoder<'g> {
         nr: u32,
         pos0: u32,
         mtp: bool,
+        ples: &[f32],
     ) -> Result<(Option<gpu::Timings>, u64)> {
-        let base = pf.a;
+        let ordinary = pf.a;
+        let base = if borrow::enabled(pf_batch()) && nr > 8192 {
+            self.borrow_layout(pf, nr, pos0)?
+        } else {
+            ordinary
+        };
         let parts = parts(nr);
+        let strip = borrow::ple_cap(pf_batch());
+        let segmented = nr > strip;
         pf.ring_end = Some(tier::ring_end(pos0, nr.next_multiple_of(64)));
         #[cfg(all(test, feature = "kv-replay"))]
         if sweep::variants::selected(pos0) {
@@ -196,8 +157,25 @@ impl<'g> Decoder<'g> {
         let groups = parts.len();
         let mut sum: Option<gpu::Timings> = None;
         let mut result = Ok(());
-        for g in 0..groups {
-            let layers = n_layers * g / groups..n_layers * (g + 1) / groups;
+        let extra = if segmented {
+            nr.div_ceil(strip) as usize
+        } else {
+            0
+        };
+        for g in 0..groups + extra {
+            let from = g * strip as usize;
+            if g > 0 && g < extra {
+                let end = (from + strip as usize).min(nr as usize);
+                pf.stage_rows(
+                    ((end - from) as u32).next_multiple_of(64),
+                    &ples[from * 2048..end * 2048],
+                );
+            }
+            let index = g.saturating_sub(extra);
+            let start = usize::from(segmented);
+            let layers = start + (n_layers - start) * index / groups
+                ..start + (n_layers - start) * (index + 1) / groups;
+            pf.a = base;
             let record = || {
                 let mut r: Recorder<'g> = if self.kv_trace() {
                     self.kv_recorder(pos0)?
@@ -206,7 +184,38 @@ impl<'g> Decoder<'g> {
                 } else {
                     self.gpu.record(self.timed)?
                 };
-                self.record_batch(&mut r, pf, &base, &parts, pos0, mtp, layers);
+                if g < extra {
+                    if g == 0 {
+                        self.record_batch(&mut r, pf, &base, &parts, pos0, mtp, 0..1);
+                    }
+                    // Each strip sees the same preceding residual and convolution
+                    // history as the original loop, with a CPU-visible fence.
+                    for &p in parts
+                        .iter()
+                        .filter(|p| (from as u32..from as u32 + strip).contains(&p.at))
+                    {
+                        pf.a = base.part(p);
+                        pf.a.ple = base.ple + u64::from(p.at - from as u32) * 8192;
+                        let a = base.moe_part(p);
+                        r.phase("residual");
+                        self.pf_combine(
+                            &mut r,
+                            pf,
+                            p.n,
+                            Combine {
+                                out: a.out,
+                                inj: a.inj[1],
+                            },
+                        );
+                        r.barrier();
+                        r.phase("ple");
+                        self.pf_ple(&mut r, pf, pf.a.res, p.n, p.nr);
+                        r.barrier();
+                        self.save_ahead(&mut r, pos0 + p.at + p.nr, Saved::Ple);
+                    }
+                } else {
+                    self.record_batch(&mut r, pf, &base, &parts, pos0, mtp, layers);
+                }
                 r.barrier_host();
                 r.finish()
             };
@@ -228,7 +237,7 @@ impl<'g> Decoder<'g> {
                 break;
             }
         }
-        pf.a = base;
+        pf.a = ordinary;
         pf.ring_end = None;
         result.map(|()| (sum, base.res))
     }
@@ -278,7 +287,7 @@ impl<'g> Decoder<'g> {
         for il in layers {
             r.rf_layer(il as i32);
             let l = &self.layers[il];
-            if il == 1 {
+            if il == 1 && nr <= borrow::ple_cap(pf_batch()) {
                 for &p in parts {
                     pf.a = base.part(p);
                     r.phase("residual");
