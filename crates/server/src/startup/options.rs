@@ -268,6 +268,8 @@ impl Flags<'_> {
         if n == 0 {
             opt.suffix = None;
         }
+        opt.auto_solo = opt.solo_candidate()
+            && settings::auto_solo(|k| self.flag(k), |k| std::env::var_os(k).is_some());
     }
     pub fn sampling(&self, app: &mut App) {
         if let Some(name) = self.arg("--alias") {
@@ -310,5 +312,31 @@ mod tests {
         Flags(&args).parking(&mut opt);
         assert_eq!(opt.park, test);
         assert_eq!(Options::serving().park, original);
+    }
+}
+
+#[test]
+fn explicit_depth_and_margin_flags_keep_their_meaning() {
+    use engine::spec::Depth;
+    for (args, expected) in [
+        ("", Depth::SERVING),
+        ("--spec 0", Depth::Off),
+        ("--spec 1", Depth::Fixed(1)),
+        ("--spec 2", Depth::SERVING),
+        ("--spec 3", Depth::Fixed(3)),
+        ("--no-margins", Depth::Fixed(2)),
+        ("--margins 0.25,0.75", Depth::Margins([0.25, 0.75])),
+        (
+            "--spec 3 --margins 0.25,0.5,1",
+            Depth::Margins3([0.25, 0.5, 1.0]),
+        ),
+    ] {
+        let argv = args
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let mut opt = Options::serving();
+        Flags(&argv).speculation(&mut opt);
+        assert_eq!(opt.depth, expected, "{args}");
     }
 }

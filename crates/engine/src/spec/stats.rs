@@ -152,7 +152,8 @@ pub struct RoundLog {
     pub drafted: u8,
     pub verified: u8,
     pub accepted: u8,
-    /// Suffix and bridge rounds: length of the matched gram (3 … 8, 8 = 8 or longer); 0 otherwise (TODO M2).
+    /// Matched suffix or bridge length, normally 3 to 8. The optional long
+    /// policy can log 12 to 64 verified context tokens. Zero for non-copy rounds.
     pub match_k: u8,
     /// Where the round started, when a suffix policy tracks it (also on its MTP rounds).
     pub region: Option<suffix::Region>,

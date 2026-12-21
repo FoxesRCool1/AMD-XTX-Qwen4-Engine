@@ -359,6 +359,16 @@ async fn models(State(app): State<Arc<App>>) -> Json<Value> {
         && let Some(resources) = app.resources.lock().unwrap().as_ref()
     {
         config["resources"] = resources.snapshot();
+        if config["solo_policy"] == "auto"
+            && config["resources"]["solo_verify_columns"] == engine::decode::MAX_VERIFY_COLS
+        {
+            let depth = engine::spec::Depth::XTX_SOLO;
+            config["spec_depth"] = json!(depth.drafts());
+            config["margins"] = json!(depth.margins());
+            config["draft_bridge"] = json!(true);
+            config["full_two"] = json!("wide");
+            config["copy_policy"] = json!("long");
+        }
     }
     if let Some(slot) = &app.placement
         && app.loaded.load(Ordering::Acquire)

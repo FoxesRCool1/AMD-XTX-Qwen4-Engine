@@ -7,7 +7,7 @@ crimson server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an Open
   crimson server [--model FILE|DIR] [--host 127.0.0.1] [--port 8090] [--ctx 131072] [--seqs 1] [--kv-hot N]
       [--device INDEX|NAME] [--host-expert-layers N] [--list-devices] [--print-config] [--ngram FILE] [--hash-weights]
       [--mmproj FILE [--image-min-tokens 1024] [--image-max-tokens 1024] [--image-strict-max] [--vision-reserve 256]]
-      [--preload] [--idle-unload SECONDS] [--kv q8|f16] [--spec 2] [--margins 0.5,1[,m3] | --no-margins] [--call-margins 0.5,1,2 | --no-call-margins]
+      [--preload] [--idle-unload SECONDS] [--kv q8|f16] [--spec N] [--margins 0.5,1[,m3] | --no-margins] [--call-margins 0.5,1,2 | --no-call-margins]
       [--suffix auto|K | --no-suffix] [--shortlist 40960] [--prefill f16|dense|split]
       [--round-log FILE] [--alias NAME] [--temp N] [--top-p N] [--top-k N] [--presence-penalty N]
       [--reasoning-budget N] [--no-tools-note] [--park 3] [--park-budget 4] [--host-cache-budget GIB]
@@ -77,8 +77,10 @@ Generation (the defaults are the measured configuration)
                        before dividing the context between sequences. Pin for comparisons.
   --kv-hot N           GPU ring tokens per sequence above 131072. Multiple of 1024
                        from 4096 to context minus 1024. Larger rings require more VRAM.
-  --spec N             draft tokens per round, 0 to 3 (2)
-  --margins A,B[,C]    finite values matching --spec 2 or 3 (default 0.5,1). --no-margins disables the gate
+  --spec N             draft tokens per round, 0 to 3. Default up to 3 on eligible XTX solo Q8 loads,
+                       otherwise 2. Explicit speculation options disable automatic XTX selection.
+  --margins A,B[,C]    finite values matching --spec 2 or 3. Defaults 0.5,1 or 0.5,1,2 for auto XTX.
+                       --no-margins disables the gate
   --call-margins A,B,C inside tool calls: 3 MTP drafts verified by these margins (0.5,1,2 with --suffix
                        auto); --no-call-margins: the --spec / --margins policy there too
   --suffix auto|K      draft from an earlier occurrence of the last K tokens (auto); --no-suffix: never
@@ -98,7 +100,9 @@ Environment
   AMD_ENGINE_DEVICE    the card to open (see --device)
   AMD_ENGINE_VRAM_CAP_MIB  test ceiling in MiB, overridden by --vram-cap-mib
   AMD_ENGINE_DEVICE_KEEP_MIB  allocator headroom in MiB (default 256, minimum 64)
-  CRIMSON_W12          1 requests up to 12 solo verify columns on an XTX (experimental, Q8).
+  CRIMSON_W12          0 keeps four columns. 1 requests up to 12 solo verify columns on an XTX (Q8).
+  CRIMSON_FULL_TWO     balanced or wide selects adaptive depth with --spec 3 on four or twelve columns.
+  CRIMSON_COPY_POLICY  long disambiguates suffix proposals on twelve-column solo answers.
   CRIMSON_DRAFT_BRIDGE  1 extends verified-by-target MTP proposals from unambiguous suffixes.
   CRIMSON_ADAPTIVE_MTP  1 shortens repeated unsuccessful solo MTP rounds outside tool calls.
   PF_F16               prefill format when --prefill is omitted

@@ -14,7 +14,13 @@ pub struct Resources {
 }
 
 impl Resources {
-    pub fn from_load(g: &Gpu, report: &MemoryReport, private: u64, width: usize) -> Self {
+    pub fn from_load(
+        g: &Gpu,
+        report: &MemoryReport,
+        private: u64,
+        width: usize,
+        auto_solo: bool,
+    ) -> Self {
         let used = g.vram_counter();
         let initial = used().zip(report.budget[Heap::Device as usize].1.map(|b| b.free()));
         let mut pools = json!({});
@@ -37,7 +43,7 @@ impl Resources {
             "pools":pools,"side_peak_bytes":private,"device_keep":g.device_keep(),
             "park_bytes_per_position":report.park_per_token
         });
-        if std::env::var("CRIMSON_W12").as_deref() == Ok("1") {
+        if auto_solo || std::env::var("CRIMSON_W12").as_deref() == Ok("1") {
             plan["solo_verify_columns"] = json!(width);
         }
         Self {

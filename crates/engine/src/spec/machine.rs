@@ -15,6 +15,7 @@ mod adaptive;
 mod batch;
 mod finish;
 mod fork;
+mod full_two;
 mod gather;
 mod pair;
 pub use pair::Duo;
@@ -60,6 +61,7 @@ pub struct Gen<'a> {
     index_job: Option<std::thread::JoinHandle<suffix::SuffixIndex>>,
     index: suffix::SuffixIndex,
     adaptive: adaptive::Controller,
+    full_two: full_two::Gate,
     bridge: bool,
     region: suffix::Region,
     keep: Vec<usize>,
@@ -139,6 +141,7 @@ impl<'a> Gen<'a> {
             phase: Phase::Prompt,
             index_job,
             index: Default::default(),
+            full_two: full_two::Gate::new(),
             adaptive: adaptive::Controller::new(
                 std::env::var("CRIMSON_ADAPTIVE_MTP").as_deref() == Ok("1"),
                 cfg.suffix.is_some_and(|p| p.marks.is_some()),

@@ -36,6 +36,12 @@ impl Folder {
             "AMD_ENGINE_NGRAM",
             "AMD_ENGINE_VRAM_CAP_MIB",
             "AMD_ENGINE_DEVICE_KEEP_MIB",
+            "CRIMSON_W12",
+            "CRIMSON_FULL_TWO",
+            "CRIMSON_COPY_POLICY",
+            "CRIMSON_ADAPTIVE_MTP",
+            "CRIMSON_DRAFT_BRIDGE",
+            "AMD_H20_SIDE",
             "PF_F16",
             "PF_MAX_TOK",
             "PF_BATCH_TOK",
@@ -473,4 +479,34 @@ fn xtx_prefill_is_the_device_default_and_can_be_disabled() {
         assert_eq!(run(xtx, &[(key, value)])["xtx_prefill"], false);
     }
     assert!(error(dir.server().env("PF_XTX_PREFILL", "no")).contains("PF_XTX_PREFILL"));
+}
+
+#[test]
+fn automatic_solo_is_only_a_candidate_until_load_and_respects_pins() {
+    let Some(source) = locate::model().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    let dir = Folder::new("solo-selection");
+    dir.pair("model", &source);
+    let automatic = config(dir.server().args(["--temp", "0"]));
+    assert_eq!(automatic["solo_policy"], "auto");
+    assert_eq!(automatic["spec_depth"], 2);
+    assert_eq!(automatic["margins"], serde_json::json!([0.5, 1.0]));
+
+    for args in [
+        "--spec 2",
+        "--no-suffix",
+        "--call-margins 0.5,1,2",
+        "--seqs 2",
+    ] {
+        let c = config(dir.server().args(args.split_whitespace()));
+        assert!(c.get("solo_policy").is_none(), "{args}");
+        assert_eq!(c["spec_depth"], 2);
+    }
+    let custom = config(dir.server().args(["--margins", "0.25,0.75"]));
+    assert!(custom.get("solo_policy").is_none());
+    assert_eq!(custom["margins"], serde_json::json!([0.25, 0.75]));
+    let disabled = config(dir.server().env("CRIMSON_W12", "0"));
+    assert!(disabled.get("solo_policy").is_none());
+    assert_eq!(disabled["spec_depth"], 2);
 }

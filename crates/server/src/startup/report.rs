@@ -82,6 +82,9 @@ impl Resolved {
             app.config["trained_context"] = serde_json::json!(w.cfg.context_train);
             app.config["capacity_test"] = serde_json::json!(ctx_class > 524288);
         }
+        if opt.auto_solo {
+            app.config["solo_policy"] = serde_json::json!("auto");
+        }
         if std::env::var("CRIMSON_DRAFT_BRIDGE").as_deref() == Ok("1") {
             app.config["draft_bridge"] = serde_json::json!(n > 0 && opt.suffix.is_some());
         }

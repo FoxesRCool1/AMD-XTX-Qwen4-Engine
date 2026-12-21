@@ -87,6 +87,10 @@ pub struct TextStream {
 }
 
 impl TextStream {
+    pub(crate) fn has_stop_strings(&self) -> bool {
+        !self.stops.is_empty()
+    }
+
     /// `thinking`: the answer starts inside its reasoning. `tools`: parse tool calls for these.
     pub fn new(thinking: bool, stops: Vec<String>, tools: Option<ToolTypes>) -> TextStream {
         TextStream {

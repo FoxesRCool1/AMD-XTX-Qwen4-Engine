@@ -22,6 +22,8 @@ pub enum Depth {
 impl Depth {
     /// The serving default (B7: best on every workload at today's costs).
     pub const SERVING: Depth = Depth::Margins([0.5, 1.0]);
+    /// Solo XTX profile after successful allocation of the 12-column verifier.
+    pub const XTX_SOLO: Depth = Depth::Margins3([0.5, 1.0, 2.0]);
     /// What runs when a policy cannot be used: two drafts, both verified.
     pub const FALLBACK: Depth = Depth::Fixed(2);
 

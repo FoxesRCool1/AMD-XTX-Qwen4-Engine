@@ -216,6 +216,10 @@ pub struct PromptProgress {
 
 /// Receives one generation. Runs on the worker thread.
 pub trait Sink: Send {
+    /// Explicit API stop strings are recognized by the sink after window commit.
+    fn has_stop_strings(&self) -> bool {
+        false
+    }
     fn prompt_progress(&mut self, _progress: PromptProgress) {}
     /// The produced tokens as they are taken; `false` ends the generation.
     fn tokens(&mut self, toks: &[u32]) -> bool;

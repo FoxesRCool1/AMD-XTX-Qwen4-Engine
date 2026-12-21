@@ -13,16 +13,17 @@ pub struct Round {
     /// cache still takes this position's cell when speculation is on).
     pub(super) n_mtp: usize,
     /// Most drafts this round verifies.
-    cap: usize,
+    pub(super) cap: usize,
+    pub(super) full_two: bool,
     adaptive: adaptive::Choice,
-    proposal: Option<suffix::Proposal>,
+    pub(super) proposal: Option<suffix::Proposal>,
     bridge_cap: usize,
     bridge_k: u8,
     dpol: Depth,
     /// Filled by [`Gen::round_window`].
     drafts: Vec<u32>,
     drafted: usize,
-    depth: usize,
+    pub(super) depth: usize,
     margins: Vec<f32>,
     pub(super) draft_s: f64,
     pub(super) gpu_us: f64,
@@ -85,6 +86,7 @@ impl<'a> Gen<'a> {
             pos0,
             n_mtp: 0,
             cap: 0,
+            full_two: false,
             adaptive: adaptive::Choice::Bypass,
             proposal: None,
             bridge_cap: most.min(dec.verify_cols() - 1).min(room - 1).min(left - 1),
@@ -279,6 +281,9 @@ impl<'a> Gen<'a> {
             dec.accept(n_cols as u32);
         }
         commit_draws(hooks.rng.as_deref_mut(), n_cols);
+        if self.full_two.enabled {
+            self.finish_full_two(&r, source, &taken, v.eog);
+        }
         if source == DraftSource::Mtp {
             self.adaptive.commit(r.adaptive, n_cols - 1);
             self.st.mtp_short += usize::from(r.adaptive == adaptive::Choice::Short);

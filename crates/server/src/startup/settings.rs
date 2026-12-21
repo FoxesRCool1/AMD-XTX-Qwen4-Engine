@@ -15,6 +15,32 @@ pub(super) fn margins(flag: &str, text: &str, depth: usize) -> Result<Vec<f32>, 
     }
 }
 
+// Treat a manually configured speculation profile as a unit. In particular
+// --margins A,B without --spec still selects the original two-draft policy.
+pub(super) fn auto_solo(flag: impl Fn(&str) -> bool, env: impl Fn(&str) -> bool) -> bool {
+    ![
+        "--spec",
+        "--margins",
+        "--no-margins",
+        "--call-margins",
+        "--no-call-margins",
+        "--suffix",
+        "--no-suffix",
+        "--shortlist",
+    ]
+    .into_iter()
+    .any(flag)
+        && ![
+            "CRIMSON_W12",
+            "CRIMSON_DRAFT_BRIDGE",
+            "CRIMSON_FULL_TWO",
+            "CRIMSON_COPY_POLICY",
+            "CRIMSON_ADAPTIVE_MTP",
+        ]
+        .into_iter()
+        .any(env)
+}
+
 // Report only known sources. Never dump environment values or paths.
 pub(super) fn sources(flag: impl Fn(&str) -> bool, depth: usize) -> Value {
     let source = |options: &[&'static str], default: &'static str| {
@@ -85,5 +111,34 @@ pub(super) fn conflicts(flag: impl Fn(&str) -> bool) {
         if flag(on) && flag(off) {
             super::die(format!("{on} conflicts with {off}"))
         }
+    }
+}
+
+#[test]
+fn explicit_speculation_controls_keep_their_own_profile() {
+    assert!(auto_solo(
+        |k| matches!(k, "--ctx" | "--kv" | "--temp" | "--preload"),
+        |_| false
+    ));
+    for pin in [
+        "--spec",
+        "--margins",
+        "--no-margins",
+        "--call-margins",
+        "--no-call-margins",
+        "--suffix",
+        "--no-suffix",
+        "--shortlist",
+    ] {
+        assert!(!auto_solo(|k| k == pin, |_| false), "{pin}");
+    }
+    for key in [
+        "CRIMSON_W12",
+        "CRIMSON_DRAFT_BRIDGE",
+        "CRIMSON_FULL_TWO",
+        "CRIMSON_COPY_POLICY",
+        "CRIMSON_ADAPTIVE_MTP",
+    ] {
+        assert!(!auto_solo(|_| false, |k| k == key), "{key}");
     }
 }

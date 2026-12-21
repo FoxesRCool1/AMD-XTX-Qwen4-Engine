@@ -232,7 +232,7 @@ fn session(
     if bulk {
         result = dec.prefill_alloc().map_err(failure);
     }
-    if result.is_ok() && std::env::var("CRIMSON_W12").as_deref() == Ok("1") {
+    if result.is_ok() && (opt.auto_solo || std::env::var("CRIMSON_W12").as_deref() == Ok("1")) {
         // Never expand a fixed admission plan after it has passed.
         if bulk && !opt.placement.enabled() && opt.depth.drafts() > 0 && opt.suffix.is_some() {
             result = dec.try_wide_verify(private).map_err(failure);
@@ -281,6 +281,7 @@ fn session(
             &memory,
             private,
             dec.verify_cols(),
+            opt.auto_solo,
         ));
         loaded.store(true, Ordering::Release);
         eprintln!("engine: model loaded in {load_s:.2} s");

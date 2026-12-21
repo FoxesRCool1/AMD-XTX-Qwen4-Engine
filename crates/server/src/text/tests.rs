@@ -374,3 +374,13 @@ fn nested_tool_arguments_survive_every_byte_split() {
         );
     }
 }
+
+#[test]
+fn explicit_stop_strings_are_distinct_from_template_markers() {
+    for think in [false, true] {
+        let empty = TextStream::new(think, vec![String::new()], None);
+        assert!(!empty.has_stop_strings());
+        let custom = TextStream::new(think, vec!["halt".to_owned()], None);
+        assert!(custom.has_stop_strings());
+    }
+}

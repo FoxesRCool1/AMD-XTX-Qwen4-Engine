@@ -45,6 +45,7 @@ jobs:
           cargo test --release --locked -p engine --example q91b
           python3 -IB tools/test_context_probe.py
           python3 -IB tools/test_compare_xtx.py
+          python3 -B tools/test_crimson_edit.py
           python3 -IB tools/roofline/test_roofline.py
           python3 -IB tools/roofline/test_controls.py
           python3 -m unittest discover -s tools/tune

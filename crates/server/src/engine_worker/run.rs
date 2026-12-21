@@ -253,13 +253,12 @@ impl<'w> Run<'w> {
         if inp.req.match_prefill {
             sess.match_prefill();
         }
+        let side = inp.req.side().is_some();
+        let stops = self.sink.as_ref().unwrap().has_stop_strings();
+        let wide = opt.auto_solo && shop.dec.verify_cols() == engine::decode::MAX_VERIFY_COLS;
         let cfg = Settings {
             n,
-            depth: if inp.req.side().is_some() {
-                spec::Depth::Off
-            } else {
-                opt.depth
-            },
+            depth: opt.request_depth(side, wide, stops),
             params: self.params,
             eog: shop.eog,
             first_logits: false,
@@ -270,17 +269,14 @@ impl<'w> Run<'w> {
             park: self.keep.2,
             cancel: Some(&*inp.cancel),
             round_log: shop.round_log.is_some(),
-            suffix: if inp.req.side().is_some() {
-                None
-            } else {
-                opt.suffix
-            },
+            suffix: if side { None } else { opt.suffix },
             images: cells,
         };
         let mut generation = match beside {
             Some(o) => Gen::start_beside(shop.w, shop.dec, sess, o, prompt, cfg)?,
             None => Gen::start(shop.w, shop.dec, sess, prompt, cfg)?,
         };
+        generation.configure_solo(wide, stops);
         if let Some(token) = inp.req.scope.as_ref().and_then(|s| s.tool_start) {
             generation.exclude_side_tool(token);
         }

@@ -178,7 +178,12 @@ GGUF targets, including renamed weights, are rejected.
 
 After [selecting a model](setup.md#model-selection), the server applies the measured
 profile for its verified GGUF layout. Both Qwen4-35B-A3B `UD-IQ4_XS` revisions use
-131,072 tokens, Q8 K/V, F16 prefill, two MTP drafts and a 40,960-token shortlist.
+131,072 tokens, Q8 K/V, F16 prefill and a 40,960-token shortlist.
+An eligible RX 7900 XTX solo text load automatically uses twelve-column verification,
+up to three MTP drafts, a draft bridge and longer source matches. The fallback uses
+four columns and two drafts. Explicit speculation flags or environment settings retain
+manual control. See [solo decoding and file edits](solo-edits.md) for the selection rules,
+the pre-load report and the effective settings after load.
 Vision stays opt-in with `--mmproj`.
 
 Each flag overrides one setting. For example, `--ctx 65536` selects F16 K/V and F16
@@ -234,7 +239,7 @@ most often needed:
 | `--vram-cap-mib MIB` | Test ceiling per local physical heap. Overrides `AMD_ENGINE_VRAM_CAP_MIB` (1–262144 MiB). Does not limit other applications. |
 | `--print-plan` | Print admission JSON and exit before upload. Uses Vulkan unless a heap snapshot is provided. |
 | `--heap-snapshot FILE` | Inject raw heap data offline with `--print-plan` only. |
-| `--spec 0…3` | speculation depth with the model's own MTP block (default 2) |
+| `--spec 0…3` | Pin MTP depth. Omit for automatic selection. Use 2 for the previous default or 0 to disable speculation. |
 | `--shortlist N` | Static draft tokens, including control tokens (default 40,960). Use 0 for the full vocabulary or at least 4,096. The server rounds available unique IDs down to whole groups of 4,096 and reports the effective count in `/v1/models` under `meta.engine.shortlist`. The 8,192 recent-token slots are separate. With `--spec 0` the count is zero. |
 | `--preload` | load the model into VRAM at start instead of with the first chat request |
 | `--park N` | keep up to N conversations in host memory alongside the resident conversations (0–64, default 3). Set to 0 to disable parking. |

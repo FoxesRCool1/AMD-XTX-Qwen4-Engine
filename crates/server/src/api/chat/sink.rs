@@ -47,6 +47,10 @@ impl Drop for ChatSink {
 }
 
 impl Sink for ChatSink {
+    fn has_stop_strings(&self) -> bool {
+        self.text.has_stop_strings()
+    }
+
     fn prompt_progress(&mut self, p: PromptProgress) {
         self.app.prompts.update(self.task, p);
         if self.return_progress {
