@@ -137,7 +137,7 @@ fn scripted(
                 cancel,
                 ..
             } = match cmd {
-                Command::Gen(j) => j,
+                Command::Gen(j) => *j,
                 #[cfg(feature = "probe4")]
                 Command::Probe4(_) => panic!("HTTP must not dispatch private probes"),
                 unload @ Command::Unload { .. } => {

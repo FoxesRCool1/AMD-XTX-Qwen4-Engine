@@ -129,7 +129,7 @@ pub(super) fn serve_jobs(
                     continue;
                 }
                 let main = runs.iter_mut().flatten().next().map(Box::as_mut);
-                if let Err(e) = side::serve(shop, job, limit, main) {
+                if let Err(e) = side::serve(shop, *job, limit, main) {
                     return fatal(&mut runs, e);
                 }
                 // A main round may have completed while Side was running.
@@ -148,7 +148,7 @@ pub(super) fn serve_jobs(
             }
             let scope = job.req.scope.as_ref().map(|s| s.owner.clone());
             let beside = running.and_then(|r| r.gen_.as_ref());
-            match Run::start(shop, job, beside) {
+            match Run::start(shop, *job, beside) {
                 Start::Run(r) => {
                     owner = scope;
                     let free = runs.iter().position(Option::is_none).unwrap();

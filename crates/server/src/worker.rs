@@ -240,7 +240,7 @@ pub struct Job {
 /// Requests to the GPU worker, handled in channel order.
 pub enum Command {
     /// Generate for one chat request.
-    Gen(Job),
+    Gen(Box<Job>),
     /// In-process only. Never accepted from HTTP or via the text sink.
     #[cfg(feature = "probe4")]
     Probe4(Box<crate::api::probe4::Job>),

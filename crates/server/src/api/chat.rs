@@ -168,7 +168,7 @@ async fn chat_inner(
             cancel,
             queued: std::time::Instant::now(),
         };
-        if app.jobs.send(Command::Gen(job)).is_err() {
+        if app.jobs.send(Command::Gen(Box::new(job))).is_err() {
             return Err(Failure::Unavailable("the engine thread is gone".into()).into());
         }
     }

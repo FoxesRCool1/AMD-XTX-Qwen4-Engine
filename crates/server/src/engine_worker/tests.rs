@@ -76,7 +76,7 @@ fn budget_refusal_unloads_and_next_job_retries() {
     let (tx, rx) = mpsc::channel();
     let (result, responses) = mpsc::channel();
     for _ in 0..2 {
-        tx.send(Command::Gen(Job {
+        tx.send(Command::Gen(Box::new(Job {
             req: GenRequest {
                 scope: None,
                 checkpoint: false,
@@ -97,7 +97,7 @@ fn budget_refusal_unloads_and_next_job_retries() {
             sink: Box::new(Reply(result.clone())),
             cancel: Default::default(),
             queued: Instant::now(),
-        }))
+        })))
         .unwrap();
     }
     drop(tx);
