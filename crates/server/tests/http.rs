@@ -5,6 +5,8 @@
 mod fixture;
 #[path = "http/progress.rs"]
 mod progress;
+#[path = "http/reasoning.rs"]
+mod reasoning;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -449,10 +451,16 @@ async fn non_streaming_answer() {
     assert_eq!(sc.seeds[0], Some(7));
     assert!(sc.cache_prompt[0]);
     let n = sc.emitted[0];
+    let reasoning = r
+        .app
+        .tok
+        .encode(ANSWER.split_once("</think>").unwrap().0, false)
+        .len();
     assert_eq!(
         v["usage"],
         json!({"prompt_tokens": np, "completion_tokens": n, "total_tokens": np + n,
-               "prompt_tokens_details": {"cached_tokens": 0}})
+               "prompt_tokens_details": {"cached_tokens": 0},
+               "completion_tokens_details": {"reasoning_tokens": reasoning}})
     );
     let t = &v["timings"];
     assert_eq!(

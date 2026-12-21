@@ -118,7 +118,7 @@ pub(super) fn spread(v: &[f32]) -> Value {
     json!({"min": v[0], "p10": q(0.1), "median": q(0.5), "p90": q(0.9), "max": v[v.len() - 1]})
 }
 
-pub(super) fn usage(s: &GenStats, image_tokens: usize) -> Value {
+pub(super) fn usage(s: &GenStats, image_tokens: usize, reasoning_tokens: usize) -> Value {
     let prompt = s.prompt_n + s.cache_n;
     let mut details = json!({"cached_tokens": s.cache_n});
     if image_tokens > 0 {
@@ -129,6 +129,7 @@ pub(super) fn usage(s: &GenStats, image_tokens: usize) -> Value {
         "completion_tokens": s.predicted_n,
         "total_tokens": prompt + s.predicted_n,
         "prompt_tokens_details": details,
+        "completion_tokens_details": {"reasoning_tokens": reasoning_tokens},
     })
 }
 

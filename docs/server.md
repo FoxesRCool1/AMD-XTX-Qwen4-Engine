@@ -16,6 +16,12 @@ The model reasons before it answers: the reasoning comes in `reasoning_content` 
 `xhigh`. It maps `medium` to the template's `high` level for top-level requests,
 `chat_template_kwargs.reasoning_effort` and `reasoning.effort`.
 
+Chat completions report `usage.completion_tokens_details.reasoning_tokens` as part of
+`usage.completion_tokens`. For streams, set `stream_options.include_usage` to `true`.
+The count includes newly generated reasoning up to the closing tag, an enabled tool call,
+or the generation limit. It excludes delimiters, the forced budget close and any reasoning
+already in the prompt. With thinking off or no known closing token, the count is zero.
+
 ### Native Qwen4 tokenization
 
 The Harness engine adapter enables this mode when `GET /v1/models` reports

@@ -86,7 +86,9 @@ async fn chat_inner(
     if let Some(s) = spans.filter(|_| side.is_none()) {
         s.commit();
     }
-    // a streaming answer shows a tool call while it is written (a long `write_file`)
+    let think_budget = par.think_budget.filter(|_| thinking);
+    let think_end = app.tok.token_id("</think>");
+    // The parser and the budget recognize a tool opener only when tools are enabled.
     let tool_id = tools.as_ref().and_then(|_| app.tok.token_id("<tool_call>"));
     // Greedy tool calls must be independent of which conversation ran last.
     // Private text replies inherit tool definitions but must start at their leased fork.
@@ -137,16 +139,11 @@ async fn chat_inner(
                 max_tokens: par.max_tokens,
                 sampling: par.sampling,
                 seed: par.seed,
-                think_budget: par.think_budget.filter(|_| thinking).map(|n| {
-                    let end = "</think>";
-                    // a model without the token cannot close the block: no budget
-                    let end_id = app.tok.token_id(end).unwrap_or(u32::MAX);
-                    crate::budget::Budget {
-                        n,
-                        end_id,
-                        tool_id,
-                        forced: app.tok.encode(&format!("\n{end}\n\n"), true),
-                    }
+                think_budget: think_budget.map(|n| crate::budget::Budget {
+                    n,
+                    end_id: think_end.unwrap_or(u32::MAX),
+                    tool_id,
+                    forced: app.tok.encode("\n</think>\n\n", true),
                 }),
             },
             sink: Box::new(ChatSink {
@@ -157,12 +154,8 @@ async fn chat_inner(
                 tx,
                 _slot: slot.clone(),
                 finished: false,
-                diagnostic: sink::diagnostic(
-                    &app,
-                    &id,
-                    par.think_budget.filter(|_| thinking),
-                    anthropic,
-                ),
+                reasoning_limit: think_end.map_or(0, |_| think_budget.unwrap_or(par.max_tokens)),
+                diagnostic: sink::diagnostic(&app, &id, think_budget, anthropic),
             }),
             cancel,
             queued: std::time::Instant::now(),
@@ -197,7 +190,7 @@ async fn chat_inner(
         let (mut reasoning, mut content) = (String::new(), String::new());
         let mut calls_out = Vec::new();
         let mut msg = first;
-        let (stats, stopped, calls) = loop {
+        let (stats, reasoning_tokens, stopped, calls) = loop {
             match msg {
                 Msg::Progress(_) => unreachable!("progress is streaming only"),
                 Msg::Delta(d) => {
@@ -207,9 +200,10 @@ async fn chat_inner(
                 }
                 Msg::Done {
                     stats,
+                    reasoning_tokens,
                     stopped,
                     calls,
-                } => break (stats, stopped, calls),
+                } => break (stats, reasoning_tokens, stopped, calls),
                 Msg::Failed(f) => return Err(f.into()),
             }
             msg = rx.recv().await.ok_or_else(gone)?;
@@ -234,7 +228,7 @@ async fn chat_inner(
             "created": created,
             "model": app.model_id,
             "choices": [{"index": 0, "message": message, "finish_reason": finish_reason(&stats, stopped, calls)}],
-            "usage": usage(&stats, image_tokens),
+            "usage": usage(&stats, image_tokens, reasoning_tokens),
             "timings": timings(&stats),
         }))
         .into_response());
@@ -349,6 +343,7 @@ async fn chat_inner(
             }
             Some(Msg::Done {
                 stats,
+                reasoning_tokens,
                 stopped,
                 calls,
             }) => {
@@ -362,7 +357,7 @@ async fn chat_inner(
                 out.push(last.to_string());
                 if st.include_usage {
                     let mut u = st.chunk(json!([]));
-                    u["usage"] = usage(&stats, st.image_tokens);
+                    u["usage"] = usage(&stats, st.image_tokens, reasoning_tokens);
                     out.push(u.to_string());
                 }
                 out.push("[DONE]".into());

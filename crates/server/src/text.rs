@@ -71,6 +71,7 @@ pub struct TextStream {
     /// Text not yet given out: may be the start of a marker, or is a tool call so far.
     hold: String,
     mode: Mode,
+    reasoning_tokens: usize,
     stops: Vec<String>,
     tools: Option<ToolTypes>,
     stopped: bool,
@@ -96,6 +97,7 @@ impl TextStream {
         TextStream {
             bytes: Vec::new(),
             hold: String::new(),
+            reasoning_tokens: 0,
             mode: if thinking { Mode::Think } else { Mode::Content },
             stops: stops.into_iter().filter(|s| !s.is_empty()).collect(),
             tools,
@@ -137,6 +139,11 @@ impl TextStream {
         self.stopped
     }
 
+    /// Generated token IDs inside reasoning, including whitespace trimmed from the text.
+    pub(crate) fn reasoning_tokens(&self) -> usize {
+        self.reasoning_tokens
+    }
+
     /// Tool calls given out so far.
     pub fn tool_calls(&self) -> usize {
         self.n_calls
@@ -162,6 +169,10 @@ impl TextStream {
             }
             self.append(&tok.token_bytes(id));
             self.scan(Input::Token(tok, id), &mut out);
+            // Count after parsing so neither a closing tag nor a tool opener counts.
+            if self.mode == Mode::Think {
+                self.reasoning_tokens += 1;
+            }
         }
         out
     }

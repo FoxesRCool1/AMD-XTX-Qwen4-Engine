@@ -15,6 +15,7 @@ pub(super) enum Msg {
     Delta(Delta),
     Done {
         stats: Box<GenStats>,
+        reasoning_tokens: usize,
         stopped: bool,
         /// The answer has tool calls.
         calls: bool,
@@ -28,6 +29,8 @@ pub(super) struct ChatSink {
     pub(super) task: u64,
     pub(super) return_progress: bool,
     pub(super) text: TextStream,
+    /// Exclude the newline inserted before a forced close. Zero without a known close token.
+    pub(super) reasoning_limit: usize,
     pub(super) tx: UnboundedSender<Msg>,
     pub(super) _slot: Admission,
     pub(super) finished: bool,
@@ -98,6 +101,7 @@ impl Sink for ChatSink {
                 }
                 let _ = self.tx.send(Msg::Done {
                     stats: Box::new(stats),
+                    reasoning_tokens: self.text.reasoning_tokens().min(self.reasoning_limit),
                     stopped: self.text.stopped(),
                     calls: self.text.tool_calls() > 0,
                 });
