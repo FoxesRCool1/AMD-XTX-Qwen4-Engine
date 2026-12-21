@@ -32,7 +32,8 @@ impl<'w> Run<'w> {
         {
             write_rounds(f, &req.prompt, self.seed, &g);
             if let Some(path) = &shop.opt.token_log {
-                crate::rounds::write_tokens(path, req.prompt.len(), self.seed, &g.tokens);
+                let trace = self.trace.take().map(|v| v.finish(&g));
+                crate::rounds::write_tokens(path, req.prompt.len(), self.seed, &g.tokens, trace);
             }
         }
         #[cfg(feature = "transfer-profile")]

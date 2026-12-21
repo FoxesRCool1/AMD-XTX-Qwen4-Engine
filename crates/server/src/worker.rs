@@ -220,7 +220,13 @@ pub trait Sink: Send {
     fn has_stop_strings(&self) -> bool {
         false
     }
+    /// Called once, with the actual resident sequence and the first prompt snapshot.
+    fn assigned(&mut self, _seat: usize, progress: PromptProgress) {
+        self.prompt_progress(progress);
+    }
     fn prompt_progress(&mut self, _progress: PromptProgress) {}
+    /// The seats selected for the current decode window. Empty during prefill and idle.
+    fn decoding(&mut self, _seats: &[usize]) {}
     /// The produced tokens as they are taken; `false` ends the generation.
     fn tokens(&mut self, toks: &[u32]) -> bool;
     fn finish(self: Box<Self>, result: Result<GenStats, Failure>);

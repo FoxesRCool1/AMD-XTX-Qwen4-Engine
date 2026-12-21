@@ -72,8 +72,17 @@ pub fn token_log(
 }
 
 /// Parity runs only. Reversible token IDs never go to a normal round log.
-pub fn write_tokens(path: &Path, prompt_n: usize, seed: u32, ids: &[u32]) {
-    let row = serde_json::json!({"seed": seed, "prompt_n": prompt_n, "ids": ids});
+pub fn write_tokens(
+    path: &Path,
+    prompt_n: usize,
+    seed: u32,
+    ids: &[u32],
+    trace: Option<serde_json::Value>,
+) {
+    let mut row = serde_json::json!({"seed": seed, "prompt_n": prompt_n, "ids": ids});
+    if let Some(t) = trace {
+        row["schedule"] = t;
+    }
     let result = append(path, 0o600)
         .and_then(|mut file| std::io::Write::write_fmt(&mut file, format_args!("{row}\n")));
     if let Err(e) = result {
@@ -136,8 +145,8 @@ fn token_ids_need_the_option_and_stay_private() {
     opt.round_log = Some("rounds".into());
     assert_eq!(token_log(Some("ids".into()), &opt), Ok(Some("ids".into())));
     let path = std::env::temp_dir().join(format!("token-test-{}", std::process::id()));
-    write_tokens(&path, 3, 1, &[7, 8]);
-    write_tokens(&path, 3, 2, &[9]);
+    write_tokens(&path, 3, 1, &[7, 8], None);
+    write_tokens(&path, 3, 2, &[9], None);
     assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
     let mode = fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);

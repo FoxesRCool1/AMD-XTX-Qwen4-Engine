@@ -1192,7 +1192,7 @@ async fn disconnect_cancels() {
     assert_eq!(sc.cut, [true, true, false]);
     assert_eq!(r.app.metrics.disconnected.load(Ordering::Relaxed), 2);
     assert_eq!(r.app.metrics.failures.load(Ordering::Relaxed), 0);
-    assert_eq!(r.app.metrics.pending.load(Ordering::Relaxed), 0);
+    assert_eq!(r.app.pending(), 0);
     assert!(
         sc.emitted[0] < 100 && sc.emitted[1] < 100,
         "{:?}",
@@ -2001,7 +2001,7 @@ async fn worker_loss_drains_pending_requests() {
     for _ in 1..8 {
         assert_eq!(post().await.unwrap().status(), StatusCode::OK);
     }
-    assert_eq!(app.metrics.pending.load(Ordering::Relaxed), 8);
+    assert_eq!(app.pending(), 8);
     drop(rx);
     drop(active);
     let body = reading.into_body().collect().await.unwrap().to_bytes();
@@ -2010,7 +2010,7 @@ async fn worker_loss_drains_pending_requests() {
             .unwrap()
             .contains("engine thread is gone")
     );
-    assert_eq!(app.metrics.pending.load(Ordering::Relaxed), 0);
+    assert_eq!(app.pending(), 0);
     assert_eq!(app.metrics.failures.load(Ordering::Relaxed), 8);
 
     // All permits are available again. A new job reaches the dead channel.
@@ -2022,7 +2022,7 @@ async fn worker_loss_drains_pending_requests() {
             .unwrap()
             .contains("engine thread is gone")
     );
-    assert_eq!(app.metrics.pending.load(Ordering::Relaxed), 0);
+    assert_eq!(app.pending(), 0);
     assert_eq!(app.metrics.failures.load(Ordering::Relaxed), 9);
     let response = service
         .oneshot(Request::get("/health").body(Body::empty()).unwrap())

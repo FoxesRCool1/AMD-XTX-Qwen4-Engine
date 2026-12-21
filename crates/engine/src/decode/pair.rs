@@ -21,6 +21,8 @@ mod draft;
 /// The open pair.
 pub(super) struct Pair<'g> {
     pub(super) other: usize,
+    /// Window and flush recordings embed these per-seat commit addresses.
+    stores: [u64; 2],
     /// The other sequence's caches as the kernels take them: per trunk layer, and the MTP block's.
     attn: Vec<Option<AttnCache>>,
     pub(super) mtp: AttnCache,
@@ -103,7 +105,14 @@ impl<'g> Decoder<'g> {
         assert!(s.commit == 0 && s.awaiting == 0);
         // the recordings of the last time these two shared windows
         let key = (self.seat, other);
+        let stores = [self.ple_store, s.ple_store];
         if let Some(i) = (self.pair_idle.iter()).position(|p| (p.0, p.1.other) == key) {
+            if self.pair_idle[i].1.stores != stores {
+                return Err(gpu::Error::Missing(format!(
+                    "commit stores changed for cached pair {}+{}",
+                    self.seat, other
+                )));
+            }
             self.pair = Some(self.pair_idle.swap_remove(i).1);
             return Ok(());
         }
@@ -121,6 +130,7 @@ impl<'g> Decoder<'g> {
         let mtp = next();
         self.pair = Some(Pair {
             other,
+            stores,
             attn,
             mtp,
             wins: HashMap::new(),

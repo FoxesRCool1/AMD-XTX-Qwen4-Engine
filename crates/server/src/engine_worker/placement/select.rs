@@ -16,7 +16,23 @@ pub(super) fn select(
     let mut report = json!({"snapshot":describe(name,s),"automatic":opt.placement.auto,
         "ctx":opt.ctx,"hot":opt.hot,"kv":if opt.kv_q8 {"q8"} else {"f16"},"seqs":opt.seqs,
         "spec":opt.depth.drafts(),"mtp_weights":opt.depth.drafts()>0,"expert_cache_bytes":0,"chunk":chunk});
+    opt.describe_sequences(&mut report);
     let result = (|| {
+        if opt.seqs > 2
+            && (!name
+                .split('(')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .ends_with("RX 7900 XTX")
+                || opt.placement.auto
+                || opt.host_expert_layers != 0
+                || opt.vision.is_some())
+        {
+            return Err(
+                "resident rotation requires RX 7900 XTX with device experts and text only".into(),
+            );
+        }
         let r = runtime(w, opt, special, chunk)?;
         let order = opt.placement.order.clone().unwrap_or_default();
         let count = if opt.placement.auto {

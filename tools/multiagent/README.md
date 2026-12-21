@@ -43,6 +43,69 @@ small prompts. The default 65,536 configuration splits the untiered context into
 two 32,768-token seats. Check the actual per-seat size at
 `/v1/models → data[0].meta.engine.seq_ctx`.
 
+## Resident rotation
+
+Use a fresh private directory and a fresh server for each run. These checks
+exercise cached text on an RX 7900 XTX. The diagnostic log contains reversible
+answer tokens. Use synthetic data, keep it private and omit the diagnostic
+flags for throughput tests.
+
+```sh
+umask 077
+logs=$(mktemp -d)
+printf '%s\n' "$logs"
+set -- --offline --device '7900 XTX' --experimental-seqs --seqs 3 \
+    --ctx 32768 --kv q8 --kv-hot 16384 --spec 2
+"$server" "$@" --print-plan
+```
+
+If the plan fits, start the server in the same shell.
+
+```sh
+"$server" "$@" --round-log "$logs/rounds.jsonl" \
+    --test-token-log "$logs/tokens.jsonl" --test-schedule
+```
+
+In a second shell, set `logs` to the printed directory. Run exactly one
+client against this fresh instance.
+
+```sh
+python3 tools/multiagent/rotation.py --token-log "$logs/tokens.jsonl"
+```
+
+This compares individual greedy responses with simultaneous streams. It
+checks stable slot IDs, progress before the first finish, pair rounds, no
+parking, first-logit hashes and committed token IDs. Repeat with `--sample`
+for independent seeded sampling, or `--spec 0` on the server to disable MTP.
+Omit `--token-log` on the client when testing a server without diagnostics.
+That checks visible text and progress only.
+
+Then run `python3 tools/multiagent/resident_queue.py` against another fresh
+instance. It holds readers open, saturates the HTTP queue, cancels waiting
+and active jobs and checks replacement order, surviving streams and drain.
+
+Repeat with `--seqs 4 --kv-hot 12288` and `--seqs 5 --kv-hot 10240`, checking
+the plan each time. For these modes `--ctx` is the allowance for **each**
+slot. The [server guide](../../docs/server.md#rotating-resident-sequences)
+covers the 64K option and the memory budget.
+
+For an exact capacity check, run the following client on a fresh instance
+with the same private diagnostics. It measures each rendered input using
+`/tokenize` and reserves 64 positions for output. It compares a cold group
+with individual retries and a warm group. The trace must show the expected
+local positions, complete token IDs, matching first logits and a stable
+seat for every request. An early EOS fails the capacity check.
+
+```sh
+python3 tools/multiagent/resident_context.py --token-log "$logs/tokens.jsonl"
+```
+
+For the boundary sweep, plan and start a fresh instance with `--kv-hot 4096`
+and add `--edges` to the client command. This places the first decode step
+one token before, on and one token after each of the first three ring
+boundaries. Without a private log the client checks visible answers,
+cache reuse and occupancy only.
+
 ## What to look for
 
 - **Pressure.** Each large prompt is its own cold greedy control. Responses

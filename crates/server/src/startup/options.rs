@@ -45,13 +45,34 @@ impl Flags<'_> {
         }
         let kv = self.arg("--kv");
         opt.kv_q8 = args::kv_format(opt.ctx, kv.as_deref()).unwrap_or_else(|e| die(e));
-        // TODO MA2: resident sequences share the card memory of one context
+        let max = engine::attn::MAX_RESIDENT_SEQS;
         if let Some(value) = self.arg("--seqs") {
             opt.seqs = value
                 .parse()
                 .ok()
-                .filter(|n| matches!(n, 1 | 2))
-                .unwrap_or_else(|| die(format!("--seqs {value}: 1 or 2")));
+                .filter(|n| (1..=max).contains(n))
+                .unwrap_or_else(|| die(format!("--seqs {value}: expected 1 to {max}")));
+        }
+        if (opt.seqs > 2) != self.flag("--experimental-seqs") {
+            die(format!(
+                "--seqs 3 to {max} and --experimental-seqs must be used together"
+            ));
+        }
+        if opt.seqs > 2 {
+            if !matches!(opt.ctx, 32768 | 65536) || !opt.kv_q8 {
+                die(
+                    "--experimental-seqs requires --ctx 32768 or 65536 per sequence and --kv q8"
+                        .into(),
+                );
+            }
+            if self.flag("--mmproj")
+                || self.flag("--experimental-context")
+                || std::env::var("AMD_H20_SIDE").as_deref() == Ok("1")
+                || std::env::var_os("AMD_SWARM").is_some()
+                || std::env::var_os("KV_HOT").is_some()
+            {
+                die("--experimental-seqs supports cached text only, use --kv-hot for an explicit ring".into());
+            }
         }
         let ctx_class = opt.ctx;
         let confirm = self.arg("--confirm-context");
@@ -78,7 +99,12 @@ impl Flags<'_> {
             if std::env::var_os("KV_HOT").is_some() {
                 die("use either --kv-hot or KV_HOT".into());
             }
-            opt.hot = args::kv_hot(ctx_class, &value).unwrap_or_else(|e| die(e));
+            let parse = if opt.seqs > 2 {
+                args::ring_cells
+            } else {
+                args::kv_hot
+            };
+            opt.hot = parse(ctx_class, &value).unwrap_or_else(|e| die(e));
         } else {
             (opt.ctx, opt.hot) = engine::decode::seq_room(ctx_class, opt.kv_q8, opt.seqs);
             if opt.hot == 0 {
@@ -168,6 +194,10 @@ impl Flags<'_> {
         opt.round_log = self.arg("--round-log").map(std::path::PathBuf::from);
         opt.token_log =
             crate::rounds::token_log(self.arg("--test-token-log"), opt).unwrap_or_else(|e| die(e));
+        opt.test_schedule = self.flag("--test-schedule");
+        if opt.test_schedule && (opt.token_log.is_none() || !self.flag("--offline")) {
+            die("--test-schedule requires --offline and --test-token-log".into());
+        }
         let prefill = self
             .arg("--prefill")
             .or_else(|| std::env::var("PF_F16").ok())

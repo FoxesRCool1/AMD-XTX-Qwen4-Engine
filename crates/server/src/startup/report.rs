@@ -29,6 +29,7 @@ impl Resolved {
         let arg = |k: &str| flags.arg(k);
         let exe = std::env::current_exe().ok();
 
+        app.set_slot_capacity(opt.seqs);
         app.config = serde_json::json!({
             "profile": w.layout.name(),
             "capabilities":{"schema":1,"internal_positions":0,"tools":true,"parallel_calls":true,
@@ -50,7 +51,6 @@ impl Resolved {
             "h20_side": opt.side_enabled(),
             "host_expert_layers": opt.host_expert_layers,
             "ctx": ctx_class,
-            "seq_ctx": opt.ctx,
             "kv_hot": opt.hot,
             "spec_depth": opt.depth.drafts(),
             "margins": opt.depth.margins(),
@@ -76,6 +76,8 @@ impl Resolved {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs()),
         });
+        opt.describe_sequences(&mut app.config);
+        app.config["test_schedule"] = serde_json::json!(opt.test_schedule);
         app.config["prefill_batch_tokens"] = serde_json::Value::Null;
         if ctx_class > 262144 {
             app.config["experimental_context"] = serde_json::json!(true);

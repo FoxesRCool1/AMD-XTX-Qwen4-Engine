@@ -87,10 +87,56 @@ reused from the prefix, so the percentage is `100 * processed / total`.
 `time_ms` measures elapsed prompt processing time, excluding queue and model
 load time. The final update reaches `total` before any generated text.
 
-You can also poll `GET /slots` without enabling stream updates. The slot reports
-`n_prompt_tokens`, `n_prompt_tokens_processed` and `n_prompt_tokens_cache`.
-When two jobs share the GPU, the slot favors a job still processing its prompt.
-The counters are zero when no prompt is active.
+### Execution slots
+
+`GET /slots` returns one object per configured execution slot, in order from
+`id` 0 through `capacity - 1`. The array keeps its length when the model is
+loading or unloaded. Check `GET /health` for readiness. Read these server-wide
+counts **once** from any entry in a response.
+
+| Field | Meaning |
+| --- | --- |
+| `capacity` | Configured number of resident sequences (`--seqs`). |
+| `active` | Slots assigned to requests, including prefill and decode. |
+| `queued` | Accepted generations waiting for a slot. All requests can be waiting during load. |
+| `pending` | `active + queued`, also reported by `/health`. |
+| `decode_width` | Number of slots selected for the current decode step, from zero to two. Read once per response. |
+
+For example, with five accepted requests and two occupied slots, **both**
+entries report `capacity=2`, `active=2`, `queued=3` and `pending=5`.
+With five occupied slots and two waiting jobs, all five entries report
+`capacity=5`, `active=5`, `queued=2` and `pending=7`. A slot stays active
+between turns. Its `is_decoding` flag is true only during a selected decode
+step. Polling can miss a step. Use `timings.pair_rounds` to count shared
+rounds after the request finishes.
+
+Finished requests, parked conversations, status queries and rejected requests
+do not count. A disconnect releases its place when the worker handles it.
+
+Each slot reports its own `is_processing`, context size `n_ctx`, request
+`id_task`, prompt counts (`n_prompt_tokens`, `n_prompt_tokens_processed`
+and `n_prompt_tokens_cache`) and committed output count
+`next_token[0].n_decoded`. Processed tokens include the reused prefix.
+These values need no streaming flags. Free slots have zero request IDs and
+token counts. Track `id_task` when polling because a later request can reuse
+the same slot. A slot identifies an execution place, independent of client identity.
+
+### Streaming Messages usage
+
+In a streamed `POST /v1/messages` response, `message_start.message.usage`
+gives a provisional count of the full rendered prompt. The worker reports
+actual prefix reuse in the final `message_delta.usage` before `message_stop`.
+
+| Event for a 10,000-token prompt | `input_tokens` | `cache_read_input_tokens` |
+| --- | ---: | ---: |
+| `message_start` | 10,000 | 0 |
+| Final `message_delta` after reusing 8,000 tokens | 2,000 | 8,000 |
+
+Replace the initial counts with the final values for that stream. Never add
+the two events. The final fields count newly processed input, reused input
+and generated output (`output_tokens`), respectively matching `prompt_n`,
+`cache_n` and `predicted_n` in the worker timings. Treat usage as incomplete
+if a stream ends with an error, disconnects or lacks final counts.
 
 ### Server lifecycle
 
@@ -147,7 +193,8 @@ the Vulkan loader and device selection before listening. `--print-config` skips 
 The default is one generation at a time. Experimental `--seqs 2` lets two cached text
 requests run together. Image requests and requests with `"cache_prompt": false` run
 alone. See [sizing the multi-agent cache](#sizing-the-multi-agent-cache) before
-enabling the second slot.
+enabling the second slot. For more text clients, see
+[rotating resident sequences](#rotating-resident-sequences).
 
 The server admits eight concurrent POST requests including queued jobs
 and open chat streams. Unload has one separate slot. A full queue returns HTTP 503
@@ -235,8 +282,9 @@ most often needed:
 | `--experimental-context` | Allow 393,216, 524,288, 786,432 or 1,048,576 positions with Q8, one sequence and a successful memory check. See [capacity and retrieval](context-compression-report.md) and the [guarded XTX launcher](xtx-context-checks.md). |
 | `--confirm-context N` | Required to serve 786,432 or 1,048,576 positions in this experimental build. Supply the exact `--ctx` value without separators. Planning with `--print-plan` needs no confirmation. |
 | `--kv q8 \| f16` | Defaults to F16 through 65,536 tokens and Q8 above that, before dividing the context between sequences. Pin the same format for comparisons. |
-| `--kv-hot N` | With a tiered context of 262,144 or more, set the GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to context minus 1,024. Omit for automatic placement. |
-| `--seqs 1 \| 2` | resident conversations (default 1). Experimental two-slot mode can run two text generations together. At 262144 each keeps the full context. Smaller contexts are split in half. |
+| `--kv-hot N` | With a tiered context of 262,144 or more or with `--experimental-seqs`, set the GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to context minus 1,024. Omit for automatic placement. |
+| `--seqs N` | Number of resident conversations (default 1). With 2, both keep the full 262144 context. Smaller contexts are split in half. Values 3 through 5 require `--experimental-seqs`. |
+| `--experimental-seqs` | Rotate three to five cached text requests on the RX 7900 XTX. Requires `--kv q8` and `--ctx 32768` or `--ctx 65536` **per sequence**. |
 | `--host ADDR`, `--port N` | where to listen (127.0.0.1, 8090) |
 | `--device INDEX\|NAME`, `--list-devices` | which card to open, if the default (the RDNA3 card with the most VRAM) is not the right one |
 | `--host-expert-layers N` | experimental host placement for routed expert weights, 0 to 40 (default 0) |
@@ -325,6 +373,55 @@ While unloaded, `/v1/models` reports
 `prefill_chunk_tokens` and `prefill_scratch_bytes` as `null` for automatic selection.
 After loading, check both fields under `data[0].meta.engine`. To reproduce the
 older 1,024-token runs, use `PF_MAX_TOK=1024 target/release/crimson server`.
+
+### Rotating resident sequences
+
+On a Radeon RX 7900 XTX, first check whether three independent text
+conversations fit. Use the same model and device for both commands.
+
+```sh
+target/release/crimson server --device '7900 XTX' --experimental-seqs --seqs 3 \
+    --ctx 32768 --kv q8 --kv-hot 16384 --print-plan
+```
+
+Read `fits`, `short_bytes`, `need` and the available budgets in `snapshot`.
+Only start a fitting plan. Remove `--print-plan` to serve it on loopback.
+The worker checks the available memory again at load and after unload.
+Changes in desktop VRAM use can affect the decision.
+
+Each request keeps its sequence until completion or cancellation. A single
+ready request decodes alone. The worker takes up to two ready requests in
+FIFO order for one verify window and returns unfinished requests to the
+back of the queue. With five continuously ready requests the order can be
+AB, CD, EA, BC, DE. A pending prefill gets one bounded step after at most
+four decode selections, or sooner if no request can decode. A turn change
+keeps the active histories in their own slots. A later request can reuse a
+free slot's prefix. Parking applies when replacing inactive histories.
+
+| `--seqs` | Example `--kv-hot` | Total positions at 32K per slot | Total positions at 64K per slot |
+| --- | --- | --- | --- |
+| 3 | 16384 | 98,304 | 196,608 |
+| 4 | 12288 | 131,072 | 262,144 |
+| 5 | 10240 | 163,840 | 327,680 |
+
+The examples are starting points for planning. Omit `--kv-hot` to request
+full device KV, which may exceed the available VRAM. A ring keeps recent
+positions on the GPU and allocates full Q8 planes in host memory. At five
+slots these planes alone take 1,870 MiB for 32K or 3,740 MiB for 64K.
+Also allow for checkpoints, parking, weights and scratch space. Use the
+flag for rotation and leave the `KV_HOT` environment override unset.
+
+Check `seqs`, `seq_ctx`, `total_ctx`, `kv_hot`, `max_decode_width` and
+`experimental_seqs` in `--print-config` or `/v1/models` under
+`data[0].meta.engine`. A request must fit its prompt and requested output
+in `seq_ctx`. An excessive output limit returns HTTP 400. The server still
+admits up to eight HTTP requests, including waiting jobs and open streams.
+
+Keep prompt caching enabled. Image inputs, private uncached requests,
+host expert offload, swarm routing, side jobs and explicit native checkpoint
+controls are unsupported here. Use the existing one- or two-slot modes for
+their respective workloads. For synthetic isolation and admission checks,
+see [the rotation tests](../tools/multiagent/README.md#resident-rotation).
 
 ### Sizing the multi-agent cache
 

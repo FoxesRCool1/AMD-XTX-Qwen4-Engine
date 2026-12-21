@@ -258,7 +258,7 @@ fn decoder_geometry() {
             ..profile()
         },
         Runtime {
-            seqs: 3,
+            seqs: engine::attn::MAX_RESIDENT_SEQS + 1,
             ..profile()
         },
         Runtime {
@@ -668,6 +668,89 @@ fn routed_batch_replaces_scratch_and_reserves_each_heap_once() {
                     + engine::budget::DRIVER_SLACK
             );
             assert_eq!(a.need[1], if shared { 0 } else { bar });
+        }
+    }
+}
+
+#[test]
+fn resident_rotation_charges_private_state_and_shared_scratch() {
+    use engine::{attn::MAX_RESIDENT_SEQS, decode};
+    let model = model();
+    for seqs in 3..=MAX_RESIDENT_SEQS {
+        for ctx in [32768, 65536] {
+            let hot = [16384, 12288, 10240][seqs - 3];
+            let r = Runtime {
+                ctx,
+                hot,
+                seqs,
+                ..profile()
+            };
+            let c = r.cost().unwrap();
+            let kv = 11 * 2 * u64::from(ctx) * 544 * seqs as u64;
+            assert_eq!(c.host_kv, kv);
+            assert_eq!(c.checkpoints, decode::checkpoint_capacity(seqs));
+            assert_eq!(c.ring_planes, 11 * 2 * u64::from(hot) * 544 * seqs as u64);
+            let one = Runtime { seqs: 1, ..r }.cost().unwrap();
+            assert!(c.decoder > one.decoder);
+            assert_eq!(c.bar, one.bar);
+            assert_eq!(c.prefill, one.prefill);
+            let full = Runtime { hot: ctx, ..r }.cost().unwrap();
+            assert_eq!(full.host_kv, 0);
+            assert!(full.decoder > c.decoder);
+            assert_eq!(decode::seq_room(ctx, true, seqs), (ctx, ctx));
+            let exact = Runtime {
+                cache_limit: Some(kv),
+                ..r
+            }
+            .cost()
+            .unwrap();
+            assert_eq!((exact.checkpoints, exact.park_target), (0, 0));
+            for bad in [
+                Runtime {
+                    cache_limit: Some(kv - 1),
+                    ..r
+                },
+                Runtime {
+                    vision: Some((0, 0, 0)),
+                    ..r
+                },
+                Runtime { hot: 4097, ..r },
+                Runtime { hot: 2048, ..r },
+                Runtime { ctx: 131072, ..r },
+                Runtime { q8: false, ..r },
+                Runtime { seqs: 0, ..r },
+                Runtime {
+                    seqs: usize::MAX,
+                    ..r
+                },
+            ] {
+                assert!(bad.cost().is_err());
+            }
+            if let Some(m) = &model {
+                for shared in [true, false] {
+                    let mut s = snapshot(shared);
+                    s.raw[0] = heap(32);
+                    if shared {
+                        s.raw[1] = s.raw[0];
+                    }
+                    let a = c.choose(m, &s, Some(0), &SpillOrder::default()).unwrap();
+                    for i in [0, 2] {
+                        let mut tight = s;
+                        tight.raw[i].budget = a.need[i];
+                        if shared {
+                            tight.raw[1] = tight.raw[0];
+                        }
+                        assert!(a.check(&tight).is_ok());
+                        tight.raw[i].budget -= 1;
+                        if shared {
+                            tight.raw[1] = tight.raw[0];
+                        }
+                        assert!(a.check(&tight).is_err());
+                    }
+                    s.indices[2] = s.indices[1];
+                    assert!(a.check(&s).is_err());
+                }
+            }
         }
     }
 }

@@ -53,6 +53,7 @@ async fn chat_inner(
         spans,
         ..
     } = prep;
+    app.check_resident(&req, cache_prompt && images.is_empty())?;
     let prompt_len = ids.len();
     let swarm = swarm::advice(&app, &req, prompt_len, cache_prompt && images.is_empty())?;
     let scope = req["metadata"]["session_id"]
@@ -113,7 +114,7 @@ async fn chat_inner(
     {
         let _admission = app.awake()?;
         let task = app.metrics.requests.fetch_add(1, Ordering::Relaxed) + 1;
-        app.metrics.pending.fetch_add(1, Ordering::Relaxed);
+        app.slots.queue(task);
         let job = Job {
             req: GenRequest {
                 scope: scope.map(|owner| {

@@ -23,16 +23,21 @@ Model and endpoint
   --host ADDR          address to listen on (127.0.0.1)
   --port N             port to listen on (8090)
   --ctx N              context in tokens: 65536, 98304, 131072 or 262144 (131072); 16384 and 32768
-                       leave more VRAM to the desktop and have not been measured yet
+                       leave more VRAM to the desktop
   --experimental-context  allow 393216, 524288, 786432 or 1048576 with Q8 and one sequence.
   --confirm-context N  required for 786432 and 1048576 unless planning. Must match --ctx.
                        Validate 524288 before 786432 and 786432 before 1048576.
-  --seqs N             conversations kept on the card side by side, 1 or 2 (1). With 2 a request
-                       that continues either of them starts without a copy, and two requests are
+  --seqs N             resident conversations, 1 to 5 (1). Values 3 to 5 require --experimental-seqs.
+                       With 2 a request can continue either without a copy, and two requests are
                        served at once (a long answer and the request behind it share the card;
                        a third request waits). They share the card memory of one: at --ctx 262144
                        each keeps 262144 tokens with a smaller part of them on the card, below
                        that each has half of --ctx
+  --test-schedule      add schedule and first-logit checksums to --test-token-log (offline tests only)
+  --experimental-seqs  enable --seqs 3 to 5 on the RX 7900 XTX for cached text only.
+                       Set --ctx 32768 or 65536 PER sequence and --kv q8. At most two
+                       sequences decode per turn. Check --print-plan before loading.
+                       Total context is N times --ctx. Omit --kv-hot for full device KV.
   --device INDEX|NAME  the card to open, by its index in --list-devices or a part of its name.
                        Default: the RDNA3 Radeon card with the most VRAM. Any other card is
                        opened as asked and is unverified
@@ -75,7 +80,7 @@ Requests (both off by default)
 Generation (the defaults are the measured configuration)
   --kv q8|f16          K/V format. Defaults to f16 through --ctx 65536, q8 above it,
                        before dividing the context between sequences. Pin for comparisons.
-  --kv-hot N           GPU ring tokens per sequence above 131072. Multiple of 1024
+  --kv-hot N           GPU ring tokens per sequence above 131072 or with --experimental-seqs. Multiple of 1024
                        from 4096 to context minus 1024. Larger rings require more VRAM.
   --spec N             draft tokens per round, 0 to 3. Default up to 3 on eligible XTX solo Q8 loads,
                        otherwise 2. Explicit speculation options disable automatic XTX selection.
@@ -156,7 +161,9 @@ const VALUES: [&str; 37] = [
     "--presence-penalty",
 ];
 /// Options without one.
-const FLAGS: [&str; 14] = [
+const FLAGS: [&str; 16] = [
+    "--test-schedule",
+    "--experimental-seqs",
     "--experimental-context",
     "--offline",
     "--diagnostics",
@@ -348,6 +355,10 @@ pub fn kv_hot(ctx: u32, value: &str) -> Result<u32, String> {
     if ctx <= 131072 {
         return Err("--kv-hot requires a tiered --ctx above 131072".into());
     }
+    ring_cells(ctx, value)
+}
+
+pub fn ring_cells(ctx: u32, value: &str) -> Result<u32, String> {
     value
         .parse::<u32>()
         .ok()

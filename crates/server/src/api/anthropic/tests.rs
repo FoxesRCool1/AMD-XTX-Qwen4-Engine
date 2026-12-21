@@ -92,3 +92,64 @@ fn whole_answer() {
     assert_eq!(m["stop_reason"], "tool_use");
     assert_eq!(m["usage"]["input_tokens"], 6);
 }
+
+#[test]
+fn interleaved_streams_replace_provisional_usage_independently() {
+    let mut cold = Events::new(123);
+    let mut warm = Events::new(10_000);
+    for (ev, id, n) in [(&mut cold, "a", 123), (&mut warm, "b", 10000)] {
+        let begin =
+            ev.feed(&json!({"id":id,"choices":[{"delta":{"role":"assistant"}}]}).to_string());
+        assert_eq!(begin.len(), 1);
+        assert_eq!(begin[0]["type"], "message_start");
+        assert_eq!(
+            begin[0]["message"]["usage"],
+            json!({
+                "input_tokens":n, "cache_read_input_tokens":0, "cache_creation_input_tokens":0, "output_tokens":0
+            })
+        );
+    }
+    for (ev, prompt, cache, out) in [(&mut warm, 2000, 8000, 21), (&mut cold, 123, 0, 7)] {
+        assert!(
+            ev.feed(
+                &json!({"timings":{"prompt_n":prompt,"cache_n":cache,"predicted_n":out},
+            "choices":[{"delta":{},"finish_reason":"stop"}]})
+                .to_string()
+            )
+            .is_empty()
+        );
+    }
+    for (ev, prompt, cache, out) in [(&mut cold, 123, 0, 7), (&mut warm, 2000, 8000, 21)] {
+        let end = ev.feed("[DONE]");
+        assert_eq!(end.len(), 2);
+        assert_eq!(end[0]["type"], "message_delta");
+        assert_eq!(
+            end[0]["usage"],
+            json!({"input_tokens":prompt,"cache_read_input_tokens":cache,"output_tokens":out})
+        );
+        assert_eq!(end[1]["type"], "message_stop");
+    }
+}
+
+#[test]
+fn missing_timings_error_and_disconnect_do_not_invent_final_input_counts() {
+    let mut missing = Events::new(50);
+    let mut failed = Events::new(51);
+    let mut interrupted = Events::new(52);
+    for ev in [&mut missing, &mut failed, &mut interrupted] {
+        let rows = ev.feed(r#"{"id":"a","choices":[{"delta":{"content":"hi"}}]}"#);
+        assert_eq!(rows[0]["type"], "message_start");
+        assert!(
+            rows.iter()
+                .all(|e| e["type"] != "message_delta" && e["type"] != "message_stop")
+        );
+    }
+    let errors = failed.feed(r#"{"error":{"message":"load failed"}}"#);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["type"], "error");
+    let end = missing.feed("[DONE]");
+    assert_eq!(end[1]["type"], "message_delta");
+    assert_eq!(end[1]["usage"], json!({"output_tokens":0}));
+    // A disconnected stream never receives [DONE].
+    assert!(interrupted.feed("").is_empty());
+}

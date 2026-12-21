@@ -156,7 +156,7 @@ impl Runtime {
             || !chunk.is_multiple_of(64)
             || chunk > hot
             || !decode::Decoder::batch_fits_ring(chunk, batch, hot)
-            || (self.vision.is_some() && chunk == 0)
+            || (self.vision.is_some() && (chunk == 0 || seqs > 2))
             || self.shortlist > 248320
             || self.row > 8192
         {

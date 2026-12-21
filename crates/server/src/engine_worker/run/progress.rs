@@ -19,7 +19,7 @@ impl Prefill {
             processed: cache,
             elapsed: started.elapsed(),
         };
-        sink.prompt_progress(progress);
+        sink.assigned(g.seq(), progress);
         Self { started, progress }
     }
 

@@ -104,7 +104,7 @@ impl Session {
             }
         }
         // a sequence with a running generation is not for this request
-        seats.retain(|s| Some(s.0) != self.pinned);
+        seats.retain(|s| self.pinned & (1 << s.0) == 0);
         let to = (seats.iter().filter(|s| s.2 > 0))
             .max_by_key(|s| (s.2, s.1, s.4))
             .or_else(|| seats.iter().filter(|s| s.3).min_by_key(|s| s.0 != live))
@@ -188,6 +188,11 @@ impl Session {
     ) -> Option<(usize, usize)> {
         (self.away.iter().enumerate())
             .filter_map(|(i, a)| {
+                // Rotating jobs can have newer state than their last booking.
+                // The original two-seat path explicitly books its sole partner.
+                if self.away.len() > 2 && self.pinned & (1 << i) != 0 {
+                    return None;
+                }
                 let a = a.as_ref()?;
                 let (same, _) = shared(prompt, &a.seq, a.fed, a.np, a.spec == spec);
                 *most = (*most).max(same);

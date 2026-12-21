@@ -2,12 +2,18 @@
 
 use super::{AttnCache, SLOTS_MIN, kv_slots};
 
+/// Maximum number of independent text states. Verify still takes at most two.
+pub const MAX_RESIDENT_SEQS: usize = 5;
+
 /// A tiered cache must fit the largest prefill chunk before its first round attends.
 pub const HOT_MIN: u32 = 4096;
 
 /// Above 32,768 blocks the indexer dispatches whole 32,768-block slices.
 /// This also guards direct library callers, independent of server limits.
 fn supported(ctx: u32, q8: bool, seqs: usize) -> bool {
+    if (3..=MAX_RESIDENT_SEQS).contains(&seqs) {
+        return q8 && matches!(ctx, 32768 | 65536);
+    }
     match ctx {
         1..=131072 | 262144 => matches!(seqs, 1 | 2),
         393216 | 524288 | 786432 | 1048576 => q8 && seqs == 1,
@@ -55,7 +61,7 @@ pub fn kv_hot(ctx: u32, q8: bool) -> u32 {
 /// Slots per cache ([`kv_slots`]) when the card's cache bytes are shared by `seqs` resident sequences
 /// (TODO MA2): the slots are shared out too, down to [`SLOTS_MIN`].
 pub fn seq_slots(ctx: u32, hot: u32, seqs: usize) -> u32 {
-    if !(1..=2).contains(&seqs) {
+    if !(1..=MAX_RESIDENT_SEQS).contains(&seqs) {
         return 0;
     }
     let n = kv_slots(ctx, hot);
@@ -71,7 +77,8 @@ pub fn seq_slots(ctx: u32, hot: u32, seqs: usize) -> u32 {
 /// all on the card. A tiered cache keeps `ctx` cells per sequence in host memory; the rings share
 /// what one ring and its slot cache take, less the pooled keys, the raw-key rings and the slot
 /// blocks of the other sequences and their recurrent state (`state` bytes each), in steps of 1,024
-/// cells. An impossible layout returns (0, 0), rejected before allocation.
+/// cells. For three or more seats both sizes are explicit per-seat counts.
+/// An impossible layout returns (0, 0), rejected before allocation.
 pub fn seq_room(ctx: u32, q8: bool, seqs: usize, state: u64) -> (u32, u32) {
     if !supported(ctx, q8, seqs) {
         return (0, 0);
@@ -80,7 +87,7 @@ pub fn seq_room(ctx: u32, q8: bool, seqs: usize, state: u64) -> (u32, u32) {
     if !valid_layout(ctx, hot, q8, seqs) {
         return (0, 0);
     }
-    if seqs <= 1 {
+    if seqs != 2 {
         return (ctx, hot);
     }
     let n = seqs as u64;

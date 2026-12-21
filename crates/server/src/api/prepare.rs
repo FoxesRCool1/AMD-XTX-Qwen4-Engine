@@ -285,7 +285,11 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
                 // Keep best-effort limits for ordinary clients. An experimental
                 // capacity run or side lease must fit its entire declared output.
                 // Compare with the remainder so an oversized request cannot wrap.
-                if (app.ctx > 262144 || req.get("h20_side").is_some()) && n > room as f64 {
+                if (app.ctx > 262144
+                    || app.config["experimental_seqs"] == true
+                    || req.get("h20_side").is_some())
+                    && n > room as f64
+                {
                     return Err(ApiError {
                         status: StatusCode::BAD_REQUEST,
                         kind: "exceed_context_size_error",

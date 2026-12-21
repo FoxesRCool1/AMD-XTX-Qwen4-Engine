@@ -51,6 +51,7 @@ pub struct Options {
     pub round_log: Option<std::path::PathBuf>,
     /// Parity tests only: the token IDs of every answer, which are its text.
     pub token_log: Option<std::path::PathBuf>,
+    pub(crate) test_schedule: bool,
     /// Image input (TODO V7): the mmproj file; `None` = text only, nothing of vision is built.
     pub vision: Option<VisionOptions>,
     /// `<|im_start|>` and the token of the role `system` behind it: where a prompt's system part ends,
@@ -60,6 +61,14 @@ pub struct Options {
 }
 
 impl Options {
+    pub(crate) fn describe_sequences(&self, out: &mut serde_json::Value) {
+        use serde_json::json;
+        out["seq_ctx"] = json!(self.ctx);
+        out["total_ctx"] = json!(u64::from(self.ctx) * self.seqs as u64);
+        out["max_decode_width"] = json!(self.seqs.min(2));
+        out["experimental_seqs"] = json!(self.seqs > 2);
+    }
+
     pub(crate) fn side_enabled(&self) -> bool {
         self.seqs == 1
             && self.kv_q8
@@ -118,6 +127,7 @@ impl Options {
             placement: Default::default(),
             round_log: None,
             token_log: None,
+            test_schedule: false,
             vision: None,
             turn_start: None,
             system_role: None,

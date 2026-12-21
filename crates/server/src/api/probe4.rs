@@ -55,7 +55,7 @@ impl Ticket {
             && !app.stopped.load(Ordering::Acquire)
             && app.worker_epoch.load(Ordering::Acquire) == self.epoch
             && app.metrics.requests.load(Ordering::Acquire) == self.generation
-            && app.metrics.pending.load(Ordering::Acquire) == 0
+            && app.pending() == 0
     }
 }
 

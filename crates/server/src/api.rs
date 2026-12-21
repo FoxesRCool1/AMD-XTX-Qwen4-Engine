@@ -72,8 +72,6 @@ pub struct Metrics {
     pub failures: AtomicU64,
     /// The client had left when the worker finished the job without an engine error.
     pub disconnected: AtomicU64,
-    /// Queued or running.
-    pub pending: AtomicU64,
     pub prompt_tokens: AtomicU64,
     pub cached_tokens: AtomicU64,
     pub predicted_tokens: AtomicU64,
@@ -81,8 +79,6 @@ pub struct Metrics {
     pub predicted_us: AtomicU64,
     pub drafted: AtomicU64,
     pub accepted: AtomicU64,
-    /// Tokens produced so far, counted as they come (`/slots`).
-    pub live_tokens: AtomicU64,
 }
 
 pub struct App {
@@ -129,7 +125,7 @@ pub struct App {
     /// status) before it answers 200 and reports everything inside the stream.
     pub stream_wait: Duration,
     pub metrics: Metrics,
-    prompts: slots::Prompts,
+    slots: slots::Slots,
     /// The engine's settings as `/v1/models` reports them (`meta.engine`), for the benchmark's
     /// environment block (TODO B1). Set by `main`.
     pub config: Value,
@@ -201,7 +197,7 @@ impl App {
             stopped: Arc::default(),
             stream_wait: Duration::from_secs(3),
             metrics: Metrics::default(),
-            prompts: Default::default(),
+            slots: slots::Slots::new(1),
             config: json!({}),
             started: now(),
             // The public "created" field has only second resolution.

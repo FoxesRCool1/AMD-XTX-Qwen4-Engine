@@ -56,8 +56,8 @@ pub struct Session {
     pub(super) away: Vec<Option<route::Away>>,
     /// When the live sequence last took a request (`clock`).
     pub(super) used: u64,
-    /// The resident sequence occupied by [`Gen::start_beside`].
-    pub(super) pinned: Option<usize>,
+    /// Seats excluded from routing for the duration of one admission.
+    pub(super) pinned: u8,
 }
 
 /// Checkpoint protection belongs to a conversation, including while it is parked.

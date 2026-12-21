@@ -61,7 +61,7 @@ pub fn ngram(w: &Weights, hash: bool) -> Value {
     value
 }
 
-fn hex(hash: Sha256) -> String {
+pub(crate) fn hex(hash: Sha256) -> String {
     use std::fmt::Write;
     let mut out = String::with_capacity(64);
     for byte in hash.finalize() {

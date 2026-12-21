@@ -221,7 +221,6 @@ impl Metrics {
         } else {
             self.failures.fetch_add(1, Ordering::Relaxed);
         }
-        self.pending.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -251,7 +250,7 @@ pub(super) async fn metrics(State(app): State<Arc<App>>) -> String {
             "requests_pending",
             "gauge",
             "Requests queued or running.",
-            g(&m.pending) as f64,
+            app.pending() as f64,
         ),
         (
             "prompt_tokens_total",

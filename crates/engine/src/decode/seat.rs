@@ -45,8 +45,8 @@ pub(super) struct Seat<'g> {
     cmd_winq: [Option<(Commands<'g>, u64)>; MAX_COLS],
     cmd_flush: Option<Commands<'g>>,
     cmd_draft: HashMap<(u64, u32, u32), Commands<'g>>,
-    /// Its commit stores for windows it shares with the decoder's sequence (TODO MA3,
-    /// `decode/pair.rs`): what `Decoder::gdn_stores` and `ple_store` are for that one.
+    /// Owns an extra allocation for the decoder's lifetime. The views
+    /// below follow the sequence. One view lives in window scratch.
     pub(super) stores: Arena,
     pub(super) gdn_stores: Vec<Option<GdnStore>>,
     pub(super) ple_store: u64,
@@ -265,6 +265,15 @@ impl<'g> Decoder<'g> {
         self.packed_prefix = 0;
         use std::mem::swap;
         swap(&mut self.states, &mut s.states);
+        // Previously a single waiting seat always used the same stores.
+        // With three or more seats a cached pair can return after its
+        // secondary has occupied several different waiting positions.
+        // Keep both store addresses tied to the physical sequence, like
+        // the recorded windows and flushes that reference them.
+        if self.homes.len() > 2 {
+            swap(&mut self.gdn_stores, &mut s.gdn_stores);
+            swap(&mut self.ple_store, &mut s.ple_store);
+        }
         swap(&mut self.caches, &mut s.caches);
         swap(&mut self.hosts, &mut s.hosts);
         swap(&mut self.slotbufs, &mut s.slotbufs);

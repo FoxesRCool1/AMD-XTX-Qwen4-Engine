@@ -13,6 +13,7 @@
 //! the other generation; prefill is not bit-equal across chunk ends).
 
 use super::*;
+mod rotate;
 
 /// The schedule of two generations ([`Duo::step`]).
 pub struct Duo {
@@ -55,9 +56,9 @@ impl<'a> Gen<'a> {
             // the session then knows what the sequence holds when the decoder leaves it
             first.book(sess);
         }
-        sess.pinned = Some(first.seq());
+        sess.pinned = 1 << first.seq();
         let g = Gen::start(w, dec, sess, prompt, cfg);
-        sess.pinned = None;
+        sess.pinned = 0;
         g
     }
 }
@@ -155,6 +156,26 @@ impl Duo {
         }
     }
 
+    /// Which of the two generations the next call will actually step.
+    /// Two true entries indicate a shared verify window.
+    pub fn selection(&self, a: &Gen<'_>, b: &Gen<'_>, siblings: bool) -> [bool; 2] {
+        use Phase::*;
+        if a.phase() == Rounds && b.phase() == Rounds {
+            return [true, true];
+        }
+        // who is next: the prompt that came first; a short answer before the other's prompt; a
+        // long one in turn with it
+        let prompt_turn = |p: &Gen<'_>, g: &Gen<'_>| {
+            self.prompt_due(siblings, p.np.saturating_sub(p.pos), g.produced())
+        };
+        let a_next = match (a.phase(), b.phase()) {
+            (Prompt, Rounds) => prompt_turn(a, b),
+            (Rounds, Prompt) => !prompt_turn(b, a),
+            _ => a.started() <= b.started(),
+        };
+        [a_next, !a_next]
+    }
+
     /// Advances two running generations by one unit: a shared round when both produce tokens, else
     /// a round or a prompt chunk of the one whose turn it is. A generation that is [`Phase::Done`]
     /// afterwards must be taken out with [`Duo::finish`] before the next call.
@@ -195,16 +216,7 @@ impl Duo {
             }
         }
         Self::unpair(dec, a, b)?;
-        // who is next: the prompt that came first; a short answer before the other's prompt; a
-        // long one in turn with it
-        let prompt_turn = |p: &Gen<'_>, g: &Gen<'_>| {
-            self.prompt_due(siblings, p.np.saturating_sub(p.pos), g.produced())
-        };
-        let a_next = match (a.phase(), b.phase()) {
-            (Prompt, Rounds) => prompt_turn(a, b),
-            (Rounds, Prompt) => !prompt_turn(b, a),
-            _ => a.started() <= b.started(),
-        };
+        let a_next = self.selection(a, b, siblings)[0];
         let phases = if a_next {
             (a.phase(), b.phase())
         } else {

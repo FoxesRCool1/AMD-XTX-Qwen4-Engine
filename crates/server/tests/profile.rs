@@ -510,3 +510,84 @@ fn automatic_solo_is_only_a_candidate_until_load_and_respects_pins() {
     assert!(disabled.get("solo_policy").is_none());
     assert_eq!(disabled["spec_depth"], 2);
 }
+
+#[test]
+fn experimental_residents_are_explicit_and_never_split_the_context() {
+    let Some(source) = locate::model().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    let dir = Folder::new("resident");
+    dir.pair("model", &source);
+    let heap = dir.0.join("heap.json");
+    let gib = 1_u64 << 30;
+    let local = serde_json::json!({"index":0,"size":32*gib,"budget":32*gib,"usage":0});
+    fs::write(
+        &heap,
+        serde_json::json!({"name":"AMD Radeon RX 7900 XTX (RADV NAVI31)",
+        "device":local,"bar":local,"ram":64*gib,
+        "host":{"index":1,"size":32*gib,"budget":32*gib,"usage":0}})
+        .to_string(),
+    )
+    .unwrap();
+    let max = engine::attn::MAX_RESIDENT_SEQS;
+    for n in 3..=max {
+        for ctx in [32768_u64, 65536] {
+            let args = format!("--seqs {n} --experimental-seqs --ctx {ctx} --kv q8");
+            let cfg = config(dir.server().args(args.split_whitespace()));
+            let plan = config(
+                dir.command()
+                    .args(args.split_whitespace())
+                    .args(["--kv-hot", "8192", "--print-plan", "--heap-snapshot"])
+                    .arg(&heap),
+            );
+            for v in [&cfg, &plan] {
+                assert_eq!(v["seqs"], n);
+                assert_eq!(v["seq_ctx"], ctx);
+                assert_eq!(v["total_ctx"], ctx * n as u64);
+                assert_eq!(v["experimental_seqs"], true);
+                assert_eq!(v["max_decode_width"], 2);
+            }
+            assert_eq!(cfg["kv_hot"], ctx);
+            assert_eq!(plan["hot"], 8192);
+            assert_eq!(plan["fits"], true);
+            assert_eq!(plan["layers"], serde_json::json!([]));
+        }
+    }
+    for bad in [
+        "--seqs 0",
+        "--seqs 18446744073709551616",
+        "--seqs 3",
+        "--seqs 2 --experimental-seqs",
+        "--seqs 3 --experimental-seqs",
+        "--seqs 3 --experimental-seqs --ctx 32768 --kv f16",
+        "--seqs 3 --experimental-seqs --ctx 131072 --kv q8",
+        &format!("--seqs {} --experimental-seqs --ctx 65536 --kv q8", max + 1),
+    ] {
+        assert!(error(dir.server().args(bad.split_whitespace())).contains("seqs"));
+    }
+    let start = || {
+        let mut c = dir.server();
+        c.args([
+            "--seqs",
+            "3",
+            "--experimental-seqs",
+            "--ctx",
+            "65536",
+            "--kv",
+            "q8",
+        ]);
+        c
+    };
+    for bad in [
+        "--mmproj missing",
+        "--host-expert-layers 1",
+        "--auto-host-experts",
+        "--kv-hot 4095",
+        "--kv-hot 65536",
+        "--kv-hot 4096 --host-cache-budget 1",
+    ] {
+        error(start().args(bad.split_whitespace()));
+    }
+    error(start().env("KV_HOT", "4096"));
+    error(start().env("AMD_H20_SIDE", "1"));
+}

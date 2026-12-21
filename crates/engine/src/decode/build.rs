@@ -32,6 +32,11 @@ impl<'g> Decoder<'g> {
         seqs: usize,
     ) -> Result<Decoder<'g>> {
         check_layout(ctx, hot, kv_q8, seqs)?;
+        if seqs > 2 && vision {
+            return Err(gpu::Error::Missing(
+                "resident rotation requires text".into(),
+            ));
+        }
         let free = |b| gpu.free(b);
         let arena = |size| {
             gpu.arena(Heap::Device, size)
@@ -331,10 +336,18 @@ pub fn text_buffers(ctx: u32, hot: u32, q8: bool, seqs: usize) -> Result<u64> {
             .map(|b| b.next_multiple_of(256))
             .sum::<u64>();
     }
-    let mut total = STEP_BYTES + step_scratch(AttnScratch::bytes(ctx)) + seats * seat;
+    let overflow = || gpu::Error::Missing("resident buffer size overflow".into());
+    let mut total = seats
+        .checked_mul(seat)
+        .and_then(|v| v.checked_add(STEP_BYTES + step_scratch(AttnScratch::bytes(ctx))))
+        .ok_or_else(overflow)?;
     Scratch::alloc(ctx, MAX_COLS as u64, &mut |size| {
-        total += size.next_multiple_of(256);
+        total = total
+            .checked_add(size.next_multiple_of(256))
+            .ok_or_else(overflow)?;
         Ok(0)
     })?;
-    Ok(total + resident_host_bytes(ctx, hot, q8, seqs))
+    total
+        .checked_add(resident_host_bytes(ctx, hot, q8, seqs))
+        .ok_or_else(overflow)
 }

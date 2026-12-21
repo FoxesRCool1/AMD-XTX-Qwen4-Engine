@@ -92,6 +92,9 @@ fn start_app(
         gpu::select_device(&d);
     }
     let ctx_class = flags.cache(&mut opt);
+    if opt.seqs > 2 && checkpoint.is_some() {
+        die("--experimental-seqs cannot restore a native checkpoint".into());
+    }
     if ctx_class > 262144 && ctx_class as usize > w.cfg.context_train {
         die(format!(
             "--ctx {ctx_class} exceeds the model's trained context of {}",

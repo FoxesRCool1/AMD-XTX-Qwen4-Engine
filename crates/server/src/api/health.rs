@@ -12,7 +12,7 @@ pub(super) async fn health(State(app): State<Arc<App>>) -> (StatusCode, Json<Val
     let mut body = json!({
         "status": if stopped { "stopped" } else { "ok" },
         "loaded": !stopped && app.loaded.load(Ordering::Acquire),
-        "pending": app.metrics.pending.load(Ordering::Relaxed),
+        "pending": app.pending(),
     });
     if !stopped && body["loaded"] == false && app.load_refused.load(Ordering::Acquire) {
         body["load_refused"] = json!(true);

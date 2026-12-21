@@ -1,8 +1,10 @@
 //! One job on the engine thread: its generation (two of them when the thinking budget closes the
 //! think block), its stream, its statistics.
 
+mod finish;
 mod progress;
 mod report;
+mod trace;
 use super::{Options, failure, held::Held, marks::header_marks, request::gen_stats, snapshot};
 use crate::budget::Track;
 use crate::rounds::write_rounds;
@@ -71,6 +73,7 @@ pub(super) struct Run<'w> {
     queue_s: f64,
     image: (usize, f64),
     tier0: engine::decode::trace::Acc,
+    trace: Option<trace::Trace>,
 }
 
 /// How [`Run::start`] went.
@@ -107,12 +110,8 @@ impl<'w> Run<'w> {
         exclusive(&unsafe { self.inputs.get() }.req)
     }
 
-    /// Takes `job` up: `beside` = the generation that is running, if one is.
-    pub(super) fn start(
-        shop: &mut Shop<'w, '_, '_>,
-        job: Job,
-        beside: Option<&Gen<'_>>,
-    ) -> Start<'w> {
+    /// Takes `job` up: `beside` = all other running generations.
+    pub(super) fn start(shop: &mut Shop<'w, '_, '_>, job: Job, beside: &[&Gen<'_>]) -> Start<'w> {
         let Job {
             req,
             sink,
@@ -203,6 +202,7 @@ impl<'w> Run<'w> {
             queue_s,
             image: (encoded, image_s),
             tier0: shop.dec.tier_acc(),
+            trace: shop.opt.test_schedule.then(trace::Trace::default),
         });
         match run.begin(shop, &inp.req.prompt, n, beside) {
             Ok(()) => Start::Run(run),
@@ -216,7 +216,7 @@ impl<'w> Run<'w> {
         shop: &mut Shop<'w, '_, '_>,
         prompt: &'w [u32],
         n: usize,
-        beside: Option<&Gen<'_>>,
+        beside: &[&Gen<'_>],
     ) -> gpu::Result<()> {
         let opt = shop.opt;
         // SAFETY: both are fields of `self`, declared behind the generation
@@ -261,7 +261,7 @@ impl<'w> Run<'w> {
             depth: opt.request_depth(side, wide, stops),
             params: self.params,
             eog: shop.eog,
-            first_logits: false,
+            first_logits: opt.test_schedule && self.first.is_none(),
             prompt_window: true,
             prefill: true,
             ckpt_every: self.keep.0,
@@ -272,9 +272,20 @@ impl<'w> Run<'w> {
             suffix: if side { None } else { opt.suffix },
             images: cells,
         };
-        let mut generation = match beside {
-            Some(o) => Gen::start_beside(shop.w, shop.dec, sess, o, prompt, cfg)?,
-            None => Gen::start(shop.w, shop.dec, sess, prompt, cfg)?,
+        let mut generation = if shop.dec.seq_count() > 2 {
+            Gen::start_resident(
+                shop.w,
+                shop.dec,
+                sess,
+                beside,
+                self.first.is_some(),
+                prompt,
+                cfg,
+            )?
+        } else if let Some(o) = beside.first() {
+            Gen::start_beside(shop.w, shop.dec, sess, o, prompt, cfg)?
+        } else {
+            Gen::start(shop.w, shop.dec, sess, prompt, cfg)?
         };
         generation.configure_solo(wide, stops);
         if let Some(token) = inp.req.scope.as_ref().and_then(|s| s.tool_start) {
@@ -337,53 +348,6 @@ impl<'w> Run<'w> {
             p.advance(g, sink);
         }
         Ok(result)
-    }
-
-    /// The generation is over: `true` = the job is answered; `false` = its second generation has
-    /// started (the thinking budget closed the think block). `other` = the generation of the job
-    /// that still runs, if one does.
-    pub(super) fn stage_done(
-        &mut self,
-        shop: &mut Shop<'w, '_, '_>,
-        duo: &mut Duo,
-        other: Option<&Gen<'_>>,
-    ) -> gpu::Result<bool> {
-        // SAFETY: `self.inputs` is alive
-        let inp: &'w Inputs = unsafe { self.inputs.get() };
-        let done = self.gen_.take().unwrap();
-        let sess = self.cold.as_mut().unwrap_or(&mut *shop.sess);
-        let mut g = duo.finish(shop.dec, sess, done, other)?;
-        let cancelled = || inp.cancel.load(std::sync::atomic::Ordering::Relaxed);
-        match (self.first.take(), self.track.as_ref()) {
-            (Some(first), _) => g = crate::budget::merge(first, g),
-            // the first generation of a budgeted request (see `budget::run`)
-            (None, Some(tr)) if tr.spent => {
-                let forced = &inp.req.think_budget.as_ref().unwrap().forced;
-                g.tokens.truncate(self.think.len());
-                let sent = self.think.len() + forced.len();
-                if !self.sink_stopped && sent < inp.req.max_tokens && !cancelled() {
-                    g.tokens.extend_from_slice(forced);
-                    if self.sink.as_mut().unwrap().tokens(forced) {
-                        let mut p = inp.req.prompt.clone();
-                        p.extend_from_slice(&self.think);
-                        p.extend_from_slice(forced);
-                        let held = Held::new(p);
-                        // SAFETY: `held` goes into `self.second`, declared behind the generation
-                        let prompt: &'w [u32] = unsafe { held.get() };
-                        self.second = Some(held);
-                        self.first = Some(g);
-                        self.begin(shop, prompt, inp.req.max_tokens - sent, other)?;
-                        return Ok(false);
-                    }
-                }
-            }
-            _ => {}
-        }
-        if !cancelled() && !g.cancelled && !self.sink_stopped && self.second.is_none() {
-            snapshot::save(shop, &inp.req, &mut self.checkpoint)?;
-        }
-        self.report(shop, g, other.is_some());
-        Ok(true)
     }
 
     /// Answers the job with a failure of the engine.

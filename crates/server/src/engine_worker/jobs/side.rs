@@ -127,7 +127,7 @@ pub(super) fn serve<'w>(
                 active = true;
             }
             if let Some(job) = pending.take() {
-                side = Some(match Run::start(shop, job, None) {
+                side = Some(match Run::start(shop, job, &[]) {
                     Start::Run(r) => r,
                     Start::Refused => return Ok(()),
                     Start::Fatal(f) => return Err(f),

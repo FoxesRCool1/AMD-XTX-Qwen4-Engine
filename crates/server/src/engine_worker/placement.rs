@@ -16,6 +16,7 @@ pub type Report = Arc<Mutex<Value>>;
 pub struct Placement {
     pub auto: bool,
     long: bool,
+    resident: bool,
     fixed_hot: bool,
     committed: std::sync::OnceLock<usize>,
     pub cap: Option<u64>,
@@ -33,6 +34,14 @@ pub(crate) fn configure(
     // Extended contexts always have to pass pre-upload placement, including
     // a default server with no explicit cap or expert placement options.
     opt.placement.long = opt.ctx > 262144;
+    opt.placement.resident = opt.seqs > 2;
+    if opt.seqs > 2
+        && (flag("--auto-host-experts")
+            || flag("--spill-order")
+            || arg("--host-expert-layers").is_some_and(|s| s != "0"))
+    {
+        return Err("--experimental-seqs requires all expert weights on the card".into());
+    }
     opt.placement.fixed_hot = flag("--kv-hot") || std::env::var_os("KV_HOT").is_some();
     opt.host_expert_layers = opt.placement.configure(
         flag("--auto-host-experts"),
@@ -67,7 +76,7 @@ impl Placement {
     }
 
     pub fn enabled(&self) -> bool {
-        self.long || self.auto || self.cap.is_some() || self.order.is_some()
+        self.long || self.resident || self.auto || self.cap.is_some() || self.order.is_some()
     }
     pub fn configure(
         &mut self,
@@ -243,7 +252,7 @@ pub(super) fn load(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(DeviceWeights, Setup), Failure> {
     g.set_device_keep(opt.placement.keep);
-    if !opt.placement.enabled() {
+    if opt.seqs <= 2 && !opt.placement.enabled() {
         let reserves = limits::reserves(g, w, opt, special)?;
         let (dw, _) = engine::weights::load_reserved(
             g,
