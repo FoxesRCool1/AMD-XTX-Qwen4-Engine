@@ -53,6 +53,8 @@ impl<'g> Decoder<'g> {
     pub fn verify_cols(&self) -> usize {
         if self.wide.is_some()
             && self.split.is_none()
+            && self.pair.is_none()
+            && self.mpos_tail.1 == 0
             && self.elog.is_none()
             && self.skip.is_empty()
             && !self.k.hcf.shape.plain
@@ -69,8 +71,7 @@ impl<'g> Decoder<'g> {
     pub fn try_wide_verify(&mut self, headroom: u64) -> Result<()> {
         let g = self.gpu;
         if self.wide.is_some()
-            || self.seq_count() != 1
-            || self.vision()
+            || self.seq_count() > 2
             || !self.kv_q8
             || !g
                 .name

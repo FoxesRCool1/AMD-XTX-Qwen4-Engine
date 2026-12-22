@@ -376,7 +376,10 @@ impl<'g> Decoder<'g> {
         self.seats[self.seat] = Some(s);
         self.seat = to;
         self.repoint(old);
-        // the expert log's windows are recorded on the sequence that was left
+        // wide and expert-log windows were recorded against the previous seat's buffers
+        if let Some(wide) = &mut self.wide {
+            wide.invalidate();
+        }
         self.elog_clear_cmds();
         if self.cmd.is_none() {
             self.rerecord()?;
