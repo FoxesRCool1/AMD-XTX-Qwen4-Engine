@@ -29,7 +29,7 @@ Crimson local inference and coding agent
 --model FILE|DIR  first shard or directory. Default: AMD_ENGINE_MODEL, else look for a compatible
                   pair in ./models/, the checkout's models/ or ~/.local/share/amd-engine/,
                   then the original name in ~/Downloads/
---ngram FILE      host table for info or quant-check (IQ4_NL or BF16). Overrides AMD_ENGINE_NGRAM.
+--ngram FILE      host table for info or quant-check (IQ4_NL, Q8_0, or BF16). Overrides AMD_ENGINE_NGRAM.
 ";
 
 fn fail(msg: &str) -> ! {

@@ -47,7 +47,7 @@ pub(super) fn manifest(
 
 fn check_server(server: &Value) -> Result<bool, String> {
     if !matches!(server["source"].as_str(), Some("bundled" | "replacement"))
-        || !matches!(server["format"].as_str(), Some("IQ4_NL" | "BF16"))
+        || !matches!(server["format"].as_str(), Some("IQ4_NL" | "Q8_0" | "BF16"))
     {
         return Err("server did not report a supported n-gram selection".into());
     }

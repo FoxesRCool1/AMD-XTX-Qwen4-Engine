@@ -17,7 +17,7 @@ Model and endpoint
                        AMD_ENGINE_MODEL, then ./models/, the checkout's models/,
                        ~/.local/share/amd-engine/,
                        then the original filename in ~/Downloads/
-  --ngram FILE         replace the host table (IQ4_NL or experimental BF16). Requires both base shards.
+  --ngram FILE         replace the host table (IQ4_NL, Q8_0, or experimental BF16). Requires both base shards.
   --hash-weights       compute SHA-256 of the selected weights at startup for benchmarks
   --print-config       print the selected model and settings as JSON and exit without using the GPU
   --host ADDR          address to listen on (127.0.0.1)

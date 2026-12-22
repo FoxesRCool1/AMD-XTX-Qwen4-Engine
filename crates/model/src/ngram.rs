@@ -56,15 +56,17 @@ impl std::fmt::Display for Table {
 }
 
 pub(crate) fn mismatch(t: &TensorInfo) -> Option<String> {
-    (t.shard != 1 || t.dims != [128, ROWS] || !matches!(t.ty, GgmlType::IQ4_NL | GgmlType::BF16))
-        .then(|| {
-            format!(
-                "{NAME}: {} {:?} in shard {}, expected IQ4_NL or BF16 [128, {ROWS}] in shard 2",
-                t.ty,
-                t.dims,
-                t.shard + 1
-            )
-        })
+    (t.shard != 1
+        || t.dims != [128, ROWS]
+        || !matches!(t.ty, GgmlType::IQ4_NL | GgmlType::Q8_0 | GgmlType::BF16))
+    .then(|| {
+        format!(
+            "{NAME}: {} {:?} in shard {}, expected IQ4_NL, Q8_0 or BF16 [128, {ROWS}] in shard 2",
+            t.ty,
+            t.dims,
+            t.shard + 1
+        )
+    })
 }
 
 /// Called only after verifying the original layout, including the bundled table.

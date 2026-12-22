@@ -130,6 +130,8 @@ fn host_formats_are_confined_to_the_single_table_slot() {
         shard: 1,
     };
     assert!(verify::mismatch(&t).is_none());
+    t.ty = GgmlType::Q8_0;
+    assert!(verify::mismatch(&t).is_none());
     t.ty = GgmlType::BF16;
     assert!(verify::mismatch(&t).is_none());
     for shard in [0, 2] {
@@ -137,7 +139,7 @@ fn host_formats_are_confined_to_the_single_table_slot() {
         assert!(verify::mismatch(&t).is_some());
     }
     t.shard = 1;
-    for ty in [GgmlType::F16, GgmlType::Q5_1, GgmlType::Q8_0] {
+    for ty in [GgmlType::F16, GgmlType::Q5_1] {
         t.ty = ty;
         assert!(verify::mismatch(&t).is_some());
     }
@@ -256,7 +258,7 @@ fn a_valid_replacement_cannot_repair_invalid_base_shards() {
         (PAIR, vec![NAME, NAME], GgmlType::IQ4_NL, ROWS),
         (PAIR, vec!["wrong"], GgmlType::IQ4_NL, ROWS),
         (PAIR, vec![NAME], GgmlType::IQ4_NL, ROWS - 1),
-        (PAIR, vec![NAME], GgmlType::Q8_0, ROWS),
+        (PAIR, vec![NAME], GgmlType::Q5_1, ROWS),
         ([1, 3, 912], vec![NAME], GgmlType::IQ4_NL, ROWS),
         ([1, 2, 911], vec![NAME], GgmlType::IQ4_NL, ROWS),
     ] {
@@ -264,6 +266,6 @@ fn a_valid_replacement_cannot_repair_invalid_base_shards() {
         check();
     }
     fixture(second, PAIR, &[NAME], GgmlType::IQ4_NL, ROWS);
-    fixture(&other, STANDALONE, &[NAME], GgmlType::Q8_0, ROWS);
+    fixture(&other, STANDALONE, &[NAME], GgmlType::Q5_1, ROWS);
     check();
 }

@@ -154,9 +154,9 @@ and serving profile. All supported devices use the same host reader.
 
 Keep both original shards. The loader verifies them before it accepts a replacement.
 The replacement must be one GGUF file with exactly one `per_layer_token_embd.weight`
-tensor of shape `[128, 160003584]`, in IQ4_NL or BF16. An explicit path may end
-in `.gguf_file`. A correctly packaged BF16 second shard also works directly.
-Q8_0 and Q5_1 **tables** remain unsupported. The `--kv` option controls a separate cache.
+tensor of shape `[128, 160003584]`, in IQ4_NL, Q8_0, or BF16. An explicit path may end
+in `.gguf_file`. A correctly packaged Q8_0 or BF16 second shard also works directly.
+Q5_1 **tables** remain unsupported. The `--kv` option controls a separate cache.
 
 Check the selection without using a GPU.
 

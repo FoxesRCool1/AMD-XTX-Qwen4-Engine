@@ -85,6 +85,7 @@ fn fill(
             {
                 match format {
                     GgmlType::IQ4_NL => quant::deq_iq4_nl(row, dst),
+                    GgmlType::Q8_0 => quant::deq_q8_0(row, dst),
                     ty => quant::dequantize(ty, row, dst),
                 }
             }
@@ -121,7 +122,7 @@ fn groups_match_scalar_rows_despite_collisions_and_resets() {
     ];
     ids.extend(0..513);
     let reference = super::rows_for_sequence(&cfg, &ids);
-    for format in [GgmlType::IQ4_NL, GgmlType::BF16] {
+    for format in [GgmlType::IQ4_NL, GgmlType::Q8_0, GgmlType::BF16] {
         let stride = format.row_bytes(DIM as u64) as usize;
         let mut bytes = vec![0; 37 * N_HEADS * stride];
         for (i, row) in bytes.chunks_exact_mut(stride).enumerate() {
