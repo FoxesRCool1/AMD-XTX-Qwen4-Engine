@@ -9,6 +9,12 @@ trust domains.
 
 ## API
 
+See [Chat Completions and Messages](api-compatibility.md) for supported
+content, tool errors, stop reasons, request IDs, `crimson_options` and
+[captured responses](api-compatibility.md#captured-examples).
+The [compatibility suite](../tools/api_compat/README.md) lists pinned clients
+and the checks to run before release.
+
 The model reasons before it answers: the reasoning comes in `reasoning_content` and counts against
 `max_tokens`, so a small limit can end the reply before any `content` (`finish_reason: "length"`).
 `"chat_template_kwargs": {"enable_thinking": false}` in the request skips the reasoning, and
@@ -63,8 +69,13 @@ An unknown function, a forced call without tools or a forced call combined with
 `continue_final_message` returns HTTP 400. Once a tool call starts, its arguments are
 outside the thinking budget.
 
-`"response_format": {"type": "json_object"}` (or `json_schema`) does not constrain the model, but the
-answer is cut down to the JSON itself, streamed or not: no code fence, nothing after it.
+Chat `response_format` with `json_object` or non-strict `json_schema` is best-effort
+extraction. It strips an opening Markdown fence and can remove text after an
+initial object or array. A stream uses bracket tracking. Either transport can
+return invalid JSON, a truncated value, an array, leading prose or a value with
+the wrong types. Parse and validate the result before using it. Strict response
+schemas, Messages structured output formats and strict tool definitions return
+HTTP 400 before inference. The sampler does not enforce a grammar.
 
 Endpoints: `/v1/chat/completions` (streaming and tool calls), `/v1/models`, `/tokenize`,
 `/apply-template`, `/metrics`, `/slots`, and Anthropic's `/v1/messages` (with `count_tokens`), which

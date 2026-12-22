@@ -74,12 +74,18 @@ pub struct TextStream {
     reasoning_tokens: usize,
     stops: Vec<String>,
     tools: Option<ToolTypes>,
-    stopped: bool,
+    matched: Option<String>,
     /// Nothing of the current part was given out yet: its leading whitespace is dropped.
     at_start: bool,
     /// Whitespace that is only given out when more of the same part follows.
     ws: String,
     n_calls: usize,
+    /// HTTP validates tool bodies before reporting success. Standalone
+    /// incremental parsers retain their tolerant rendering behaviour.
+    http: bool,
+    single: bool,
+    invalid: bool,
+    forced: bool,
     /// Give tool calls out in pieces.
     incremental: bool,
     /// The open call (`incremental`) and, until its name is out, its text so far.
@@ -101,10 +107,14 @@ impl TextStream {
             mode: if thinking { Mode::Think } else { Mode::Content },
             stops: stops.into_iter().filter(|s| !s.is_empty()).collect(),
             tools,
-            stopped: false,
+            matched: None,
             at_start: true,
             ws: String::new(),
             n_calls: 0,
+            http: false,
+            single: false,
+            invalid: false,
+            forced: false,
             incremental: false,
             call: None,
             call_raw: String::new(),
@@ -123,6 +133,7 @@ impl TextStream {
     pub fn in_call(mut self, seed: &str) -> TextStream {
         assert!(self.tools.is_some());
         self.mode = Mode::Tool;
+        self.forced = true;
         self.hold = seed.to_string();
         self
     }
@@ -134,9 +145,30 @@ impl TextStream {
         self
     }
 
-    /// A stop string was found: nothing more comes out.
+    pub(crate) fn for_http(mut self, single: bool) -> Self {
+        self.http = true;
+        self.single = single;
+        self
+    }
+
+    pub(crate) fn invalid_call(&self, eog: bool) -> bool {
+        self.invalid
+            || (eog
+                && ((self.forced && self.n_calls == 0)
+                    || (self.mode == Mode::Tool
+                        && (self.hold.trim_start().starts_with("<function=")
+                            || self.call_raw.trim_start().starts_with("<function=")))))
+    }
+
+    /// The caller stopped on a sequence or a complete single call.
     pub fn stopped(&self) -> bool {
-        self.stopped
+        self.matched.is_some()
+            || self.invalid
+            || (self.single && self.n_calls > 0 && self.mode != Mode::Tool)
+    }
+
+    pub(crate) fn stop_sequence(&self) -> Option<&str> {
+        self.matched.as_deref()
     }
 
     /// Generated token IDs inside reasoning, including whitespace trimmed from the text.
@@ -152,7 +184,7 @@ impl TextStream {
     /// Parse a byte stream without token IDs. Here all tag spellings are structural.
     pub fn push(&mut self, bytes: &[u8]) -> Delta {
         let mut out = Delta::default();
-        if self.stopped {
+        if self.stopped() {
             return out;
         }
         self.append(bytes);
@@ -164,7 +196,7 @@ impl TextStream {
     pub fn push_tokens(&mut self, tok: &Tokenizer, ids: impl IntoIterator<Item = u32>) -> Delta {
         let mut out = Delta::default();
         for id in ids {
-            if self.stopped {
+            if self.stopped() {
                 break;
             }
             self.append(&tok.token_bytes(id));
@@ -210,7 +242,7 @@ impl TextStream {
     /// unfinished tool call comes out as content).
     pub fn finish(&mut self) -> Delta {
         let mut out = Delta::default();
-        if !self.stopped {
+        if !self.stopped() {
             self.bytes.clear();
             self.scan(Input::End, &mut out);
         }
@@ -251,6 +283,10 @@ impl TextStream {
                                 self.n_calls += 1;
                             }
                             None => {
+                                if self.http && text.trim_start().starts_with("<function=") {
+                                    self.invalid = true;
+                                    return;
+                                }
                                 // not a call after all: it stays content
                                 self.emit(&format!("{TOOL_START}{head}"), out);
                                 fresh = false;
@@ -260,10 +296,14 @@ impl TextStream {
                     Mark::Stop => {
                         self.emit(text, out);
                         out.content.push_str(&self.ws);
-                        self.stopped = true;
+                        self.matched = Some(head[i..].to_owned());
                         self.hold.clear();
                         return;
                     }
+                }
+                if self.stopped() {
+                    self.hold.clear();
+                    return;
                 }
                 if fresh {
                     self.ws.clear();
@@ -299,32 +339,6 @@ impl TextStream {
             }
             return;
         }
-    }
-
-    /// More of the open call's body (`last`: all of it). `false`: it is no call so far, its text is
-    /// in `call_raw`.
-    fn feed_call(&mut self, text: &str, last: bool, out: &mut Delta) -> bool {
-        let mut call = self.call.take().unwrap_or_else(|| {
-            self.call_raw.clear();
-            call::Call::new()
-        });
-        let was = call.committed();
-        if !was {
-            self.call_raw.push_str(text);
-        }
-        call.feed(
-            text,
-            last,
-            self.tools.as_ref().unwrap(),
-            &mut out.call_parts,
-        );
-        let now = call.committed();
-        if now && !was {
-            self.n_calls += 1;
-            self.call_raw.clear();
-        }
-        self.call = (!last).then_some(call);
-        now
     }
 
     fn emit(&mut self, s: &str, out: &mut Delta) {

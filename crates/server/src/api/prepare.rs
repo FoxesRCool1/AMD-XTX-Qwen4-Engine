@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use template::native;
 mod choice;
 mod render;
+mod validate;
 
 pub(super) enum Prompt {
     Flat(String, Option<images::Shield>),
@@ -72,26 +73,13 @@ fn prepare_with(
     _generation: bool,
     encode: impl FnOnce(&Prompt) -> (Vec<u32>, Option<prompt_tokens::Pending>),
 ) -> Result<Prepared, ApiError> {
+    check_features(req)?;
     let msgs = req
         .get("messages")
         .and_then(Value::as_array)
         .filter(|m| !m.is_empty())
         .ok_or_else(|| ApiError::bad("\"messages\" must be a non-empty array"))?;
-    for m in msgs {
-        // as llama-server (`tools/server/server-common.cpp`): the keys must be there, `null` will do
-        let has = |k: &str| m.get(k).is_some();
-        if m.get("role").and_then(Value::as_str) != Some("assistant") {
-            if !has("content") {
-                return Err(ApiError::bad(
-                    "All non-assistant messages must contain 'content'",
-                ));
-            }
-        } else if !has("content") && !has("tool_calls") {
-            return Err(ApiError::bad(
-                "Assistant message must contain either 'content' or 'tool_calls'!",
-            ));
-        }
-    }
+    validate::messages(msgs)?;
     let native = match req.pointer("/chat_template_kwargs/native_qwen4") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -119,6 +107,13 @@ fn prepare_with(
     } else {
         effort
     };
+    if req
+        .get("parallel_tool_calls")
+        .is_some_and(|v| !v.is_null() && !v.is_boolean())
+    {
+        return Err(ApiError::bad("parallel_tool_calls must be a boolean"));
+    }
+    choice::check_tools(&req["tools"])?;
     let choice = req.get("tool_choice");
     let tools = match (choice.and_then(Value::as_str), req.get("tools")) {
         (Some("none"), _) | (_, None) => None,
@@ -243,6 +238,7 @@ fn num(req: &Value, key: &str) -> Result<Option<f64>, ApiError> {
 
 /// Everything of a chat request besides the prompt.
 pub(super) struct ChatParams {
+    pub(super) requested: Option<usize>,
     pub(super) max_tokens: usize,
     pub(super) sampling: Sampling,
     pub(super) seed: Option<u32>,
@@ -272,6 +268,7 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
         });
     }
     let room = app.ctx - np;
+    let mut requested = None;
     let mut max_tokens = room;
     for key in ["max_completion_tokens", "max_tokens", "n_predict"] {
         if let Some(n) = num(req, key)? {
@@ -299,6 +296,7 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
                         ),
                     });
                 }
+                requested = Some(n as usize);
                 max_tokens = room.min(n as usize);
             }
             break;
@@ -345,6 +343,7 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
         }
     };
     Ok(ChatParams {
+        requested,
         max_tokens,
         sampling,
         seed,

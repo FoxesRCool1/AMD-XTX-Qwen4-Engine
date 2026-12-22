@@ -37,6 +37,8 @@ use tokenizer::{TokenType, Tokenizer};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 mod defaults;
+mod diagnostics;
+use diagnostics::{Diagnostics, RequestId};
 #[cfg(feature = "probe4")]
 pub mod probe4;
 pub use defaults::SamplingOverrides;
@@ -50,6 +52,8 @@ use prompt_tokens::PromptTokens;
 mod anthropic;
 mod chat;
 mod effort;
+mod features;
+use features::{check_features, models};
 mod health;
 #[cfg(feature = "decision")]
 mod routing;
@@ -251,9 +255,10 @@ async fn admit(
 async fn chat(
     State(app): State<Arc<App>>,
     Extension(slot): Extension<Admission>,
+    Extension(id): Extension<RequestId>,
     body: Bytes,
 ) -> Response {
-    chat::respond(app, slot, body, false).await
+    chat::respond(app, slot, body, false, id).await
 }
 
 pub fn router(app: Arc<App>) -> Router {
@@ -286,6 +291,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/metrics", get(metrics))
         // a full context of text is a few MB of JSON; tool results are escaped on top
         .layer(DefaultBodyLimit::max(64 << 20))
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            diagnostics::identify,
+        ))
         .with_state(app)
 }
 
@@ -338,6 +347,12 @@ impl IntoResponse for ApiError {
     }
 }
 
+fn tool_input(args: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(args)
+        .ok()
+        .filter(Value::is_object)
+}
+
 fn parse(body: &Bytes) -> Result<Value, ApiError> {
     let v: Value =
         serde_json::from_slice(body).map_err(|e| ApiError::bad(format!("invalid JSON: {e}")))?;
@@ -345,49 +360,4 @@ fn parse(body: &Bytes) -> Result<Value, ApiError> {
         return Err(ApiError::bad("the request body must be a JSON object"));
     }
     Ok(v)
-}
-
-async fn models(State(app): State<Arc<App>>) -> Json<Value> {
-    // Listing models must not commit a lazy server to a chunk before it sees the GPU.
-    let mut config = app.config.clone();
-    config["worker_epoch"] = json!(app.worker_epoch.load(Ordering::Acquire));
-    if app.loaded.load(Ordering::Acquire)
-        && let Some(resources) = app.resources.lock().unwrap().as_ref()
-    {
-        config["resources"] = resources.snapshot();
-        if config["solo_policy"] == "auto"
-            && config["resources"]["solo_verify_columns"] == engine::decode::MAX_VERIFY_COLS
-        {
-            let depth = engine::spec::Depth::XTX_SOLO;
-            config["spec_depth"] = json!(depth.drafts());
-            config["margins"] = json!(depth.margins());
-            config["draft_bridge"] = json!(true);
-            config["full_two"] = json!("wide");
-            config["copy_policy"] = json!("long");
-        }
-    }
-    if let Some(slot) = &app.placement
-        && app.loaded.load(Ordering::Acquire)
-    {
-        let plan = slot.lock().unwrap().clone();
-        config["host_expert_layers"] = json!(plan["layers"].as_array().map(Vec::len));
-        config["host_cache_budget_bytes"] = plan["buffers"]["cache_target"].clone();
-        config["park_budget_bytes"] = plan["buffers"]["park_target"].clone();
-        if config["park_budget_bytes"] == 0 {
-            config["park"] = json!(0);
-        }
-        config["kv_hot"] = plan["hot"].clone();
-        config["placement"] = plan;
-    }
-    prefill_layout(&app, &mut config);
-    Json(json!({
-        "object": "list",
-        "data": [{
-            "id": app.model_id,
-            "object": "model",
-            "created": app.started,
-            "owned_by": "amd-engine",
-            "meta": {"instance_id":app.instance_id,"n_ctx": app.ctx, "n_vocab": app.tok.tokens.len(), "engine": config},
-        }],
-    }))
 }

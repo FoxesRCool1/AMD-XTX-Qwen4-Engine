@@ -16,9 +16,8 @@ pub(super) enum Msg {
     Done {
         stats: Box<GenStats>,
         reasoning_tokens: usize,
-        stopped: bool,
-        /// The answer has tool calls.
-        calls: bool,
+        stop: Option<String>,
+        reason: &'static str,
     },
     Failed(Failure),
 }
@@ -82,6 +81,15 @@ impl Sink for ChatSink {
     }
 
     fn finish(mut self: Box<Self>, result: Result<GenStats, Failure>) {
+        let result = result.and_then(|stats| {
+            if self.text.invalid_call(stats.eog) {
+                Err(Failure::Internal(
+                    "invalid tool call in model output".into(),
+                ))
+            } else {
+                Ok(stats)
+            }
+        });
         self.finished = true;
         self.app.slots.finish(self.task);
         if let Some(mut data) = self.diagnostic.take() {
@@ -105,15 +113,17 @@ impl Sink for ChatSink {
             .complete(result.as_ref().ok(), self.tx.is_closed());
         match result {
             Ok(stats) => {
+                // finish() drains incomplete text and resets the tool parser.
+                let reason = finish_reason(&stats, self.text.stopped(), self.text.tool_calls() > 0);
                 let d = self.text.finish();
                 if !d.is_empty() {
                     let _ = self.tx.send(Msg::Delta(d));
                 }
                 let _ = self.tx.send(Msg::Done {
+                    reason,
                     stats: Box::new(stats),
                     reasoning_tokens: self.text.reasoning_tokens().min(self.reasoning_limit),
-                    stopped: self.text.stopped(),
-                    calls: self.text.tool_calls() > 0,
+                    stop: self.text.stop_sequence().map(str::to_owned),
                 });
             }
             Err(f) => {

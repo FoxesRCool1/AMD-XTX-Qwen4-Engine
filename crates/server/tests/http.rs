@@ -1,8 +1,12 @@
 //! The HTTP layer against a scripted worker (no GPU): request mapping, both answer shapes, stop
 //! strings, limits, errors and cancellation. Transport tests use a byte vocabulary.
 //! Qwen template and vision tests also use the local model files when present.
+#[path = "http/contracts.rs"]
+mod contracts;
 #[path = "http/fixture.rs"]
 mod fixture;
+#[path = "http/loopback.rs"]
+mod loopback;
 #[path = "http/progress.rs"]
 mod progress;
 #[path = "http/reasoning.rs"]
@@ -46,6 +50,7 @@ struct Script {
     max_tokens: Vec<usize>,
     sampling: Vec<Sampling>,
     cache_prompt: Vec<bool>,
+    cache_n: usize,
     match_prefill: Vec<bool>,
     seeds: Vec<Option<u32>>,
     /// Per job: (first cell, grid, content id) of every image.
@@ -176,11 +181,16 @@ fn scripted(
                 sink.finish(Err(f));
                 continue;
             }
+            let cache_n = if req.cache_prompt {
+                s.lock().unwrap().cache_n
+            } else {
+                0
+            };
             sink.prompt_progress(server::worker::PromptProgress {
                 total: req.prompt.len(),
                 processed: req.prompt.len(),
                 elapsed: Duration::from_millis(500),
-                cache: 0,
+                cache: cache_n,
             });
             toks.push(a.eog[0]);
             let whole = toks.len();
@@ -204,10 +214,14 @@ fn scripted(
                 s.cut.push(cut);
             }
             sink.finish(Ok(GenStats {
-                prompt_n: req.prompt.len(),
-                cache_n: 0,
-                prefix_n: 0,
-                prompt_s: 0.5,
+                prompt_n: req.prompt.len() - cache_n,
+                cache_n,
+                prefix_n: cache_n,
+                prompt_s: if cache_n == req.prompt.len() {
+                    0.0
+                } else {
+                    0.5
+                },
                 predicted_n: n,
                 predicted_s: 0.25,
                 draft_n: 4,
@@ -1224,6 +1238,13 @@ async fn penalties() {
         json!({"messages": user("hi"), "reasoning_effort": "off", "repeat_last_n": 0}),
         json!({"messages": user("hi"), "repeat_last_n": 4096, "presence_penalty": null}),
     ] {
+        // A forced turn must complete the function seeded in its prompt.
+        r.script.lock().unwrap().reply = if body["tool_choice"] == "required" {
+            "</function></tool_call>"
+        } else {
+            "</think>ok"
+        }
+        .into();
         let (s, v) = chat(&r, body).await;
         assert_eq!(s, StatusCode::OK, "{v}");
     }
@@ -1946,12 +1967,14 @@ async fn admission_survives_stream_headers_and_disconnect() {
         let r = post(path).await.unwrap();
         assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(r.headers()["retry-after"], "1");
+        assert!(r.headers().contains_key("x-request-id"));
+        let b = r.into_body().collect().await.unwrap().to_bytes();
+        let err: Value = serde_json::from_slice(&b).unwrap();
         if path == "/v1/messages" {
-            let b = r.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(
-                serde_json::from_slice::<Value>(&b).unwrap()["type"],
-                "error"
-            );
+            assert_eq!(err["type"], "error");
+            assert_eq!(err["error"]["type"], "api_error");
+        } else {
+            assert_eq!(err["error"]["type"], "unavailable_error");
         }
     }
     let health = service

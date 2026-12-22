@@ -4,12 +4,14 @@
 use super::*;
 
 mod stream;
+mod validate;
 
 /// The prompt's length, which [`chat`] puts on a streaming answer so `message_start` can name it.
 pub(super) const PROMPT_HEADER: &str = "x-prompt-tokens";
 
 /// Fields that mean the same in both APIs.
-const SAME: [&str; 13] = [
+const SAME: [&str; 14] = [
+    "crimson_options",
     "max_tokens",
     "temperature",
     "top_p",
@@ -28,6 +30,7 @@ const SAME: [&str; 13] = [
 pub(super) async fn messages(
     State(app): State<Arc<App>>,
     slot: Extension<Admission>,
+    Extension(id): Extension<RequestId>,
     body: Bytes,
 ) -> Response {
     let req = match parse(&body).and_then(|r| to_chat(&r)) {
@@ -35,7 +38,7 @@ pub(super) async fn messages(
         Err(e) => return error(e.status, &e.msg),
     };
     let streaming = req.get("stream").and_then(Value::as_bool) == Some(true);
-    let r = super::chat::respond(app, slot.0, Bytes::from(req.to_string()), true).await;
+    let r = super::chat::respond(app, slot.0, Bytes::from(req.to_string()), true, id).await;
     let status = r.status();
     if status.is_success() && streaming {
         return stream::convert(r);
@@ -49,7 +52,10 @@ pub(super) async fn messages(
         let msg = v.pointer("/error/message").and_then(Value::as_str);
         return error(status, msg.unwrap_or("request failed"));
     }
-    Json(from_chat(&v)).into_response()
+    match from_chat(&v) {
+        Ok(msg) => Json(msg).into_response(),
+        Err(reason) => error(StatusCode::INTERNAL_SERVER_ERROR, reason),
+    }
 }
 
 pub(super) async fn count_tokens(
@@ -161,10 +167,20 @@ fn push_message(m: &Value, out: &mut Vec<Value>, native: bool) {
     // tool results answer the calls of the turn before: they come first
     for b in list.iter().filter(|b| str_of(b, "type") == "tool_result") {
         let c = &b["content"];
-        let c = match c {
+        let mut c = match c {
             Value::String(_) => c.clone(),
             _ => content_of(blocks(c), native),
         };
+        if b["is_error"] == true {
+            // Keep the marker inside the tool turn, including for empty results.
+            match &mut c {
+                Value::Array(parts) => {
+                    parts.insert(0, json!({"type":"text","text":"[tool_error]"}))
+                }
+                Value::String(text) => text.insert_str(0, "[tool_error]\n"),
+                _ => unreachable!(),
+            }
+        }
         out.push(json!({"role": "tool", "tool_call_id": str_of(b, "tool_use_id"), "content": c}));
     }
     let rest: Vec<Value> = list
@@ -186,10 +202,12 @@ fn text_parts(parts: &[&str]) -> Value {
 
 /// The chat completions request of a Messages request.
 fn to_chat(req: &Value) -> Result<Value, ApiError> {
+    check_features(req)?;
     let list = req
         .get("messages")
         .and_then(Value::as_array)
         .ok_or_else(|| ApiError::bad("\"messages\" must be an array"))?;
+    validate::messages(&req["system"], list)?;
     let mut messages = Vec::new();
     let native = req["chat_template_kwargs"]["native_qwen4"] == true;
     let system = match &req["system"] {
@@ -212,6 +230,7 @@ fn to_chat(req: &Value) -> Result<Value, ApiError> {
     for m in list {
         push_message(m, &mut messages, native);
     }
+    template::native::order_results(&mut messages);
     let mut out = json!({"messages": messages});
     for key in SAME {
         if let Some(v) = req.get(key) {
@@ -222,6 +241,16 @@ fn to_chat(req: &Value) -> Result<Value, ApiError> {
         out["stop"] = s.clone();
     }
     let tools = blocks(&req["tools"]);
+    for (i, t) in tools.iter().enumerate() {
+        if !t["type"].is_null() && t["type"] != "custom" {
+            return Err(ApiError::bad(format!(
+                "tools[{i}].type: only custom tools are supported"
+            )));
+        }
+        if str_of(t, "name").trim().is_empty() {
+            return Err(ApiError::bad(format!("tools[{i}].name is required")));
+        }
+    }
     if !tools.is_empty() {
         out["tools"] = tools
             .iter()
@@ -235,6 +264,12 @@ fn to_chat(req: &Value) -> Result<Value, ApiError> {
             .collect();
     }
     let choice = &req["tool_choice"];
+    if let Some(flag) = choice.get("disable_parallel_tool_use") {
+        let disable = flag.as_bool().ok_or_else(|| {
+            ApiError::bad("tool_choice.disable_parallel_tool_use must be a boolean")
+        })?;
+        out["parallel_tool_calls"] = json!(!disable);
+    }
     match str_of(choice, "type") {
         "any" => out["tool_choice"] = json!("required"),
         "none" => out["tool_choice"] = json!("none"),
@@ -242,7 +277,9 @@ fn to_chat(req: &Value) -> Result<Value, ApiError> {
             out["tool_choice"] =
                 json!({"type": "function", "function": {"name": str_of(choice, "name")}});
         }
-        _ => {}
+        "auto" => {}
+        _ if choice.is_null() => {}
+        _ => return Err(ApiError::bad("invalid tool_choice.type")),
     }
     let thinking = &req["thinking"];
     #[cfg(feature = "decision")]
@@ -277,16 +314,24 @@ fn message_id(chat_id: &str) -> String {
     format!("msg_{}", chat_id.trim_start_matches("chatcmpl-"))
 }
 
-fn stop_reason(finish: &str) -> &'static str {
+fn stop_reason(finish: &str, sequence: &Value) -> &'static str {
     match finish {
         "tool_calls" => "tool_use",
         "length" => "max_tokens",
+        "stop" if sequence.is_string() => "stop_sequence",
         _ => "end_turn",
     }
 }
 
+const INVALID_TOOL: &str = "invalid tool arguments in model output";
+const INVALID_RESULT: &str = "incomplete chat response";
+
+fn identified(call: &Value) -> bool {
+    !str_of(call, "id").is_empty() && !str_of(&call["function"], "name").trim().is_empty()
+}
+
 /// The Messages answer of a whole chat completions answer.
-fn from_chat(v: &Value) -> Value {
+fn from_chat(v: &Value) -> Result<Value, &'static str> {
     let m = &v["choices"][0]["message"];
     let mut content = Vec::new();
     if !str_of(m, "reasoning_content").is_empty() {
@@ -296,9 +341,19 @@ fn from_chat(v: &Value) -> Value {
     if !str_of(m, "content").is_empty() {
         content.push(json!({"type": "text", "text": m["content"]}));
     }
-    for c in blocks(&m["tool_calls"]) {
-        let input: Value =
-            serde_json::from_str(str_of(&c["function"], "arguments")).unwrap_or_else(|_| json!({}));
+    let reason = str_of(&v["choices"][0], "finish_reason");
+    let calls = blocks(&m["tool_calls"]);
+    if !m.is_object()
+        || !matches!(reason, "stop" | "length" | "tool_calls")
+        || (reason == "tool_calls" && calls.is_empty())
+    {
+        return Err(INVALID_RESULT);
+    }
+    for c in calls {
+        if !identified(c) {
+            return Err(INVALID_RESULT);
+        }
+        let input = tool_input(str_of(&c["function"], "arguments")).ok_or(INVALID_TOOL)?;
         content.push(json!({"type": "tool_use", "id": c["id"], "name": c["function"]["name"], "input": input}));
     }
     let u = &v["usage"];
@@ -306,21 +361,25 @@ fn from_chat(v: &Value) -> Value {
     let cached = u["prompt_tokens_details"]["cached_tokens"]
         .as_u64()
         .unwrap_or(0);
-    json!({
+    let mut result = json!({
         "id": message_id(str_of(v, "id")),
         "type": "message",
         "role": "assistant",
         "model": v["model"],
         "content": content,
-        "stop_reason": stop_reason(str_of(&v["choices"][0], "finish_reason")),
-        "stop_sequence": null,
+        "stop_reason": stop_reason(reason, &v["stop_sequence"]),
+        "stop_sequence": v["stop_sequence"],
         "usage": {
             "input_tokens": prompt.saturating_sub(cached),
             "cache_read_input_tokens": cached,
             "cache_creation_input_tokens": 0,
             "output_tokens": u["completion_tokens"],
         },
-    })
+    });
+    if let Some(d) = v.get("crimson") {
+        result["crimson"] = d.clone();
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

@@ -52,6 +52,13 @@ jobs:
           python3 -B -m unittest discover -s tools/ci
       - name: tests
         run: cargo test --workspace --release --locked
+      - name: API compatibility (model-free, paired smoke on PRs)
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            python3 -B tools/api_compat/run.py
+          else
+            python3 -B tools/api_compat/run.py --full
+          fi
       - name: Offline startup and storage (model-free)
         run: |
           cargo build --release --locked -p cli -p server --message-format=json-render-diagnostics | python3 -B tools/harness/h00_release_features.py

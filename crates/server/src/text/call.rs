@@ -8,7 +8,7 @@
 //! in the format is skipped, and a call that the generation cuts short stays an unfinished fragment
 //! (its arguments are no complete JSON, so no client can run it).
 
-use super::ToolTypes;
+use super::{Delta, TextStream, ToolTypes, parse_call};
 
 /// A piece of a streamed tool call.
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -46,6 +46,7 @@ pub struct Call {
     buf: String,
     name: String,
     params: usize,
+    wait_for_end: bool,
 }
 
 /// Where a value ends: at a `</parameter>` that is followed by the next parameter, the end of the
@@ -101,12 +102,13 @@ fn args(out: &mut Vec<CallPart>, s: &str) {
 }
 
 impl Call {
-    pub fn new() -> Call {
+    pub fn new(wait_for_end: bool) -> Call {
         Call {
             st: St::Head,
             buf: String::new(),
             name: String::new(),
             params: 0,
+            wait_for_end,
         }
     }
 
@@ -227,8 +229,53 @@ impl Call {
     }
 
     fn close(&mut self, out: &mut Vec<CallPart>) {
-        args(out, "}");
+        if !self.wait_for_end {
+            args(out, "}");
+        }
         self.st = St::Done;
         self.buf.clear();
+    }
+}
+
+impl TextStream {
+    /// More of the open call's body (`last`: all of it). `false`: it is no call so far, its text is
+    /// in `call_raw`.
+    pub(super) fn feed_call(&mut self, text: &str, last: bool, out: &mut Delta) -> bool {
+        let mut call = self.call.take().unwrap_or_else(|| {
+            self.call_raw.clear();
+            Call::new(self.http)
+        });
+        let was = call.committed();
+        if !was || self.http {
+            self.call_raw.push_str(text);
+        }
+        if self.http
+            && last
+            && self.call_raw.trim_start().starts_with("<function=")
+            && parse_call(&self.call_raw, self.tools.as_ref().unwrap()).is_none()
+        {
+            self.invalid = true;
+            return true;
+        }
+        call.feed(
+            text,
+            last,
+            self.tools.as_ref().unwrap(),
+            &mut out.call_parts,
+        );
+        let now = call.committed();
+        // Keep HTTP fragments non-executable until the validated end tag.
+        if self.http && last && now {
+            out.call_parts.push(CallPart::Args("}".into()));
+            self.call_raw.clear();
+        }
+        if now && !was {
+            self.n_calls += 1;
+            if !self.http {
+                self.call_raw.clear();
+            }
+        }
+        self.call = (!last).then_some(call);
+        now
     }
 }

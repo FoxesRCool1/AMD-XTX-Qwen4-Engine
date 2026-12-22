@@ -15,6 +15,11 @@ pub(super) fn seed(
         ),
         _ => return Err(ApiError::bad("invalid tool_choice")),
     };
+    if name.is_some_and(|s| s.trim() != s || s.contains('>')) {
+        return Err(ApiError::bad(
+            "tool_choice name cannot be represented in a function tag",
+        ));
+    }
     let names: Vec<_> = tools
         .and_then(Value::as_array)
         .into_iter()
@@ -35,4 +40,21 @@ pub(super) fn seed(
         _ => "\n<function=".to_string(),
     };
     Ok(Some(seed))
+}
+
+pub(super) fn check_tools(tools: &Value) -> Result<(), ApiError> {
+    if let Some(items) = tools.as_array() {
+        for (i, t) in items.iter().enumerate() {
+            if !t["type"].is_null() && t["type"] != "function" {
+                return Err(ApiError::bad(format!(
+                    "tools[{i}].type: only functions are supported"
+                )));
+            }
+            let f = t.get("function").unwrap_or(t);
+            if f["name"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                return Err(ApiError::bad(format!("tools[{i}]: missing function name")));
+            }
+        }
+    }
+    Ok(())
 }

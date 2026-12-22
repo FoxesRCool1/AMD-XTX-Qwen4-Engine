@@ -4,6 +4,42 @@
 
 use serde_json::Value;
 
+/// Check the original request before either adapter can drop schema flags.
+pub(super) fn check(req: &Value) -> Result<(), super::ApiError> {
+    let unsupported = |path: &str| {
+        super::ApiError::bad(format!("{path}: strict schema enforcement is unavailable"))
+    };
+    let flag = |v: &Value, path: &str| {
+        if v.is_null() || v == false {
+            Ok(())
+        } else {
+            Err(unsupported(path))
+        }
+    };
+    flag(
+        &req["response_format"]["json_schema"]["strict"],
+        "response_format.json_schema.strict",
+    )?;
+    for (name, format) in [
+        ("output_config.format", &req["output_config"]["format"]),
+        ("output_format", &req["output_format"]),
+    ] {
+        if format["type"] == "json_schema" || format["strict"] == true {
+            return Err(unsupported(name));
+        }
+    }
+    if let Some(tools) = req["tools"].as_array() {
+        for (i, t) in tools.iter().enumerate() {
+            flag(&t["strict"], &format!("tools[{i}].strict"))?;
+            flag(
+                &t["function"]["strict"],
+                &format!("tools[{i}].function.strict"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether the request asks for a JSON answer.
 pub(super) fn wanted(req: &Value) -> bool {
     req.pointer("/response_format/type")
