@@ -91,8 +91,28 @@ async fn chat_inner(
     if let Some(s) = spans.filter(|_| side.is_none()) {
         s.commit();
     }
-    let think_budget = par.think_budget.filter(|_| thinking);
     let think_end = app.tok.token_id("</think>");
+    let mut ids = ids;
+    let mut thinking = thinking;
+    let mut think_budget = par.think_budget.filter(|_| thinking);
+    let diagnostic_budget = think_budget;
+    // Zero-budget fast path: close the think block directly at the end of the prompt with the
+    // exact same "\n</think>\n\n" suffix used by forced budget closure (matching Qwen4's
+    // "<think>\n\n</think>\n\n" non-thinking prompt tail), avoiding a wasted decode round while
+    // preserving the system header's effort line for 100% KV prefix reuse across transitions.
+    if thinking
+        && !continues
+        && call_seed.is_none()
+        && think_budget == Some(0)
+        && think_end.is_some()
+    {
+        let forced = app.tok.encode("\n</think>\n\n", true);
+        if ids.len() + forced.len() < app.ctx {
+            ids.extend(forced);
+            thinking = false;
+            think_budget = None;
+        }
+    }
     // The parser and the budget recognize a tool opener only when tools are enabled.
     let tool_id = tools.as_ref().and_then(|_| app.tok.token_id("<tool_call>"));
     // Greedy tool calls must be independent of which conversation ran last.
@@ -164,7 +184,7 @@ async fn chat_inner(
                 _slot: slot.clone(),
                 finished: false,
                 reasoning_limit: think_end.map_or(0, |_| think_budget.unwrap_or(par.max_tokens)),
-                diagnostic: sink::diagnostic(&app, &request_id.0, think_budget, anthropic),
+                diagnostic: sink::diagnostic(&app, &request_id.0, diagnostic_budget, anthropic),
             }),
             cancel,
             queued: std::time::Instant::now(),
